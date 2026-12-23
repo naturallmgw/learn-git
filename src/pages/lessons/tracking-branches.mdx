@@ -247,7 +247,7 @@ Merge made by the 'ort' strategy.
  exams.txt | 1 +
  1 file changed, 1 insertion(+)
 $ git log --oneline --graph -6
-*   35c22b5 Merge branch 'exams' of https://github.com/mitu/timetable into exams
+*   7b2495c Merge branch 'exams' of https://github.com/mitu/timetable into exams
 |\
 | * 7abee47 Add Chemistry exam
 * | 1db785b Plan week 2
@@ -257,7 +257,7 @@ $ git log --oneline --graph -6
 * 43fccf9 Add exams list
 $ git push
 To https://github.com/mitu/timetable.git
-   7abee47..35c22b5  exams -> exams
+   7abee47..7b2495c  exams -> exams
 ```
 
 `--no-rebase` means merge. Git made a merge commit with the message "Merge branch 'exams' of ...", and the graph shows the little loop. (In a terminal Git first opens your editor so you can change that message; the sessions here skip the editor.) Nothing was rewritten, and the push works.
@@ -297,7 +297,7 @@ $ git branch -r
   origin/main
 $ git fetch
 From https://github.com/mitu/timetable
-   9ad7ddf..35c22b5  main       -> origin/main
+   9ad7ddf..7b2495c  main       -> origin/main
 $ git branch -r
   origin/exams
   origin/main
@@ -310,14 +310,14 @@ $ git fetch --prune
 From https://github.com/mitu/timetable
  - [deleted]         (none)     -> origin/exams
 $ git branch -vv
-* exams 35c22b5 [origin/exams: gone] Merge branch 'exams' of https://github.com/mitu/timetable into exams
+* exams 7b2495c [origin/exams: gone] Merge branch 'exams' of https://github.com/mitu/timetable into exams
   main  9ad7ddf [origin/main: behind 6] Add Monday
 $ git switch main
 Switched to branch 'main'
 Your branch is behind 'origin/main' by 6 commits, and can be fast-forwarded.
   (use "git pull" to update your local branch)
 $ git pull
-Updating 9ad7ddf..35c22b5
+Updating 9ad7ddf..7b2495c
 Fast-forward
  exams.txt    | 3 +++
  revision.txt | 2 ++
@@ -325,7 +325,7 @@ Fast-forward
  create mode 100644 exams.txt
  create mode 100644 revision.txt
 $ git branch -d exams
-Deleted branch exams (was 35c22b5).
+Deleted branch exams (was 7b2495c).
 $ git config --global fetch.prune true
 ```
 

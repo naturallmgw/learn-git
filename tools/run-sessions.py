@@ -49,8 +49,11 @@ as() { local who="$1" mail="$2" repo="$3"; shift 3; local d="$SBX/others/$who/$(
   ( cd "$d" && GIT_AUTHOR_NAME="$who" GIT_AUTHOR_EMAIL="$mail" GIT_COMMITTER_NAME="$who" GIT_COMMITTER_EMAIL="$mail" eval "$@" ) >/dev/null 2>&1; }
 '''
 
-def new_sandbox():
-    sbx = tempfile.mkdtemp(prefix='bl-')
+def new_sandbox(name):
+    # a fixed path per lesson, so paths that end up inside commits (merge messages) are the same every run
+    sbx = os.path.join(tempfile.gettempdir(), 'bl-sbx', name)
+    shutil.rmtree(sbx, ignore_errors=True)
+    os.makedirs(sbx)
     os.makedirs(os.path.join(sbx, 'home', 'mitu'))
     os.makedirs(os.path.join(sbx, 'gh'))
     with open(os.path.join(sbx, '.n'), 'w') as f: f.write('0')
@@ -113,7 +116,7 @@ def run_lesson(path, check=False):
         opts = dict(w.split('=', 1) if '=' in w else (w, True) for w in meta)
         if sbx is None or 'new' in opts or 'setup' in opts:
             if sbx: shutil.rmtree(sbx, ignore_errors=True)
-            sbx = new_sandbox()
+            sbx = new_sandbox(os.path.basename(path).replace('.mdx', ''))
             if 'setup' in opts:
                 out, rc = run_script(sbx, open(os.path.join(SESS, opts['setup'] + '.sh')).read() + '\n')
                 if rc: raise SystemExit('%s: setup %s failed:\n%s' % (path, opts['setup'], out))
