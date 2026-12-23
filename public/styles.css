@@ -339,3 +339,4 @@ footer.site .wrap{max-width:1320px}
 pre.term[data-real]::before{content:attr(data-real);position:absolute;right:12px;bottom:6px;font:600 10px var(--f-h);letter-spacing:.1em;text-transform:uppercase;color:#5e6878}
 pre.term[data-real]{padding-bottom:24px}
 .brief.novid{grid-template-columns:1fr 1fr}.brief.novid .brief-r{display:contents}@media (max-width:860px){.brief.novid{grid-template-columns:1fr}}
+[hidden]{display:none!important}

@@ -1385,6 +1385,21 @@
       o.p(x.f['--short'] ? id : r.C(id).full);
     });
   };
+  G.describe = function (r, args, o) {
+    var x = opts(args, { flags: ['--tags', '--always', '--long'] });
+    var id = r.resolve(x.rest[0] || 'HEAD');
+    if (!id) { o.err('fatal: Not a valid object name ' + (x.rest[0] || 'HEAD')); return; }
+    var best = null;
+    keys(r.tags).forEach(function (t) {
+      if (!x.f['--tags'] && !r.tags[t].msg) return;
+      var tid = r.tags[t].id;
+      if (!r.isAncestor(tid, id)) return;
+      var n = countOnly(r, id, tid);
+      if (!best || n < best.n || (n === best.n && r.C(tid).t > r.C(best.id).t)) best = { t: t, n: n, id: tid };
+    });
+    if (!best) { if (x.f['--always']) { o.p(id); return; } o.err('fatal: No names found, cannot describe anything.' + (keys(r.tags).length && !x.f['--tags'] ? '\n(Only lightweight tags here: try git describe --tags)' : '')); return; }
+    o.p(best.n || x.f['--long'] ? best.t + '-' + best.n + '-g' + id : best.t);
+  };
   G['merge-base'] = function (r, args, o) {
     var x = opts(args, { flags: ['--is-ancestor'] });
     var a = r.resolve(x.rest[0]), b = r.resolve(x.rest[1]);
