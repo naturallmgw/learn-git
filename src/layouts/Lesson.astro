@@ -1,0 +1,68 @@
+---
+// Layout for every lesson. Each lesson is an .mdx file in src/pages/lessons/ whose frontmatter sets:
+//   title, line (a, b, r, u, h, k, w, g or s), module (like b3), meta (" · " separated),
+//   lede, video (main video id from src/data/videos/), videoNote, more (list of extra video ids)
+// The next station is worked out from the course plan.
+import Base from './Base.astro';
+import Video from '../components/Video.astro';
+import { T, LEVELS, ALL } from '../data/curriculum.js';
+const { frontmatter: f } = Astro.props;
+const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
+const line = T.find((t) => t.id === f.line);
+const mod = line.mods.find((m) => m[0] === f.module);
+const [diff] = LEVELS[mod[2]];
+const lessons = import.meta.glob('../pages/lessons/*.mdx');
+const has = (slug) => !!(slug && lessons[`../pages/lessons/${slug}.mdx`]);
+const idx = ALL.findIndex((m) => m.id === f.module);
+const next = ALL.slice(idx + 1).find((m) => has(m.lesson));
+const nextLine = next ? T.find((t) => t.id === next.line) : null;
+const no = `${line.num}·${f.module.slice(1)}`;
+---
+<Base title={`${f.title} · Branch Line`} description={f.lede}>
+  <article class={`lesson`} style={`--lc:${line.colour}`}>
+    <div class="lhead"><div class="wrap">
+      <a class="back" href={`${base}#line-${f.line}`}>← Back to the map</a>
+      <div class="sign">
+        <div class="band"></div>
+        <div class="sb">
+          <div class="snum" aria-hidden="true">{no}</div>
+          <div>
+            <p class="sline">Line {line.num} · {line.name} · station {f.module.slice(1)} of {line.mods.length}</p>
+            <h1>{f.title}</h1>
+          </div>
+        </div>
+        <nav class="strip" aria-label={`Stations on line ${line.num}`}>
+          {line.mods.map((m) => m[0] === f.module
+            ? <span class="here" aria-current="page"><i></i><span class="nm">{m[1].split(':')[0]}</span></span>
+            : has(m[5]) ? <a href={`${base}lessons/${m[5]}/`}><i></i><span class="nm">{m[1].split(':')[0]}</span></a>
+            : <a href={`${base}#m-${m[0]}`} title="Lesson coming soon"><i></i><span class="nm">{m[1].split(':')[0]}</span></a>)}
+        </nav>
+      </div>
+      <p class="lede">{f.lede}</p>
+      <p class="meta"><span>{diff}</span>{f.meta.split(' · ').map((m) => <span>{m}</span>)}</p>
+    </div></div>
+    <div class={`wrap brief${f.video ? '' : ' novid'}`}>
+      {f.video && <div class="brief-v">
+        <p class="kicker">Watch alongside</p>
+        <Video id={f.video} note={f.videoNote} />
+      </div>}
+      <div class="brief-r">
+        <div class="panel build"><p class="kicker">You'll build</p><p>{mod[4]}</p></div>
+        <div class="panel"><p class="kicker">On this line</p><p>{line.blurb}</p></div>
+      </div>
+    </div>
+    <div class="wrap lbody">
+      <slot />
+      {f.more && f.more.length > 0 && (
+        <section class="more">
+          <h2>More to watch</h2>
+          <div class="more-g">{f.more.map((id) => <Video id={id} small />)}</div>
+        </section>
+      )}
+      <div class="lfoot">
+        <button class="done" type="button" data-m={f.module} aria-pressed="false">Mark station visited</button>
+        {next && <a class="btn pri" href={`${base}lessons/${next.lesson}/`}>{nextLine.id !== f.line ? `Change to line ${nextLine.num}: ` : 'Next: '}{next.title.split(':')[0]} <span aria-hidden="true">→</span></a>}
+      </div>
+    </div>
+  </article>
+</Base>

@@ -1,0 +1,15 @@
+---
+// A Git playground in the page: a terminal, the commit graph as a railway map, and the files.
+//   <Lab title="..." setup={['git init', ...]} />                     a free playground
+//   <Lab id="b2-1" title="..." ask="..." setup={[...]} goal={[['Label', 'g.has("feature")'], ...]}
+//        hint="..." solution={['git switch -c feature', ...]} />        a challenge that checks itself
+// setup lines run silently before the learner starts. Goals are JavaScript expressions over the
+// playground's read-only api (see window.GitSim's World.prototype.api in public/gitsim.js).
+// tools/check.mjs runs every solution through the simulator and checks that the goals pass.
+const { id, title, ask, setup = [], goal, hint, solution, intro, placeholder, setupUser } = Astro.props;
+const cfg = JSON.stringify({ title, ask, setup, goal, hint, solution, intro, placeholder, setupUser });
+---
+<div class="lab" data-cfg={cfg} data-id={id}>
+  <noscript><p class="lab-ns">This playground needs JavaScript. You can follow the same steps in a real terminal.</p></noscript>
+  <p class="lab-loading">Loading the playground…</p>
+</div>

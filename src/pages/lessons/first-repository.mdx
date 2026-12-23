@@ -1,0 +1,306 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Your first repository"
+line: a
+module: a4
+meta: "about 40 minutes · real Git sessions · 1 playground · 3 challenges · 5-question quiz · 3 exercises"
+lede: "Turn an ordinary folder into a Git repository, then save its first snapshots. You'll learn git init, git status, git add and git commit, what a commit really holds, and the small loop of edit, add, commit that you'll repeat thousands of times."
+---
+import Fig from '../../components/Fig.astro';
+import Lab from '../../components/Lab.astro';
+import Quiz from '../../components/Quiz.astro';
+import Callout from '../../components/Callout.astro';
+
+## The picture
+
+<Fig name="a4-first-commits" caption="A repository is a chain of snapshots. Each commit remembers its parent, and the branch name <code>main</code> moves forward every time you commit." />
+
+Three ideas carry this lesson:
+
+1. **A repository is a folder plus a hidden `.git` folder.** Your files stay where they are. Git keeps its history in `.git`, and nowhere else.
+2. **A commit is a snapshot of every tracked file**, with a message, an author, a time and a pointer to the commit before it. It is not a list of changes.
+3. **You choose what goes into each commit.** `git add` puts a file's current version into the next snapshot; `git commit` takes the snapshot.
+
+## Make a folder into a repository
+
+Open a terminal (line 1, station 3 shows how) and make a folder for some notes. `git init` turns the folder you name into a repository:
+
+```console run
+$ mkdir notes
+$ cd notes
+$ git init
+Initialized empty Git repository in /home/mitu/notes/.git/
+$ ls -A
+.git
+```
+
+The only thing that changed is a new hidden folder, `.git`. That folder **is** the repository: every commit, every branch and every setting lives inside it. Delete `.git` and the folder becomes an ordinary folder again, with your files still in it but all history gone.
+
+<Callout kind="warn" title="Don't make a repository inside a repository">
+Run <code>git init</code> once, in your project's top folder. If you run it in your home folder by mistake, Git will try to track everything you own. Undo that by deleting the <code>.git</code> folder you just made (<code>rm -rf .git</code> in that folder), and nothing else.
+</Callout>
+
+## Ask Git what it sees: git status
+
+`git status` is the command you'll type most. It never changes anything; it only tells you where things stand.
+
+```console run
+$ git status
+On branch main
+
+No commits yet
+
+nothing to commit (create/copy files and use "git add" to track)
+```
+
+Three facts: you're on a branch called `main` (line 2 explains branches; for now, `main` is just "the line your commits go on"), there are no commits yet, and there's nothing to save. Let's give it something.
+
+```console run
+$ echo "# My notes" > README.md
+$ echo "Things to remember." >> README.md
+$ git status
+On branch main
+
+No commits yet
+
+Untracked files:
+  (use "git add <file>..." to include in what will be committed)
+	README.md
+
+nothing added to commit but untracked files present (use "git add" to track)
+```
+
+**Untracked** means Git can see the file but has never been told to keep it. Git never saves a file you haven't asked it to save.
+
+## Stage the file: git add
+
+```console run
+$ git add README.md
+$ git status
+On branch main
+
+No commits yet
+
+Changes to be committed:
+  (use "git rm --cached <file>..." to unstage)
+	new file:   README.md
+```
+
+The file is now **staged**: its current contents are in the *staging area* (also called the *index*), waiting to go into the next commit. Station 5 shows why this middle step is useful. For now, think of it as putting things in a box before you seal it.
+
+## Save the snapshot: git commit
+
+```console run
+$ git commit -m "Start notes"
+[main (root-commit) cd9b1b5] Start notes
+ 1 file changed, 2 insertions(+)
+ create mode 100644 README.md
+```
+
+Read that first line from left to right:
+
+- `main` is the branch the commit went on.
+- `(root-commit)` means it's the very first commit, with no parent.
+- `cd9b1b5` is the start of the commit's **id**, a 40-character hash worked out from everything in the commit. Your id will be different, because your name and the time are different.
+- `Start notes` is the message you gave with `-m`.
+
+Run `git status` again and Git says the working tree is clean: everything in the folder matches the last commit.
+
+```console run
+$ git status
+On branch main
+nothing to commit, working tree clean
+```
+
+<Callout kind="tip" title="If git commit opens an editor">
+Without <code>-m</code>, Git opens your editor so you can write the message there. Write it on the first line, save and close the editor, and the commit is made. If it opens Vim and you're stuck, press <kbd>Esc</kbd>, type <code>:wq</code> and press <kbd>Enter</kbd>. Station 2 shows how to choose a friendlier editor.
+</Callout>
+
+If Git refuses to commit and asks who you are, you haven't set your name and email yet. Do it once per computer (station 2 covers this):
+
+```console
+$ git config --global user.name "Your Name"
+$ git config --global user.email "you@example.com"
+```
+
+## The loop: edit, add, commit
+
+Every commit after the first works the same way. Change something, stage it, commit it:
+
+```console run
+$ echo "- buy rice and lentils" > shopping.md
+$ echo "- Learn Git properly" >> README.md
+$ git status --short
+ M README.md
+?? shopping.md
+$ git add README.md shopping.md
+$ git commit -m "Add shopping list and a goal"
+[main 7e3ebb8] Add shopping list and a goal
+ 2 files changed, 2 insertions(+)
+ create mode 100644 shopping.md
+$ echo "- tea" >> shopping.md
+$ git add shopping.md
+$ git commit -m "Add tea to shopping"
+[main bf4e191] Add tea to shopping
+ 1 file changed, 1 insertion(+)
+```
+
+`git status --short` (or `-s`) gives one line per file: `M` in the second column means modified but not staged, and `??` means untracked. `git add .` stages every change in the current folder at once, which is handy but easy to overuse: look at `git status` first so you know what you're adding.
+
+Now the history has three commits. `git log` lists them, newest first:
+
+```console run
+$ git log --oneline
+bf4e191 Add tea to shopping
+7e3ebb8 Add shopping list and a goal
+cd9b1b5 Start notes
+```
+
+`HEAD -> main` says where you are: on `main`, at its newest commit. Station 6 is all about reading history.
+
+## What's inside a commit
+
+Each commit stores four things:
+
+| Part | What it is | See it with |
+| --- | --- | --- |
+| Snapshot | The full contents of every tracked file at that moment | `git show cd9b1b5 --stat` |
+| Message | Why the change was made, in your words | `git log` |
+| Author and time | Who made it and when | `git log` |
+| Parent | The id of the commit before it (none for the first) | `git log --format="%h %p"` |
+
+```console run
+$ git log --format="%h  parent: %p  %an  %s"
+bf4e191  parent: 7e3ebb8  Mitu Akter  Add tea to shopping
+7e3ebb8  parent: cd9b1b5  Mitu Akter  Add shopping list and a goal
+cd9b1b5  parent:   Mitu Akter  Start notes
+```
+
+Because each commit names its parent, the commits form a chain. Because the id is a hash of the contents *and* the parent, changing anything in an old commit would change its id and every id after it. That's why Git history is so hard to change by accident.
+
+<Callout kind="core">
+Git stores each version of a file once. If a file didn't change between commits, the new snapshot simply points at the same stored copy, so "a full snapshot every time" costs almost nothing. Line 6 opens the <code>.git</code> folder and shows how.
+</Callout>
+
+## Try it
+
+This playground starts in an empty folder in your home directory. Make a repository and some commits, and watch the stations appear. The files panel shows each file's state: untracked, staged or committed.
+
+<Lab title="An empty folder to experiment in"
+  setup={['mkdir notes']}
+  intro="You're in your home folder (~). There's an empty folder called notes. Try: cd notes, git init, echo 'hello' > a.txt, git status, git add a.txt, git commit -m 'First'" />
+
+## Challenges
+
+<Lab id="a4-1" title="Your first commit"
+  ask="Make the folder <code>diary</code> into a repository and commit a file called <code>today.txt</code> (with any text in it) with the message <b>First entry</b>."
+  setup={['mkdir diary']}
+  goal={[
+    ['The folder diary is a repository', 'g.inited()'],
+    ['main has exactly one commit', 'g.count("main") === 1'],
+    ['The commit holds today.txt', 'g.file("today.txt", "main") !== null'],
+    ['Its message is First entry', 'g.msg("main") === "First entry"'],
+  ]}
+  hint="cd diary, then git init. Make the file with echo 'Sunny' > today.txt, stage it with git add, and commit with git commit -m 'First entry'."
+  solution={['cd diary', 'git init', 'echo "Sunny" > today.txt', 'git add today.txt', 'git commit -m "First entry"']} />
+
+<Lab id="a4-2" title="Commit only what you mean to"
+  ask="This repository has two changed files. Commit <b>only</b> <code>recipe.md</code>, with the message <b>Add dal recipe</b>. Leave <code>draft.md</code> uncommitted."
+  setup={['git init', 'echo "# Recipes" > recipe.md', 'git add recipe.md', 'git commit -m "Start recipes"', 'echo "Dal: lentils, turmeric, salt" >> recipe.md', 'echo "half-written idea" > draft.md']}
+  goal={[
+    ['main has 2 commits', 'g.count("main") === 2'],
+    ['The new commit has the dal recipe', 'g.file("recipe.md", "main") === "# Recipes\\nDal: lentils, turmeric, salt"'],
+    ['draft.md is not in any commit', 'g.file("draft.md", "main") === null'],
+    ['draft.md is still in the folder', 'g.file("draft.md") !== null'],
+    ['The message is Add dal recipe', 'g.msg("main") === "Add dal recipe"'],
+  ]}
+  hint="git add takes file names: stage just recipe.md, check with git status, then commit."
+  solution={['git add recipe.md', 'git commit -m "Add dal recipe"']} />
+
+<Lab id="a4-3" title="Three snapshots"
+  ask="Starting from an empty repository, make three commits so that <code>git log --oneline</code> shows the messages <b>Add title</b>, <b>Add first line</b>, <b>Add second line</b> (oldest first), and the file <code>poem.txt</code> ends with three lines."
+  setup={['git init']}
+  goal={[
+    ['main has 3 commits', 'g.count("main") === 3'],
+    ['They are, oldest first, Add title, Add first line, Add second line', 'JSON.stringify(g.msgs("main").slice().reverse()) === JSON.stringify(["Add title", "Add first line", "Add second line"])'],
+    ['poem.txt has three lines in the last commit', 'g.file("poem.txt", "main") !== null && g.file("poem.txt", "main").split("\\n").length === 3'],
+    ['Nothing is left uncommitted', 'g.clean()'],
+  ]}
+  hint="Use echo with > for the first line and >> to add each later line. After each change: git add poem.txt and git commit -m with the right message."
+  solution={['echo "Rain on the tin roof" > poem.txt', 'git add poem.txt', 'git commit -m "Add title"', 'echo "drums all night" >> poem.txt', 'git commit -am "Add first line"', 'echo "and I sleep" >> poem.txt', 'git commit -am "Add second line"']} />
+
+## Mistakes everyone makes
+
+- **Committing in the wrong folder.** `git status` tells you which repository you're in (or `fatal: not a git repository`). Check it before you start.
+- **Forgetting to add.** `git commit` only saves what's staged. If Git says `no changes added to commit`, run `git add` first, or use `git commit -am "..."`, which stages every change to files Git already tracks (it never adds new files).
+- **A vague message.** "update" or "stuff" tells future you nothing. Write what the commit does: "Add tea to shopping". Station 8 is about good messages.
+- **Committing everything in one go at the end of the day.** Small commits are easier to understand, review and undo.
+
+## Quiz
+
+<Quiz q={[
+  {q: 'Where does Git keep the history of a repository?', o: ['In a hidden .git folder at the top of the project', 'On GitHub', 'In a database in your home folder', 'Inside each file'], a: 0, w: 'Everything lives in .git. GitHub only holds a copy if you push one there.'},
+  {q: 'You created notes.txt but did not run git add. What does git commit -m "Add notes" do?', o: ['Commits notes.txt', 'Refuses: there is nothing staged to commit', 'Stages and commits it', 'Deletes notes.txt'], a: 1, w: 'An untracked file is never committed until you add it. Even git commit -a only stages files Git already tracks.'},
+  {q: 'What does a commit store?', o: ['Only the lines that changed', 'A snapshot of all tracked files, a message, an author and time, and its parent', 'Just the message', 'A copy of the .git folder'], a: 1, w: 'A commit is a full snapshot plus metadata and a pointer to its parent. Git stores unchanged files once, so snapshots are cheap.'},
+  {q: 'What does (root-commit) mean in the output of git commit?', o: ['You committed as the administrator', 'It is the first commit, with no parent', 'It was committed in the top folder', 'It was pushed to GitHub'], a: 1, w: 'The root commit starts the history; every later commit has at least one parent.'},
+  {q: 'Which command only reports and never changes anything?', o: ['git add', 'git commit', 'git status', 'git init'], a: 2, w: 'git status is always safe to run, so run it often.'},
+]} />
+
+## Exercises
+
+<details>
+<summary>1. Make a repository for a real project of yours</summary>
+
+Pick a folder you already have, such as a school project or a small game. In a terminal:
+
+```console
+$ cd path/to/your/project
+$ git init
+$ git status
+$ git add .
+$ git commit -m "First commit of my project"
+```
+
+Before `git add .`, read the list `git status` shows. If you see huge folders (like `node_modules` or `Library` in Unity) or files with passwords, stop and read station 7 about `.gitignore` first.
+</details>
+
+<details>
+<summary>2. Predict the status</summary>
+
+In a clean repository you run `echo hi > a.txt` (a new file), then edit the tracked file `README.md`, then `git add a.txt`. What does `git status --short` print?
+
+Answer:
+
+```console
+A  a.txt
+ M README.md
+```
+
+`A` in the first column: a new file, staged. `M` in the second column: modified, not staged.
+</details>
+
+<details>
+<summary>3. Count the commits</summary>
+
+How would you find out how many commits a repository has? Try `git log --oneline` and count the lines, or let Git count: `git rev-list --count HEAD`. In the notes repository above it prints `3`.
+</details>
+
+## Build: a notes repository with three commits
+
+Put it all together on your own computer:
+
+1. Make a folder called `notes` and run `git init` inside it.
+2. Write a `README.md` that says what the notes are for. Stage it and commit it with the message "Start notes".
+3. Add a second file, `ideas.md`, with a few ideas. Commit it on its own: "Add ideas".
+4. Edit `README.md` to link to `ideas.md`, and commit: "Link to ideas".
+5. Run `git log --oneline`. You should see three commits, newest first, with `HEAD -> main` on the top one.
+
+Keep this repository. Station 5 uses it to show the staging area properly, and line 3 puts it on GitHub.
+
+| Command | What it does |
+| --- | --- |
+| `git init` | Make the current folder a repository (creates `.git`) |
+| `git status` | Show what's changed, staged and untracked (`-s` for short) |
+| `git add <file>` | Stage a file's current contents for the next commit (`.` for everything here) |
+| `git commit -m "msg"` | Save the staged snapshot with a message (`-a` also stages tracked files) |
+| `git log --oneline` | List commits, newest first, one per line |
