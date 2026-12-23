@@ -1,0 +1,455 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "The command line you need for Git"
+line: a
+module: a3
+meta: "about 35 minutes · real terminal sessions · 1 playground · 3 challenges · 5-question quiz · 3 exercises"
+lede: "Git is happiest in a terminal, and you only need a dozen commands to feel at home there. This station teaches you to open a terminal, find your way around folders, make and read files, see hidden files, and save typing with tab completion and history."
+---
+import Fig from '../../components/Fig.astro';
+import Lab from '../../components/Lab.astro';
+import Quiz from '../../components/Quiz.astro';
+import Callout from '../../components/Callout.astro';
+
+## The picture
+
+<Fig name="a3-tree" caption="Your files live in a tree of folders. A path names a place in that tree, either from the top (<code>/</code> or <code>~</code>) or from the folder you are in now (<code>.</code> is here, <code>..</code> is one level up)." />
+
+Three ideas carry this lesson:
+
+1. **A terminal is a window where you type commands** and a program called a *shell* runs them. You are always *in* one folder, and commands work there unless you say otherwise.
+2. **Paths are routes through the folder tree.** `pwd` shows where you are, `ls` shows what's here, and `cd` moves you.
+3. **A few commands make, read, move and delete files** (`mkdir`, `echo`, `cat`, `cp`, `mv`, `rm`). Git adds itself to that same toolbox.
+
+## Terminals and shells
+
+A **terminal** is the window. A **shell** is the program inside it that reads what you type, runs it and prints the result. You type a command, press <kbd>Enter</kbd>, and the shell shows its answer followed by a new **prompt**: the bit of text that means "ready for the next command".
+
+<Fig name="a3-anatomy" caption="The shell splits a line into words at the spaces. The first word is the program to run; the rest are options (usually starting with <code>-</code>) and arguments." />
+
+In this course the prompt is shown as `$ `. Don't type the `$`; type what comes after it. Lines without a `$` are the computer's answer.
+
+| Your system | Terminal to use | Shell inside it |
+| --- | --- | --- |
+| Windows | **Git Bash** (installed with Git, station 2) | Bash |
+| Windows (also fine) | Windows Terminal, PowerShell, VS Code's terminal | PowerShell or Bash |
+| macOS | Terminal (in Applications > Utilities), or iTerm2 | zsh (very close to Bash) |
+| Linux | Terminal, Konsole, or whatever your desktop provides | Bash (usually) |
+
+Everything on this page is shown in **Bash**. zsh on a Mac behaves the same for every command here. On Windows, use Git Bash while you learn; the box near the end lists what changes in PowerShell.
+
+<Callout kind="tip" title="Git Bash and your Windows drives">
+Git Bash shows Windows paths in a Unix style: <code>C:\Users\mitu\projects</code> becomes <code>/c/Users/mitu/projects</code>, and <code>~</code> is your user folder, <code>C:\Users\mitu</code>. Right-click a folder in File Explorer and choose <b>Open Git Bash here</b> to start a terminal already inside it (on Windows 11, look under <b>Show more options</b>).
+</Callout>
+
+## Where am I? pwd and ls
+
+Every terminal starts in a folder, usually your **home folder** (the folder with your name on it). `pwd` ("print working directory") says where you are. `ls` ("list") shows what's in the folder:
+
+```console run new
+$ pwd
+/home/mitu
+$ ls
+$ ls -a
+.
+..
+.gitconfig
+```
+
+`ls` printed nothing: the home folder looks empty. `ls -a` (all) also shows **hidden** files, whose names start with a dot. Here there's `.gitconfig`, the settings file from station 2, and two special names that every folder has: `.` means *this folder* and `..` means *the folder above*. `ls -A` shows hidden files without those two.
+
+A word on words: *folder* and *directory* mean the same thing. Terminals tend to say directory.
+
+## Make folders and move around: mkdir and cd
+
+`mkdir` ("make directory") makes a folder. `cd` ("change directory") moves you into one:
+
+```console run
+$ mkdir projects
+$ cd projects
+$ pwd
+/home/mitu/projects
+$ mkdir game notes
+$ ls
+game
+notes
+$ mkdir -p game/assets/sounds
+$ ls game
+assets
+```
+
+`mkdir game notes` made two folders at once, because each word after the command is a separate argument. `mkdir -p` makes a whole chain of folders, including any in the middle that don't exist yet. `ls game` lists a different folder without moving into it.
+
+### Paths: absolute and relative
+
+A **path** says where something is. An **absolute** path starts from the top of the tree: `/home/mitu/projects/game` on Linux, or `~/projects/game`, where `~` is a shortcut for your home folder. A **relative** path starts from where you are now: if you are in `projects`, then `game` means `/home/mitu/projects/game`.
+
+```console run
+$ cd game
+$ pwd
+/home/mitu/projects/game
+$ cd ..
+$ pwd
+/home/mitu/projects
+$ cd ~
+$ pwd
+/home/mitu
+$ cd projects/game/assets
+$ cd ../../notes
+$ pwd
+/home/mitu/projects/notes
+$ cd -
+/home/mitu/projects/game/assets
+$ cd
+$ pwd
+/home/mitu
+```
+
+| You type | Where you go |
+| --- | --- |
+| `cd game` | Into `game`, inside the current folder |
+| `cd ..` | Up one level |
+| `cd ../../notes` | Up two levels, then into `notes` |
+| `cd ~` or just `cd` | Your home folder |
+| `cd /` | The very top of the tree (on Windows' Git Bash, `/c/` is the C: drive) |
+| `cd -` | Back to the folder you were in before (it prints where that is) |
+
+### Names with spaces
+
+The shell splits words at spaces, so a name with a space needs quotes (or a backslash before the space, as in `cd school\ work`). Without them, the shell hands `cd` two names, `school` and `work`, and `cd` complains:
+
+```console
+$ cd school work
+bash: cd: too many arguments
+```
+
+With quotes it works:
+
+```console run
+$ mkdir "school work"
+$ cd "school work"
+$ pwd
+/home/mitu/school work
+$ cd ..
+```
+
+Many developers avoid spaces in folder and file names altogether and use dashes instead: `school-work`. It saves typing quotes for years.
+
+<Callout kind="note" title="Capital letters matter, sometimes">
+On Linux, <code>Notes</code> and <code>notes</code> are two different folders. On macOS and Windows they're usually treated as the same name. Git cares about the exact name either way, so pick one spelling and stick to it.
+</Callout>
+
+## Make and read files
+
+You'll usually make files in an editor, but a few shell commands are quick and are used all through this course:
+
+```console run
+$ cd projects/game
+$ echo "Space Dodger" > README.md
+$ echo "A tiny game about dodging rocks." >> README.md
+$ cat README.md
+Space Dodger
+A tiny game about dodging rocks.
+$ touch main.py
+$ ls
+README.md
+assets
+main.py
+$ wc -l README.md
+2 README.md
+$ head -n 1 README.md
+Space Dodger
+```
+
+| Command | What it does |
+| --- | --- |
+| `echo "text" > file` | Write `text` into `file`, **replacing** what was there (makes the file if needed) |
+| `echo "text" >> file` | **Add** `text` as a new line at the end of `file` |
+| `cat file` | Print the whole file |
+| `head -n 5 file` / `tail -n 5 file` | Print the first / last 5 lines |
+| `wc -l file` | Count the lines |
+| `touch file` | Make an empty file (or update an existing file's time) |
+
+The `>` and `>>` signs are called **redirection**: they send a command's output into a file instead of to the screen. Be careful with `>`: it wipes the file first, with no undo (unless Git has a copy, which is one of the reasons to use Git).
+
+For a few lines at once, `cat` with a **heredoc** writes everything up to a closing word, here `EOF`:
+
+```console run
+$ cat > notes.md <<'EOF'
+Ideas:
+- rocks get faster every level
+- a high-score table
+EOF
+$ cat notes.md
+Ideas:
+- rocks get faster every level
+- a high-score table
+```
+
+### Copy, move, rename and delete
+
+```console run
+$ cp README.md README-backup.md
+$ mv notes.md ideas.md
+$ ls
+README-backup.md
+README.md
+assets
+ideas.md
+main.py
+$ rm README-backup.md
+$ rmdir assets/sounds
+$ rm -r assets
+$ ls
+README.md
+ideas.md
+main.py
+```
+
+- `cp a b` copies `a` to `b`. `cp -r` copies a folder and everything in it.
+- `mv a b` moves `a` to `b`. Moving within the same folder is how you **rename**.
+- `rm file` deletes a file. `rmdir folder` deletes an empty folder, and `rm -r folder` deletes a folder and everything inside it.
+
+<Callout kind="warn" title="rm has no recycle bin">
+Files deleted with <code>rm</code> are gone: they don't go to the Recycle Bin or Trash. Double-check before you press Enter, especially with <code>rm -r</code>, and never run <code>rm -rf</code> on a path you haven't read twice. Files that Git has committed can be brought back (line 4); files it never saw cannot.
+</Callout>
+
+## Hidden files
+
+Names that start with a dot are hidden from plain `ls` and from most file managers. Many tools keep their settings this way, and Git is one of them: the repository itself is the hidden `.git` folder, and you'll meet `.gitignore` and `.gitattributes` soon.
+
+```console run
+$ echo "API_KEY=abc123" > .env
+$ ls
+README.md
+ideas.md
+main.py
+$ ls -A
+.env
+README.md
+ideas.md
+main.py
+```
+
+The `.env` file is there all along; plain `ls` just doesn't show it. That matters, because `git add .` *does* see hidden files. Station 7 shows how to keep files like `.env`, which often hold passwords, out of Git.
+
+To see hidden files outside the terminal: on macOS, press <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>.</kbd> in Finder; on Windows, choose **View > Show > Hidden items** in File Explorer; on most Linux file managers, press <kbd>Ctrl</kbd>+<kbd>H</kbd>.
+
+## Where Git fits in
+
+Git is just another command. It works on the repository that contains the folder you're in, so **where you are matters**. Outside a repository, Git says so:
+
+```console run
+$ cd ..
+$ git status
+fatal: not a git repository (or any of the parent directories): .git
+$ cd game
+$ git init
+Initialized empty Git repository in /home/mitu/projects/game/.git/
+$ ls -A
+.env
+.git
+README.md
+ideas.md
+main.py
+```
+
+"Or any of the parent directories" is a clue to how Git finds a repository: it looks for `.git` in the current folder, then in the folder above, and so on up to the top. So once `game` is a repository, Git commands work in `game` *and in every folder inside it*.
+
+`ls -R` lists a folder and every folder inside it, which is a quick way to see the whole project:
+
+```console run
+$ cd ..
+$ ls -R
+.:
+game
+notes
+
+./game:
+README.md
+ideas.md
+main.py
+
+./notes:
+```
+
+## Save typing: tab completion and history
+
+Two keys will save you hours:
+
+- **Tab** finishes names for you. Type `cd pro` and press <kbd>Tab</kbd>: the shell completes `cd projects/`. If several names match, press <kbd>Tab</kbd> twice to see them all. Git for Windows and most Linux and Homebrew installs also complete Git commands and branch names: `git sw` then <kbd>Tab</kbd> gives `git switch`.
+- **Up arrow** brings back the commands you typed before. Press it a few times to find one, edit it if you like, and press <kbd>Enter</kbd> to run it again. `history` lists your recent commands, and <kbd>Ctrl</kbd>+<kbd>R</kbd> searches them as you type.
+
+A few more keys worth knowing:
+
+| Keys | What they do |
+| --- | --- |
+| <kbd>Ctrl</kbd>+<kbd>C</kbd> | Stop the command that's running (or throw away the line you're typing) |
+| <kbd>Ctrl</kbd>+<kbd>L</kbd> or `clear` | Clear the screen |
+| <kbd>Ctrl</kbd>+<kbd>A</kbd> / <kbd>Ctrl</kbd>+<kbd>E</kbd> | Jump to the start / end of the line |
+| <kbd>q</kbd> | Quit a *pager*: the scrolling viewer Git uses for long output such as `git log` |
+
+<Callout kind="tip" title="Stuck in git log?">
+When Git's output is longer than the screen, it opens a pager called <code>less</code>, and the prompt disappears. Use the arrow keys or <kbd>Space</kbd> to scroll, and press <kbd>q</kbd> to get your prompt back.
+</Callout>
+
+## Editors in the terminal
+
+Sometimes Git opens an editor inside the terminal, for example for a commit message (station 2 shows how to choose which). Know how to get out of the two you're most likely to meet:
+
+| Editor | Type text | Save | Quit |
+| --- | --- | --- | --- |
+| **nano** | Just type | <kbd>Ctrl</kbd>+<kbd>O</kbd> then <kbd>Enter</kbd> | <kbd>Ctrl</kbd>+<kbd>X</kbd> (it asks to save if you haven't) |
+| **Vim** | Press <kbd>i</kbd> first, then type | <kbd>Esc</kbd>, then `:w` and <kbd>Enter</kbd> | <kbd>Esc</kbd>, then `:wq` (save and quit) or `:q!` (quit without saving) |
+
+You can also open whole folders in a graphical editor or file manager from the terminal:
+
+```console
+$ code .          # open this folder in VS Code
+$ open .          # macOS: show this folder in Finder
+$ explorer .      # Windows (Git Bash): show it in File Explorer
+$ xdg-open .      # Linux: show it in your file manager
+```
+
+The `.` is the current folder again. `#` starts a comment: the shell ignores everything after it.
+
+## PowerShell and Command Prompt
+
+The `git` commands are identical everywhere. Only the shell around them differs:
+
+| Bash / Git Bash | PowerShell | Command Prompt (cmd) |
+| --- | --- | --- |
+| `pwd` | `pwd` (or `Get-Location`) | `cd` with nothing after it |
+| `ls`, `ls -a` | `ls`, `ls -Force` (shows hidden items) | `dir`, `dir /a` |
+| `cd folder`, `cd ..`, `cd ~` | the same | `cd folder`, `cd ..`; home is `cd %USERPROFILE%` |
+| `mkdir -p a/b` | `mkdir a/b` (makes the middle folders too) | `mkdir a\b` |
+| `cat file` | `cat file` (or `Get-Content`) | `type file` |
+| `touch file` | `New-Item file` | `type nul > file` |
+| `rm file`, `rm -r folder` | `Remove-Item file`, `Remove-Item -Recurse folder` | `del file`, `rmdir /s folder` |
+| `echo "x" > file` | works, but see the warning below | works |
+
+<Callout kind="warn" title="echo in Windows PowerShell 5.1">
+In the older Windows PowerShell (version 5.1, the one built into Windows), <code>echo "x" &gt; file</code> writes the file as UTF-16, which Git treats as binary, so diffs stop working for that file. PowerShell 7 and later write UTF-8 and are fine. When in doubt, make files in your editor, or use Git Bash.
+</Callout>
+
+## Try it
+
+The playground's terminal understands a small shell: `pwd`, `ls`, `cd`, `mkdir`, `echo` with `>` and `>>`, `cat`, `touch`, `mv`, `rm` and `clear`, plus Git. It keeps folders one level deep: you can make folders in your home folder and work inside them. Make files after `git init`: the playground only keeps files that are inside a repository.
+
+<Lab title="A home folder to explore"
+  setup={['mkdir projects', 'mkdir photos']}
+  intro="You're in your home folder. Try: pwd, ls, cd projects, pwd, git init, echo 'hello' > hi.txt, cat hi.txt, ls, cd .., ls." />
+
+## Challenges
+
+<Lab id="a3-1" title="Make a folder and go into it"
+  ask="Make a folder called <code>game</code> in your home folder, move into it, and make it a Git repository. <code>pwd</code> should then print <code>/home/you/game</code>."
+  setup={['mkdir photos']}
+  goal={[
+    ['A folder called game exists', 'g.world.dirs["game"] === true'],
+    ['You are inside game', 'g.world.cwd === "~/game"'],
+    ['game is a repository', 'g.inited() && g.cwdInRepo()'],
+  ]}
+  hint="mkdir game, then cd game, then git init. Check with pwd."
+  solution={['mkdir game', 'cd game', 'git init', 'pwd']} />
+
+<Lab id="a3-2" title="Write a file from the terminal"
+  ask="You're inside the repository <code>recipes</code>. Use <code>echo</code> to make <code>README.md</code> with exactly two lines: <b># Recipes</b> and then <b>Dal and rice</b>. Read it back with <code>cat</code>, then commit it with the message <b>Add README</b>."
+  setup={['mkdir recipes', 'cd recipes', 'git init']}
+  goal={[
+    ['README.md has exactly the two lines', 'g.file("README.md") === "# Recipes\\nDal and rice"'],
+    ['It is committed with the message Add README', 'g.msg("main") === "Add README" && g.file("README.md", "main") === "# Recipes\\nDal and rice"'],
+  ]}
+  hint="Use > for the first line and >> for the second: echo '# Recipes' > README.md, then echo 'Dal and rice' >> README.md. Then git add README.md and git commit -m 'Add README'."
+  solution={['echo "# Recipes" > README.md', 'echo "Dal and rice" >> README.md', 'cat README.md', 'git add README.md', 'git commit -m "Add README"']} />
+
+<Lab id="a3-3" title="Rename and delete"
+  ask="In this repository, rename <code>draft.txt</code> to <code>story.txt</code> with <code>mv</code>, delete <code>old.txt</code> with <code>rm</code>, then commit both changes with the message <b>Tidy files</b>."
+  setup={['mkdir story', 'cd story', 'git init', 'echo "Once upon a time" > draft.txt', 'echo "nothing useful" > old.txt', 'git add .', 'git commit -m "Start story"']}
+  goal={[
+    ['story.txt holds the story', 'g.file("story.txt") === "Once upon a time"'],
+    ['draft.txt and old.txt are gone from the folder', 'g.file("draft.txt") === null && g.file("old.txt") === null'],
+    ['The newest commit is Tidy files, with only story.txt', 'g.msg("main") === "Tidy files" && g.file("story.txt", "main") !== null && g.file("draft.txt", "main") === null && g.file("old.txt", "main") === null'],
+    ['Nothing is left uncommitted', 'g.clean()'],
+  ]}
+  hint="mv draft.txt story.txt, then rm old.txt. git status shows two deletions and a new file: git add -A stages all of them. Then git commit -m 'Tidy files'."
+  solution={['mv draft.txt story.txt', 'rm old.txt', 'git add -A', 'git commit -m "Tidy files"']} />
+
+## When things go wrong
+
+- **`No such file or directory`**: the name or path is wrong, or you're in a different folder from the one you think. Run `pwd` and `ls`, and use <kbd>Tab</kbd> to complete names so they can't be misspelled.
+- **`command not found`**: the program isn't installed, or you misspelled it. In PowerShell, Bash-only commands like `touch` don't exist.
+- **`fatal: not a git repository`**: you're outside the project folder. `cd` into it first.
+- **The prompt vanished**: a command is still running or waiting (a pager, an editor, or `cat` with nothing after it waiting for you to type). Try <kbd>q</kbd>, then <kbd>Ctrl</kbd>+<kbd>C</kbd>.
+- **A `>` wiped a file**: if it was committed, `git restore file` brings back the last committed version (station 5). Otherwise check your editor's undo history.
+
+## Quiz
+
+<Quiz q={[
+  {q: 'You are in /home/mitu/projects/game. Where does cd .. take you?', o: ['/home/mitu', '/home/mitu/projects', '/', 'It makes a folder called ..'], a: 1, w: '.. always means the folder one level up from where you are.'},
+  {q: 'What is the difference between echo "x" > f and echo "x" >> f?', o: ['None', '> adds a line; >> replaces the file', '> replaces the whole file; >> adds a line at the end', '>> makes a hidden file'], a: 2, w: 'One arrow overwrites, two arrows append. The single arrow is the dangerous one.'},
+  {q: 'Why might ls not show a file called .env?', o: ['Names starting with a dot are hidden; use ls -a or ls -A', 'Because .env files are deleted at once', 'Because ls only shows folders', 'Because Git hides it'], a: 0, w: 'Hidden files are still there and git add . sees them. ls -a shows them.'},
+  {q: 'How do you go into a folder called school work (with a space)?', o: ['cd school work', 'cd school-work', 'cd school_work', 'cd "school work"'], a: 3, w: 'Without quotes the shell sees two arguments, school and work, and cd complains about too many arguments.'},
+  {q: 'You type git status in a folder and get fatal: not a git repository. What is the most likely reason?', o: ['Git is not installed', 'You are not inside a repository folder (or any folder within one)', 'The repository is broken', 'You need to log in to GitHub'], a: 1, w: 'Git looks for .git here and in every parent folder. If it finds none, you are outside any repository: cd into your project.'},
+]} />
+
+## Exercises
+
+<details>
+<summary>1. Predict the output</summary>
+
+You start in your home folder and run these commands. What does the last `pwd` print?
+
+```console
+$ mkdir -p work/site/css
+$ cd work/site/css
+$ cd ../..
+$ cd site
+$ pwd
+```
+
+Answer: `/home/mitu/work/site` (with your own user name). `cd ../..` goes up from `css` to `site` and then to `work`, and `cd site` goes back down into `site`.
+</details>
+
+<details>
+<summary>2. Spot the danger</summary>
+
+Which of these commands can destroy work with no way back, if the files were never committed? `cat notes.md`, `echo "hi" > notes.md`, `echo "hi" >> notes.md`, `rm -r old`, `ls -a`, `mv a.txt b.txt` (when `b.txt` already exists).
+
+Answer: `echo "hi" > notes.md` (replaces the file's contents), `rm -r old` (deletes the folder and everything in it) and `mv a.txt b.txt` (silently replaces the old `b.txt`). The others only read or add.
+</details>
+
+<details>
+<summary>3. Translate to PowerShell</summary>
+
+Rewrite these Bash commands for PowerShell: `ls -a`, `touch app.js`, `rm -r build`.
+
+Answer: `ls -Force` (or `Get-ChildItem -Force`), `New-Item app.js`, `Remove-Item -Recurse build`.
+</details>
+
+## Build: a project folder made entirely from the terminal
+
+On your own computer, without touching the mouse:
+
+1. Open a terminal (Git Bash on Windows) and check where you are with `pwd`.
+2. Make a folder for all your projects and go into it: `mkdir projects`, then `cd projects`.
+3. Make a project folder with two subfolders in one go: `mkdir -p space-dodger/assets/sounds`.
+4. Go into `space-dodger` and write a two-line `README.md` with `echo ... >` and `echo ... >>`. Read it back with `cat`.
+5. Make an empty `main.py` with `touch` (in PowerShell, `New-Item main.py`), and a hidden `.env` file with one line in it.
+6. Compare `ls` with `ls -A`, and look at the whole project with `ls -R`.
+7. Rename `main.py` to `game.py` with `mv`, and remove the empty `sounds` folder with `rmdir assets/sounds`.
+8. Run `git status` (it should say *not a git repository*), then `git init`, then `git status` again.
+9. Open the folder in your editor with `code .` (or your file manager with `open .` or `explorer .`) and check it matches what you built.
+
+| Command | What it does |
+| --- | --- |
+| `pwd` | Print the folder you're in |
+| `ls`, `ls -a`, `ls -R` | List this folder; with hidden files; with every folder inside |
+| `cd path`, `cd ..`, `cd ~`, `cd -` | Move into a folder; up one; home; back to the previous one |
+| `mkdir name`, `mkdir -p a/b/c` | Make a folder; make a chain of folders |
+| `echo "text" > file` / `>> file` | Write a file (replacing) / add a line to it |
+| `cat file`, `head`, `tail`, `wc -l` | Read a file; its start, its end; count its lines |
+| `touch file` | Make an empty file |
+| `cp a b`, `mv a b` | Copy; move or rename |
+| `rm file`, `rmdir dir`, `rm -r dir` | Delete a file; an empty folder; a folder and its contents |
+| <kbd>Tab</kbd>, <kbd>↑</kbd>, <kbd>Ctrl</kbd>+<kbd>R</kbd>, <kbd>Ctrl</kbd>+<kbd>C</kbd> | Complete names; previous commands; search history; stop |

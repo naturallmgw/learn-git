@@ -1,0 +1,443 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Merging branches"
+line: b
+module: b2
+meta: "about 45 minutes · real Git sessions · 1 playground · 4 challenges · 5-question quiz · 3 exercises"
+lede: "A branch is only useful if its work can come back. git merge brings two lines of commits together, either by simply sliding a branch name forward or by making a merge commit with two parents. Learn which one Git picks, why, and how to choose for yourself."
+---
+import Fig from '../../components/Fig.astro';
+import Lab from '../../components/Lab.astro';
+import Quiz from '../../components/Quiz.astro';
+import Callout from '../../components/Callout.astro';
+
+## The picture
+
+<Fig name="b2-two-merges" caption="Top: <code>main</code> has not moved since <code>soup</code> began, so merging just slides <code>main</code> forward (a fast-forward). Bottom: both branches have new commits, so Git makes a merge commit with two parents, built from the two tips and their merge base." />
+
+Three ideas carry this lesson:
+
+1. **You merge *into* the branch you're on.** `git merge soup` means "bring `soup`'s work into my current branch". Switch to the receiving branch first.
+2. **If your branch hasn't moved, Git fast-forwards.** No new commit is needed: Git just moves your branch name forward to the other branch's commit.
+3. **If both branches moved, Git makes a merge commit.** It compares both tips with their **merge base** (the last commit they share), combines the changes, and records a commit with two parents.
+
+## Bringing work together
+
+Line 2 so far: you make a branch, work on it, and `main` stays safe. Sooner or later the work is finished and has to come back to `main`. That's a **merge**. Merging is also how you bring *other* people's finished work into your branch, so it's the command that joins every branch back into the project.
+
+Mitu's recipe site has a `soup` branch with two new recipes. `main` hasn't changed since `soup` was made:
+
+```console run setup=b2-recipes
+$ git log --oneline --graph --all
+* 63e449f (soup) Add tomato soup
+* 3a0eafb Add lentil soup
+* 0160d1c (HEAD -> main) Add index page
+* c7994cd Start recipe site
+```
+
+The graph is a straight line: `main` is behind `soup`, but it hasn't gone anywhere else.
+
+## Fast-forward merges
+
+To merge, stand on the branch that should *receive* the work, then name the branch to bring in:
+
+```console run
+$ git switch main
+Already on 'main'
+$ git merge soup
+Updating 0160d1c..63e449f
+Fast-forward
+ soup.md | 2 ++
+ 1 file changed, 2 insertions(+)
+ create mode 100644 soup.md
+$ git log --oneline --graph
+* 63e449f (HEAD -> main, soup) Add tomato soup
+* 3a0eafb Add lentil soup
+* 0160d1c Add index page
+* c7994cd Start recipe site
+```
+
+`Fast-forward` means Git didn't need to combine anything. Every commit on `main` was already part of `soup`'s history, so the merged result is simply `soup`'s commit. Git moved the name `main` forward from `0160d1c` to `63e449f` (that's what `Updating 0160d1c..63e449f` says) and updated your files. No new commit was made. Both names now point at the same commit, exactly as in the top half of the picture.
+
+A fast-forward is the cheapest, cleanest merge there is: the history stays a straight line, as if you had done the work on `main` all along.
+
+## Three-way merges and merge commits
+
+Usually, though, `main` moves on while you work. Here Mitu starts a desserts branch, and meanwhile fixes the README on `main`:
+
+```console run
+$ git switch -c desserts
+Switched to a new branch 'desserts'
+$ echo "Mango lassi: mango, yoghurt, cardamom" > desserts.md
+$ git add desserts.md
+$ git commit -m "Add mango lassi"
+[desserts af371ac] Add mango lassi
+ 1 file changed, 1 insertion(+)
+ create mode 100644 desserts.md
+$ git switch main
+Switched to branch 'main'
+$ echo "Now with soups." >> README.md
+$ git commit -am "Mention soups in README"
+[main 7979c06] Mention soups in README
+ 1 file changed, 1 insertion(+)
+$ git log --oneline --graph --all
+* 7979c06 (HEAD -> main) Mention soups in README
+| * af371ac (desserts) Add mango lassi
+|/
+* 63e449f (soup) Add tomato soup
+* 3a0eafb Add lentil soup
+* 0160d1c Add index page
+* c7994cd Start recipe site
+```
+
+Now the branches have **diverged**: each has a commit the other doesn't. A fast-forward is impossible, because sliding `main` forward to `desserts` would drop `Mention soups in README`. Git has to combine the two.
+
+### The merge base
+
+To combine them, Git first finds the **merge base**: the newest commit both branches share, the point where they split. You can ask for it:
+
+```console run
+$ git merge-base main desserts
+63e449ffe84a12b31acaec514ffe354586c9d6e2
+```
+
+That's `Add tomato soup`, the fork in the graph. Git now has three snapshots: the merge base, your tip (`main`) and their tip (`desserts`). That's why it's called a **three-way merge**. For each file:
+
+| Changed since the base on... | Result in the merge |
+| --- | --- |
+| neither side | the base version |
+| only your side | your version |
+| only their side | their version |
+| both sides, in different places | both changes combined |
+| both sides, in the same place | a **conflict**: you decide (station 3) |
+
+Without the base, Git couldn't tell "they added a line" from "you deleted a line". With it, it can.
+
+### The merge commit
+
+```console run
+$ git merge desserts
+Merge made by the 'ort' strategy.
+ desserts.md | 1 +
+ 1 file changed, 1 insertion(+)
+ create mode 100644 desserts.md
+$ git log --oneline --graph
+*   5cb9aec (HEAD -> main) Merge branch 'desserts'
+|\
+| * af371ac (desserts) Add mango lassi
+* | 7979c06 Mention soups in README
+|/
+* 63e449f (soup) Add tomato soup
+* 3a0eafb Add lentil soup
+* 0160d1c Add index page
+* c7994cd Start recipe site
+```
+
+`Merge made by the 'ort' strategy.` means Git combined the changes itself and made a new commit, a **merge commit**. (`ort` is the name of Git's merge machinery since Git 2.34; line 6 looks inside it.) Without `-m`, Git opens your editor with the message `Merge branch 'desserts'` already written; save and close to accept it, or add a line saying why. Here the editor was set to accept it straight away.
+
+A merge commit is a normal commit with one difference: it has **two parents**.
+
+```console run
+$ git cat-file -p HEAD
+tree 89c0345af07b4f32d9b11ee0d4ed72f6a915fba7
+parent 7979c06154a03bfe4876f5edde17e7744c598105
+parent af371ac80974e920aa36e209af1b15405b53d2c5
+author Mitu Akter <mitu@example.com> 1767237780 +0600
+committer Mitu Akter <mitu@example.com> 1767237780 +0600
+
+Merge branch 'desserts'
+```
+
+The first parent is where `main` was (`Mention soups in README`); the second parent is the branch you merged in (`Add mango lassi`). Its snapshot holds both: the README change *and* `desserts.md`. The `desserts` branch itself didn't move; merging only ever moves the branch you're on.
+
+<Callout kind="core">
+The order of parents matters. The <b>first parent</b> of a merge is always the branch you were on. Following only first parents (<code>git log --first-parent</code>) walks the story of <code>main</code> itself, one merge per finished feature, skipping the commits inside each feature.
+</Callout>
+
+## Reading a merge in the graph
+
+In `git log --graph`, each `*` is a commit, and the lines on the left are the tracks:
+
+- `|\` is where a merge commit's two parents split off as you read downwards (older).
+- `|/` is where two lines join back at their merge base.
+- `* |` and `| *` show which track each commit sits on.
+
+Some views make big histories easier to read:
+
+```console run
+$ git log --oneline --first-parent
+5cb9aec (HEAD -> main) Merge branch 'desserts'
+7979c06 Mention soups in README
+63e449f (soup) Add tomato soup
+3a0eafb Add lentil soup
+0160d1c Add index page
+c7994cd Start recipe site
+$ git log --oneline --merges
+5cb9aec (HEAD -> main) Merge branch 'desserts'
+$ git branch --merged
+  desserts
+* main
+  soup
+```
+
+`--first-parent` hides `Add mango lassi`, which arrived through the merge. `--merges` lists only merge commits. `git branch --merged` lists branches whose work is already in the current branch, which are safe to delete (station 4). Notice the soup commits *do* appear in the first-parent list: they came in by fast-forward, so they became part of `main`'s own line.
+
+## Choosing the kind of merge: --no-ff and --ff-only
+
+### --no-ff: always make a merge commit
+
+A fast-forward leaves no trace that a branch ever existed. Some teams want every feature to show up as one merge commit, so it's easy to see (and undo, with `git revert -m 1`, line 4) as a unit. `--no-ff` ("no fast-forward") makes a merge commit even when a fast-forward was possible:
+
+```console run
+$ git switch -c tea
+Switched to a new branch 'tea'
+$ echo "Masala tea: tea, milk, ginger, cardamom" > tea.md
+$ git add tea.md
+$ git commit -m "Add masala tea"
+[tea 0a097f0] Add masala tea
+ 1 file changed, 1 insertion(+)
+ create mode 100644 tea.md
+$ git switch main
+Switched to branch 'main'
+$ git merge --no-ff tea -m "Merge tea recipes"
+Merge made by the 'ort' strategy.
+ tea.md | 1 +
+ 1 file changed, 1 insertion(+)
+ create mode 100644 tea.md
+$ git log --oneline --graph -4
+*   a6459c5 (HEAD -> main) Merge tea recipes
+|\
+| * 0a097f0 (tea) Add masala tea
+|/
+*   5cb9aec Merge branch 'desserts'
+|\
+| * af371ac (desserts) Add mango lassi
+```
+
+Merging `tea` could have fast-forwarded, but `--no-ff` kept the little loop. `-m` gives the message directly, so no editor opens.
+
+<Callout kind="gh">
+GitHub's green <b>Merge pull request</b> button always makes a merge commit, like <code>--no-ff</code>, even when a fast-forward was possible. Its other two options, <b>Squash and merge</b> and <b>Rebase and merge</b>, make no merge commit at all; line 7 compares the three.
+</Callout>
+
+### --ff-only: merge only if it's a fast-forward
+
+The opposite safety catch: `--ff-only` refuses to make a merge commit. It's handy when you want to be sure you're only catching up, never mixing histories by accident. Here Mitu starts a `photos` branch while `main` also moves on:
+
+```console run
+$ git switch -c photos
+Switched to a new branch 'photos'
+$ echo "Take photos in daylight." > photos.md
+$ git add photos.md
+$ git commit -m "Add photo tips"
+[photos 6a757ae] Add photo tips
+ 1 file changed, 1 insertion(+)
+ create mode 100644 photos.md
+$ git switch main
+Switched to branch 'main'
+$ echo "- masala tea" >> index.md
+$ git commit -am "List tea in index"
+[main 6cda281] List tea in index
+ 1 file changed, 1 insertion(+)
+$ git switch photos
+Switched to branch 'photos'
+$ git merge --ff-only main
+hint: Diverging branches can't be fast-forwarded, you need to either:
+hint:
+hint: 	git merge --no-ff
+hint:
+hint: or:
+hint:
+hint: 	git rebase
+hint:
+hint: Disable this message with "git config advice.diverging false"
+fatal: Not possible to fast-forward, aborting.
+```
+
+`fatal: Not possible to fast-forward, aborting.` Nothing changed. The hint lists the two real ways forward: a merge (with a merge commit) or a rebase (station 6).
+
+| Option | Fast-forward possible | Branches diverged |
+| --- | --- | --- |
+| `git merge X` (default) | fast-forwards | makes a merge commit |
+| `git merge --no-ff X` | makes a merge commit anyway | makes a merge commit |
+| `git merge --ff-only X` | fast-forwards | refuses, changes nothing |
+
+You can make a choice permanent: `git config merge.ff false` (always like `--no-ff`) or `git config merge.ff only` (always like `--ff-only`). The pull command has its own setting, `pull.ff`, which line 3 covers.
+
+## Merging main into your branch
+
+Merges go both ways. While `photos` is in progress, `main` gained `List tea in index`. To bring the latest `main` into your feature branch (to test your work against it, or to sort out conflicts early, on your branch rather than on `main`), stand on your branch and merge `main`:
+
+```console run
+$ git merge main -m "Merge main into photos"
+Merge made by the 'ort' strategy.
+ index.md | 1 +
+ 1 file changed, 1 insertion(+)
+$ git log --oneline --graph -4
+*   0035946 (HEAD -> photos) Merge main into photos
+|\
+| * 6cda281 (main) List tea in index
+* | 6a757ae Add photo tips
+|/
+*   a6459c5 Merge tea recipes
+|\
+```
+
+Now `photos` contains everything on `main`. So when the feature is finished and you merge it back, `main` hasn't moved past it, and the merge is a fast-forward:
+
+```console run
+$ git switch main
+Switched to branch 'main'
+$ git merge photos
+Updating 6cda281..0035946
+Fast-forward
+ photos.md | 1 +
+ 1 file changed, 1 insertion(+)
+ create mode 100644 photos.md
+$ git merge photos
+Already up to date.
+```
+
+Merging a second time does nothing: `Already up to date.` means everything in `photos` is already in `main`.
+
+<Callout kind="tip" title="Merge from main often, into main once">
+On a long-running branch, merging <code>main</code> in every day or two keeps each merge small and keeps surprises small. Station 6 shows the other way to catch up, rebasing your branch onto <code>main</code>, which gives a straighter history.
+</Callout>
+
+## When things go wrong
+
+- **Merging in the wrong direction.** `git merge main` while on `main` does nothing; `git merge feature` while on `feature` does nothing. Always check `git status` (first line) before merging: you merge *into* where you are.
+- **Uncommitted changes.** If your uncommitted edits touch files the merge needs to change, Git refuses before it starts (`Your local changes to the following files would be overwritten by merge`). Commit or stash them first (station 5). It's best to start every merge from a clean `git status`.
+- **A conflict.** If both sides changed the same lines, Git stops halfway and asks you to decide: `CONFLICT (content): Merge conflict in ...`. That's not an error, and nothing is lost. Station 3 is all about it, including `git merge --abort` to back out.
+- **An unwanted merge commit you haven't shared yet.** `git reset --hard ORIG_HEAD` puts your branch back where it was before the merge (line 4 explains reset; it throws away uncommitted work, so be clean first).
+
+## Try it
+
+A recipe repository with three branches: `soup` (ready to fast-forward), `desserts` and `tea` (both diverged from `main`). Merge them in different ways and watch the railway map: fast-forwards slide the label, merge commits draw a new junction.
+
+<Lab title="Three branches waiting to merge"
+  setup={['git init', 'echo "Recipe site" > README.md', 'git add README.md', 'git commit -m "Start recipe site"', 'git switch -c soup', 'echo "Lentil soup" > soup.md', 'git add soup.md', 'git commit -m "Add lentil soup"', 'git switch main', 'git switch -c desserts', 'echo "Mango lassi" > desserts.md', 'git add desserts.md', 'git commit -m "Add mango lassi"', 'git switch main', 'git switch -c tea', 'echo "Masala tea" > tea.md', 'git add tea.md', 'git commit -m "Add masala tea"', 'git switch main']}
+  intro="Try: git merge soup (a fast-forward), then git merge desserts (now main has moved, so a merge commit), then git merge --no-ff tea or git merge --ff-only tea. Use git log --oneline --all to read the result." />
+
+## Challenges
+
+<Lab id="b2-1" title="A fast-forward"
+  ask="The branch <b>soup</b> is two commits ahead of <b>main</b>. Merge it into <b>main</b> so that main simply moves forward, with no merge commit."
+  setup={['git init', 'echo "Recipe site" > README.md', 'git add README.md', 'git commit -m "Start recipe site"', 'git switch -c soup', 'echo "Lentil soup" > soup.md', 'git add soup.md', 'git commit -m "Add lentil soup"', 'echo "Tomato soup" >> soup.md', 'git commit -am "Add tomato soup"']}
+  goal={[
+    ['You are on main', 'g.head() === "main"'],
+    ['main points at the same commit as soup', 'g.same("main", "soup")'],
+    ['No merge commit was made', 'g.merges("main") === 0'],
+  ]}
+  hint="You are on soup. Switch to the branch that receives the work (main), then git merge soup."
+  solution={['git switch main', 'git merge soup']} />
+
+<Lab id="b2-2" title="A real merge commit"
+  ask="<b>main</b> and <b>desserts</b> have both moved on since they split. Merge <b>desserts</b> into <b>main</b>. Afterwards main must hold both the README change and <code>desserts.md</code>."
+  setup={['git init', 'echo "Recipe site" > README.md', 'git add README.md', 'git commit -m "Start recipe site"', 'git switch -c desserts', 'echo "Mango lassi" > desserts.md', 'git add desserts.md', 'git commit -m "Add mango lassi"', 'git switch main', 'echo "Now with desserts" >> README.md', 'git commit -am "Update README"']}
+  goal={[
+    ['main ends in a merge commit with two parents', 'g.parents("main") === 2'],
+    ['All of desserts is now in main', 'g.ancestor("desserts", "main")'],
+    ['main has the README change and desserts.md', 'g.file("README.md", "main") === "Recipe site\\nNow with desserts" && g.file("desserts.md", "main") === "Mango lassi"'],
+    ['desserts did not move', 'g.msg("desserts") === "Add mango lassi"'],
+  ]}
+  hint="You are already on main. git merge desserts makes the merge commit (add -m 'Merge desserts' to give it a message)."
+  solution={['git merge desserts -m "Merge desserts"']} />
+
+<Lab id="b2-3" title="Keep the loop with --no-ff"
+  ask="The branch <b>tea</b> could be fast-forwarded into <b>main</b>, but your team wants every feature to show as a merge commit. Merge it so main ends in a merge commit with the message <b>Merge tea recipes</b>."
+  setup={['git init', 'echo "Recipe site" > README.md', 'git add README.md', 'git commit -m "Start recipe site"', 'git switch -c tea', 'echo "Masala tea" > tea.md', 'git add tea.md', 'git commit -m "Add masala tea"', 'git switch main']}
+  goal={[
+    ['main ends in a merge commit', 'g.parents("main") === 2'],
+    ['Its message is Merge tea recipes', 'g.msg("main") === "Merge tea recipes"'],
+    ['tea is part of main', 'g.ancestor("tea", "main")'],
+  ]}
+  hint="git merge --no-ff tea -m 'Merge tea recipes'"
+  solution={['git merge --no-ff tea -m "Merge tea recipes"']} />
+
+<Lab id="b2-4" title="Catch your branch up with main"
+  ask="You're working on <b>photos</b>. Meanwhile <b>main</b> got a new commit. Bring main's work into <b>photos</b> with a merge (stay on photos), without changing main."
+  setup={['git init', 'echo "Index" > index.md', 'git add index.md', 'git commit -m "Add index"', 'git switch -c photos', 'echo "Daylight is best" > photos.md', 'git add photos.md', 'git commit -m "Add photo tips"', 'git switch main', 'echo "- masala tea" >> index.md', 'git commit -am "List tea in index"', 'git switch photos']}
+  goal={[
+    ['You are on photos', 'g.head() === "photos"'],
+    ['photos now contains everything on main', 'g.ancestor("main", "photos")'],
+    ['photos ends in a merge commit', 'g.parents("photos") === 2'],
+    ['main is unchanged', 'g.msg("main") === "List tea in index" && g.count("main") === 2'],
+  ]}
+  hint="Stay on photos and run git merge main (add -m 'Merge main into photos')."
+  solution={['git merge main -m "Merge main into photos"']} />
+
+## Quiz
+
+<Quiz q={[
+  {q: 'You are on main and run git merge feature. Which branch moves?', o: ['feature', 'main', 'Both', 'Neither: a new branch is made'], a: 1, w: 'A merge only ever moves the branch you are on. feature stays where it was.'},
+  {q: 'When does git merge do a fast-forward?', o: ['When the branches changed different files', 'When you add -m', 'When the branch you are on has no commits the other lacks, so its name can just slide forward', 'Always, unless there is a conflict'], a: 2, w: 'If your branch is an ancestor of the other, nothing needs combining. Git moves the name and makes no commit.'},
+  {q: 'What is the merge base?', o: ['The newest commit both branches share', 'The first commit of the repository', 'The branch you merge into', 'The merge commit Git makes'], a: 0, w: 'Git compares each tip with the merge base to see what each side changed since they split. git merge-base A B prints it.'},
+  {q: 'What is special about a merge commit?', o: ['It has no snapshot', 'It can never be undone', 'It is stored on both branches', 'It has two parents'], a: 3, w: 'A merge commit has a snapshot, an author and a message like any commit, plus two parents: the first is the branch you were on, the second the branch you merged in.'},
+  {q: 'Your branches have diverged and you run git merge --ff-only other. What happens?', o: ['Git makes a merge commit', 'Git refuses with Not possible to fast-forward, and changes nothing', 'Git rebases your branch', 'Git deletes your new commits'], a: 1, w: '--ff-only only allows a fast-forward. If the branches diverged it stops, so you can choose to merge or rebase.'},
+]} />
+
+## Exercises
+
+<details>
+<summary>1. Predict fast-forward or merge commit</summary>
+
+For each case, say whether `git merge X` (with no options) fast-forwards or makes a merge commit:
+
+1. You made `X` from `main`, committed twice on `X`, and nobody touched `main`.
+2. Same, but you also committed once on `main` afterwards.
+3. `X` is behind `main`: it points at an older commit on `main`'s line.
+
+Answer: 1 fast-forwards. 2 makes a merge commit (the branches diverged). 3 does neither: Git prints `Already up to date.`, because everything in `X` is already in `main`.
+</details>
+
+<details>
+<summary>2. Find where two branches split</summary>
+
+In a repository with a merged feature branch, how do you find the commit where `feature` left `main`, before the merge?
+
+Answer: run `git merge-base main feature` *before* merging; it prints the merge base. After a fast-forward merge they're the same commit, so the merge base is `feature` itself. After a merge commit `M`, you can still find the old fork with `git merge-base M^1 M^2`: `M^1` and `M^2` are the merge's first and second parents.
+</details>
+
+<details>
+<summary>3. Read a graph</summary>
+
+What happened here?
+
+```console
+*   f3 (HEAD -> main) Merge branch 'login'
+|\
+| * e2 (login) Add password check
+| * d1 Add login form
+* | c3 Fix footer
+|/
+* b2 Start
+```
+
+Answer: `login` was made from `b2`. Two commits were made on it (`d1`, `e2`) while `main` got `c3`. Then, on `main`, `git merge login` made the merge commit `f3`, whose first parent is `c3` and second parent is `e2`. `git log --first-parent` would show `f3`, `c3`, `b2`.
+</details>
+
+## Build: a feature merged both ways
+
+On your own computer, in the notes repository with the `feature/ideas` branch from station 1 (or any repository):
+
+1. Make sure `main` hasn't moved since you made the branch: `git log --oneline --graph --all` should be a straight line.
+2. `git switch main`, then `git merge feature/ideas`. Read the output: it should say `Fast-forward`.
+3. Make a new branch, `git switch -c feature/links`, and commit a change to a new file `links.md`.
+4. `git switch main` and commit a small change to `README.md`, so the branches diverge. Check the fork with `git log --oneline --graph --all` and find it with `git merge-base main feature/links`.
+5. `git merge feature/links`. Accept or edit the message in your editor. The output should say `Merge made by the 'ort' strategy.`
+6. Look at the result with `git log --oneline --graph`, `git log --first-parent --oneline` and `git cat-file -p HEAD` (two `parent` lines).
+7. Make one more small branch and merge it with `git merge --no-ff`, to see a merge commit where a fast-forward was possible.
+
+| Command | What it does |
+| --- | --- |
+| `git merge X` | Bring branch X into the current branch (fast-forward if possible, else a merge commit) |
+| `git merge --no-ff X` | Always make a merge commit |
+| `git merge --ff-only X` | Only fast-forward; refuse otherwise |
+| `git merge X -m "msg"` | Give the merge commit's message without opening an editor |
+| `git merge-base A B` | Print the newest commit A and B share |
+| `git log --oneline --graph --all` | Draw every branch and its merges |
+| `git log --first-parent` | Follow only the main line, one entry per merge |
+| `git log --merges` | List only merge commits |
+| `git branch --merged` | Branches already merged into the current one |
+| `git config merge.ff false` / `only` | Make --no-ff or --ff-only the default |

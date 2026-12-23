@@ -1,0 +1,436 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "GitHub: your account and signing in from Git"
+line: r
+module: r1
+meta: "about 45 minutes · real Git sessions · 1 playground · 3 challenges · 5-question quiz · 3 exercises"
+lede: "Make a GitHub account, set up a profile that is safe to show the world, and create your first repository on github.com. Then teach the Git on your computer to prove who you are, over HTTPS with a token or a credential manager, or over SSH with a key, so that git push just works."
+---
+import Fig from '../../components/Fig.astro';
+import Lab from '../../components/Lab.astro';
+import Quiz from '../../components/Quiz.astro';
+import Callout from '../../components/Callout.astro';
+
+## The picture
+
+<Fig name="r1-two-ways" caption="Your Git talks to GitHub over one of two roads. Over HTTPS it shows a token, which a credential manager keeps for you. Over SSH it proves it holds the private half of a key whose public half you gave GitHub." />
+
+Three ideas carry this lesson:
+
+1. **GitHub is a website that keeps copies of Git repositories.** Git works fine without it. GitHub adds a place to share, back up and work on repositories with other people, and an account is your name there.
+2. **Git must prove who you are before GitHub lets it push.** Anyone may read a public repository, but only people with access may change it. Your GitHub password does not work for this; a token or an SSH key does.
+3. **The address of the repository decides the road.** `https://github.com/mitu/notes.git` uses HTTPS and a token. `git@github.com:mitu/notes.git` uses SSH and a key. You can switch a repository from one to the other at any time.
+
+## Make a GitHub account
+
+Go to `github.com` and choose **Sign up**. GitHub asks for three things:
+
+| Field | What to know |
+| --- | --- |
+| Email | Use one you will keep for years. You can add more later and choose which one is your main address. |
+| Password | A long one that you use nowhere else. A password manager helps. |
+| Username | Your public name on GitHub, and part of every repository address: `github.com/mitu/notes`. Letters, numbers and single hyphens only, and it can't start or end with a hyphen. Pick something you'd be happy to put on a CV. |
+
+GitHub then emails you a code to prove the address is yours, and may show a small puzzle to check you are a person. The free plan is enough for everything in this course: unlimited public and private repositories, GitHub Actions minutes for small projects, and GitHub Pages for websites.
+
+### Turn on two-factor authentication
+
+**Two-factor authentication** (2FA) means signing in needs your password *and* a second thing only you have, usually a code from an authenticator app on your phone, or a passkey. GitHub requires it for accounts that contribute code, and will ask you to set it up soon after you join. Do it straight away under **Settings > Password and authentication**, and save the **recovery codes** it gives you somewhere safe (a password manager, or printed in a drawer). If you lose your phone and your recovery codes, you can lose the account.
+
+<Callout kind="warn" title="2FA does not get in Git's way">
+After 2FA is on, Git on your computer never asks for the 2FA code. The token or SSH key you set up below is already a strong proof of who you are. That is one more reason your password can't be used by Git.
+</Callout>
+
+### Your profile
+
+Your profile page is `github.com/<username>`. Click your picture at the top right, then **Settings > Public profile** to fill it in:
+
+- **Name**: shown next to your username. It can be your real name or not.
+- **Bio**, **Pronouns**, **URL**, **Social accounts**, **Company** and **Location**: all optional. Share only what you are happy for anyone to see.
+- **Profile picture**: GitHub makes a pattern for you if you don't upload one.
+
+The page also shows your public repositories, the ones you **pin**, and a green grid of how many days you made contributions. Line 7 shows how to add a profile README: a repository with the same name as your username, whose README appears at the top of your profile.
+
+### Keep your email address private
+
+Every commit holds an author email (station 1·4 showed this). When you push public commits, that email is public too. GitHub gives you a private address to use instead. Under **Settings > Emails**:
+
+1. Tick **Keep my email addresses private**. GitHub then shows your private address, in the form `ID+username@users.noreply.github.com`, where ID is a number GitHub gives your account.
+2. Tick **Block command line pushes that expose my email**, so a push with your real address in it is refused.
+3. Tell Git to use that address for your commits:
+
+```console
+$ git config --global user.email "12345678+mitu@users.noreply.github.com"
+```
+
+(Use the address GitHub shows you, not this example.) GitHub still counts these commits as yours, because the address belongs to your account.
+
+## Public and private repositories
+
+A **public** repository can be seen, cloned and forked by anyone on the internet, even people without an account. Only you, and people you invite, can push to it. Open-source projects, portfolios and course work you want to show are public.
+
+A **private** repository is invisible to everyone except you and the people you invite as **collaborators** (under the repository's **Settings > Collaborators**). Use it for unfinished work, anything with personal data, and anything you're not allowed to share.
+
+| | Public | Private |
+| --- | --- | --- |
+| Who can see and clone it | Anyone | Only you and invited people |
+| Who can push | You and collaborators | You and collaborators |
+| Shows on your profile | Yes | Only to you |
+| Good for | Open source, portfolio, learning in the open | Personal, unfinished or secret work |
+
+You can change a repository from one to the other later, under its **Settings > General**, in the **Danger Zone** at the bottom. Making a private repository public shows its whole history, so check old commits for secrets first.
+
+<Callout kind="warn" title="Private is not a safe for passwords">
+Never commit passwords, API keys or tokens, even to a private repository. Private repositories get shared, cloned onto laptops and made public by mistake. Line 4 shows what to do if a secret does slip in.
+</Callout>
+
+## Create a repository on GitHub
+
+Click **+** at the top right of any GitHub page and choose **New repository** (or go straight to `github.com/new`). The form asks for:
+
+- **Owner**: your account, or an organisation you belong to.
+- **Repository name**: short, lower case, words joined by hyphens: `notes`, `recipe-site`. GitHub suggests a random name if you can't think of one.
+- **Description**: one optional sentence that appears at the top of the repository.
+- **Visibility**: **Public** or **Private**.
+- **Starting files**: a choice to add a **README** file, a **.gitignore** chosen from a list of templates for languages and tools (Node, Python, Unity and many more), and a **licence** chosen from a list.
+
+Then press **Create repository**.
+
+Which starting files to choose depends on where the project is now:
+
+- **The project already exists on your computer**, with commits. Leave all the starting files off. You want an *empty* repository on GitHub, so that your first push fills it with your history and nothing clashes.
+- **You are starting from nothing.** Add a README (and a .gitignore and licence if you like). GitHub makes a first commit with them, and you `git clone` the repository to start work.
+
+An empty repository opens on a **Quick setup** page that shows its address (with an HTTPS / SSH switch) and the exact commands to fill it. The ones for "push an existing repository from the command line" are:
+
+```console
+$ git remote add origin https://github.com/mitu/notes.git
+$ git branch -M main
+$ git push -u origin main
+```
+
+`git branch -M main` renames your current branch to `main`, in case it was called `master`; if it is already `main` it changes nothing. Station 3·2 explains every word of the other two commands. Here is what they do to Mitu's notes repository, which has three commits on Mitu's computer and an empty `mitu/notes` on GitHub:
+
+```console run setup=r1-notes
+$ git remote -v
+$ git remote add origin https://github.com/mitu/notes.git
+$ git remote -v
+origin	https://github.com/mitu/notes.git (fetch)
+origin	https://github.com/mitu/notes.git (push)
+$ git push -u origin main
+To https://github.com/mitu/notes.git
+ * [new branch]      main -> main
+branch 'main' set up to track 'origin/main'.
+```
+
+The first `git remote -v` prints nothing: the repository doesn't know about GitHub yet. `git remote add` saves the address under the short name `origin`, and the push sends the three commits. On real GitHub, `git push` also prints some progress lines (counting and writing objects) and, before any of that, asks Git to prove who you are. That is the rest of this lesson.
+
+<Callout kind="gh">
+Reload the repository page after the push and the Quick setup page is gone: you see your files, the README shown under them, and "3 commits" near the top. Click it to read the same history <code>git log</code> shows.
+</Callout>
+
+## Signing in over HTTPS
+
+An HTTPS address looks like `https://github.com/mitu/notes.git`. Anyone may clone or fetch a public repository over HTTPS without signing in. Pushing, and anything at all with a private repository, needs a username and a **personal access token**.
+
+### Why not your password
+
+Since August 2021 GitHub refuses account passwords for Git over HTTPS. If you type your password when Git asks, the push fails with a message that password authentication is not supported. A token is better in every way: you can make one that only works on one repository, only for a few months, and only for pushing code, and you can cancel it without changing your password.
+
+### Personal access tokens
+
+A **personal access token** (PAT) is a long random string that stands in for your password. Make one under your picture > **Settings > Developer settings > Personal access tokens**. There are two kinds:
+
+| | Fine-grained token | Token (classic) |
+| --- | --- | --- |
+| Starts with | `github_pat_` | `ghp_` |
+| Works on | Repositories you choose, owned by one account or organisation | Every repository you can reach |
+| Permissions | Chosen one by one (for pushing code: **Contents**, read and write) | Broad scopes (for pushing code: `repo`) |
+| Expiry | Required (you choose how long) | Optional, but you should set one |
+| Use it for | Almost everything: GitHub recommends it | Tools that don't support fine-grained tokens yet |
+
+To make a fine-grained token for pushing to your notes:
+
+1. **Settings > Developer settings > Personal access tokens > Fine-grained tokens > Generate new token**.
+2. Give it a name you'll recognise ("laptop git"), an expiration (90 days is a good start) and a resource owner (you).
+3. Under **Repository access** choose **Only select repositories** and pick `notes`.
+4. Under the repository permissions set **Contents** to **Read and write**. (GitHub adds **Metadata: Read-only** by itself.)
+5. Press **Generate token** and copy it straight away. GitHub shows it only once.
+
+The next time Git asks for a password on `github.com`, give your GitHub username and paste the token as the password. Treat a token exactly like a password: never commit it, never paste it into a chat or an issue. If one leaks, delete it on the same page and make a new one.
+
+### Credential managers: type it once
+
+Typing a token on every push would be awful, so Git hands the job to a **credential helper**, a small program that stores the login and gives it to Git when asked. Which one to use depends on your system:
+
+| System | Helper | How you get it |
+| --- | --- | --- |
+| Windows | Git Credential Manager | Comes with Git for Windows, already switched on |
+| macOS | Git Credential Manager, or the built-in `osxkeychain` helper | `brew install --cask git-credential-manager`, or `git config --global credential.helper osxkeychain` |
+| Linux | Git Credential Manager, or `libsecret` | GCM from its release page; `libsecret` from your distribution |
+
+**Git Credential Manager** (GCM) is the friendliest. The first time you push to GitHub it opens a browser window where you sign in to GitHub as usual (2FA and all) and allow access. GCM receives a token, stores it in your system's secure store (Windows Credential Manager, the macOS Keychain, or a Linux secret service) and hands it to Git from then on. You never make or copy a token yourself.
+
+You can see which helper Git uses:
+
+```console
+$ git config --global credential.helper
+```
+
+On Windows this usually prints `manager`; on a Mac with the keychain helper, `osxkeychain`. No output means no helper is set and Git will ask every time.
+
+<Callout kind="warn" title="Avoid the store helper">
+<code>git config --global credential.helper store</code> saves your login in a plain text file, <code>~/.git-credentials</code>, that any program on your computer can read. Use a real credential manager instead. If you must, the <code>cache</code> helper keeps it in memory only, for 15 minutes by default.
+</Callout>
+
+## Signing in over SSH
+
+**SSH** is another way to talk to GitHub. Instead of a token you use a **key pair**: two linked files made on your computer.
+
+- The **private key** (`~/.ssh/id_ed25519`) never leaves your computer. It is the secret.
+- The **public key** (`~/.ssh/id_ed25519.pub`) you give to GitHub. It can only check proofs made with the private key; it can't make them, so it's safe to share.
+
+When you push, GitHub sends a challenge that only the private key can answer, and so it knows it's you. No secret ever crosses the network.
+
+### 1. Make a key
+
+```console
+$ ssh-keygen -t ed25519 -C "mitu@example.com"
+```
+
+`-t ed25519` picks the Ed25519 type: short, fast and secure. `-C` adds a comment, usually your email, so you can tell keys apart later. `ssh-keygen` then asks two things:
+
+- **Where to save the key.** Press <kbd>Enter</kbd> for the default, `~/.ssh/id_ed25519`. If a key is already there, say no to overwriting it and use the one you have.
+- **A passphrase**, twice. This locks the private key file, so a stolen laptop doesn't mean a stolen key. Choose one; the agent below means you rarely type it.
+
+It finishes by saying where it saved the private and public keys, and prints a fingerprint and a small picture made of characters. (On a very old system without Ed25519, use `ssh-keygen -t rsa -b 4096 -C "mitu@example.com"`.)
+
+### 2. Give the key to the SSH agent
+
+The **ssh-agent** is a background program that holds your unlocked key, so you type the passphrase once per session rather than on every push.
+
+```console
+$ eval "$(ssh-agent -s)"
+$ ssh-add ~/.ssh/id_ed25519
+```
+
+The first line starts the agent (on Linux and in Git Bash on Windows) and prints its process id; the second asks for your passphrase and adds the key. On macOS use `ssh-add --apple-use-keychain ~/.ssh/id_ed25519` instead, which also saves the passphrase in your Keychain, and add these lines to `~/.ssh/config` so it's loaded by itself:
+
+```ini
+Host github.com
+  AddKeysToAgent yes
+  UseKeychain yes
+  IdentityFile ~/.ssh/id_ed25519
+```
+
+### 3. Add the public key to GitHub
+
+Show the public key and copy the whole line, from `ssh-ed25519` to your email:
+
+```console
+$ cat ~/.ssh/id_ed25519.pub
+```
+
+On GitHub, go to your picture > **Settings > SSH and GPG keys** and press **New SSH key**. Give it a title that names the computer ("Mitu's laptop"), leave the key type as **Authentication Key**, paste the line into **Key**, and press **Add SSH key**. Copy the `.pub` file, never the private key. If you ever paste the private key anywhere, delete that key pair and make a new one.
+
+### 4. Test it
+
+```console
+$ ssh -T git@github.com
+```
+
+The first time, SSH says it has never met `github.com` before, shows the server's key fingerprint and asks `Are you sure you want to continue connecting (yes/no/[fingerprint])?`. Check the fingerprint against the list on GitHub's documentation page "GitHub's SSH key fingerprints", then type `yes`. SSH remembers it in `~/.ssh/known_hosts` and won't ask again. If it all works, GitHub replies:
+
+```console
+Hi mitu! You've successfully authenticated, but GitHub does not provide shell access.
+```
+
+That greeting is success: GitHub knows the key is Mitu's. "Does not provide shell access" only means you can't log in to GitHub's servers to run commands, which nobody can. If you see `Permission denied (publickey)` instead, the key isn't in the agent (`ssh-add -l` lists what is) or isn't on GitHub.
+
+### 5. Use SSH addresses
+
+SSH only happens when the repository's address is an SSH one. On GitHub, press the green **Code** button and choose the **SSH** tab to get it. To switch an existing repository from HTTPS to SSH, change the address of `origin`:
+
+```console run
+$ git remote set-url origin git@github.com:mitu/notes.git
+$ git remote -v
+origin	git@github.com:mitu/notes.git (fetch)
+origin	git@github.com:mitu/notes.git (push)
+```
+
+`git@github.com:mitu/notes.git` reads as: log in as the user `git` on the computer `github.com`, and ask for the repository `mitu/notes.git`. Everyone uses the user name `git`; GitHub tells people apart by their key. Switching back is the same command with the HTTPS address:
+
+```console run
+$ git remote set-url origin https://github.com/mitu/notes.git
+$ git remote get-url origin
+https://github.com/mitu/notes.git
+```
+
+<Callout kind="tip" title="When SSH is blocked">
+Some school and office networks block SSH's normal port, 22, and <code>ssh -T git@github.com</code> just hangs. GitHub also answers SSH on port 443 at <code>ssh.github.com</code>. Try <code>ssh -T -p 443 git@ssh.github.com</code>; if that works, add <code>Hostname ssh.github.com</code> and <code>Port 443</code> under <code>Host github.com</code> in <code>~/.ssh/config</code>.
+</Callout>
+
+## HTTPS or SSH?
+
+Both are safe and both are used by professionals every day. Pick one and set it up well.
+
+| | HTTPS with a credential manager | SSH with a key |
+| --- | --- | --- |
+| Address | `https://github.com/mitu/notes.git` | `git@github.com:mitu/notes.git` |
+| Set-up | Easiest: GCM opens a browser once | A few steps: make a key, add it to the agent and to GitHub |
+| What GitHub checks | A token | Your key |
+| Works through strict firewalls | Almost always (port 443) | Sometimes needs port 443 at `ssh.github.com` |
+| Expires | Tokens can expire and need renewing | Keys last until you remove them |
+| Good for | Beginners, Windows, quick set-up | People on several machines, Linux, long-lived set-ups |
+
+You can mix them: clone some repositories over HTTPS and others over SSH. Each repository uses whatever address its `origin` has.
+
+## The GitHub CLI: gh auth login
+
+The **GitHub CLI**, the command `gh`, lets you work with GitHub from the terminal: create repositories, open pull requests, read issues. Install it from `cli.github.com` (or `winget install --id GitHub.cli` on Windows, `brew install gh` on macOS), then sign in:
+
+```console
+$ gh auth login
+```
+
+It asks a few questions with arrow-key menus: which GitHub you use (GitHub.com), your preferred protocol for Git operations (**HTTPS** or **SSH**), and how to sign in. Choose **Login with a web browser**: `gh` shows a one-time code, opens `github.com` in your browser, and you paste the code there and allow access. If you chose HTTPS, it offers to set up Git to use your GitHub login too, so `git push` works with no token to copy. If you chose SSH, it can find your public key and upload it to your account for you.
+
+Afterwards, check where you stand:
+
+```console
+$ gh auth status
+```
+
+It lists each account you're signed in to and the protocol Git uses with it. Two more `gh` commands are useful straight away. `gh auth setup-git` makes `gh` Git's credential helper for GitHub, if you skipped that question. `gh repo create` makes a GitHub repository without opening the website; from inside an existing project, this creates a public `notes`, adds it as `origin` and pushes:
+
+```console
+$ gh repo create notes --public --source=. --remote=origin --push
+```
+
+## Try it
+
+The playground can't make real accounts or keys, but it has a pretend GitHub. `github create NAME` makes an empty repository at `https://github.com/you/NAME.git`, as if you had used the New repository form; `github create NAME --readme` makes one with a README commit. Practise the Quick setup steps and watch the GitHub copy appear under your graph.
+
+<Lab title="A local notes repository, and a GitHub to put it on"
+  setup={['mkdir notes', 'cd notes', 'git init', 'echo "# My notes" > README.md', 'git add README.md', 'git commit -m "Start notes"', 'echo "- buy tea" > shopping.md', 'git add shopping.md', 'git commit -m "Add shopping list"']}
+  intro="You're in ~/notes, a repository with two commits. Try: github create notes, git remote add origin https://github.com/you/notes.git, git push -u origin main, git remote -v. (Skip git branch -M main here: your branch is already main.)" />
+
+## Challenges
+
+<Lab id="r1-1" title="Publish an existing project"
+  ask="Your recipe repository has two commits. A new, empty repository is waiting on GitHub at <code>https://github.com/you/recipes.git</code>. Connect it as <b>origin</b> and push <b>main</b> so that main tracks <code>origin/main</code>."
+  setup={['mkdir recipes', 'cd recipes', 'git init', 'echo "# Recipes" > README.md', 'git add README.md', 'git commit -m "Start recipes"', 'echo "Dal: lentils, turmeric, salt" > dal.md', 'git add dal.md', 'git commit -m "Add dal"', 'github create recipes']}
+  goal={[
+    ['origin points at you/recipes on GitHub', 'g.remote("origin") === "https://github.com/you/recipes.git"'],
+    ['GitHub has both commits on main', 'g.ghCount("main") === 2 && g.pushed("main")'],
+    ['main tracks origin/main', 'g.upstream("main") === "origin/main"'],
+  ]}
+  hint="Three steps from the Quick setup page: git remote add origin with the address, then git push with -u, the remote name and the branch."
+  solution={['git remote add origin https://github.com/you/recipes.git', 'git push -u origin main']} />
+
+<Lab id="r1-2" title="Start from GitHub"
+  ask="Someone made a repository on GitHub with a README already in it: <code>https://github.com/you/timetable.git</code>. Get a copy on your computer, go into its folder, and commit a file <code>monday.txt</code> with the message <b>Add Monday</b>."
+  setup={['github create timetable --readme']}
+  goal={[
+    ['You have a local copy with origin set', 'g.remote("origin") === "https://github.com/you/timetable.git"'],
+    ['main holds the README commit and yours', 'g.count("main") === 2'],
+    ['Your commit is called Add Monday and holds monday.txt', 'g.msg("main") === "Add Monday" && g.file("monday.txt", "main") !== null'],
+  ]}
+  hint="git clone the address, then cd into the folder clone made (it's named after the repository). Make the file with echo, add it and commit."
+  solution={['git clone https://github.com/you/timetable.git', 'cd timetable', 'echo "Maths, Physics" > monday.txt', 'git add monday.txt', 'git commit -m "Add Monday"']} />
+
+<Lab id="r1-3" title="Switch to SSH"
+  ask="This repository pushes over HTTPS. You've set up an SSH key, so change <b>origin</b> to the SSH address of the same repository, <code>git@github.com:you/notes.git</code>, without removing the remote."
+  setup={['mkdir notes', 'cd notes', 'git init', 'echo "# Notes" > README.md', 'git add README.md', 'git commit -m "Start notes"', 'github create notes', 'git remote add origin https://github.com/you/notes.git', 'git push -u origin main']}
+  goal={[
+    ['origin uses the SSH address', 'g.remote("origin") === "git@github.com:you/notes.git"'],
+    ['main still tracks origin/main', 'g.upstream("main") === "origin/main"'],
+  ]}
+  hint="git remote set-url takes the remote's name and its new address. Check with git remote -v."
+  solution={['git remote set-url origin git@github.com:you/notes.git', 'git remote -v']} />
+
+(The playground can't really talk SSH, so after this challenge pushes from it won't work. On your own computer they would, once your key is on GitHub.)
+
+## When signing in goes wrong
+
+| What you see | What it means | What to do |
+| --- | --- | --- |
+| `remote: Support for password authentication was removed` | You typed your GitHub password | Use a token, or install Git Credential Manager and sign in through the browser |
+| `remote: Repository not found.` (for a repository you know exists) | It's private and you're signed in as someone else, or your token can't see it | Check the address; give the token access to that repository; clear the stored login (below) |
+| `remote: Permission to mitu/notes.git denied to rafi.` | Git is signing in as another account | Remove the old login from your credential manager and push again |
+| `Permission denied (publickey).` | SSH found no key that GitHub knows | `ssh-add -l` to see loaded keys; check **Settings > SSH and GPG keys** |
+| `ssh: connect to host github.com port 22: Connection timed out` | The network blocks SSH's port | Use port 443 at `ssh.github.com` (see the tip above) or HTTPS |
+| Pushes worked for months, then fail | Your token expired | Make a new token, or sign in again through GCM |
+
+To make Git forget a stored HTTPS login, remove the `github.com` entry in your system's store: **Credential Manager > Windows Credentials** on Windows, **Keychain Access** on macOS (search for `github.com`). With GCM you can also run `git credential-manager github logout mitu` in recent versions; the next push asks you to sign in again.
+
+## Quiz
+
+<Quiz q={[
+  {q: 'Git asks for a password when you push to GitHub over HTTPS. What should you give it?', o: ['Your GitHub password', 'A personal access token (or let a credential manager sign you in)', 'Your 2FA code', 'Your SSH private key'], a: 1, w: 'GitHub stopped accepting account passwords for Git over HTTPS in 2021. A token, or Git Credential Manager signing in through your browser, takes its place.'},
+  {q: 'Which file do you paste into GitHub under Settings > SSH and GPG keys?', o: ['~/.ssh/id_ed25519', '~/.ssh/known_hosts', '~/.ssh/config', '~/.ssh/id_ed25519.pub'], a: 3, w: 'The .pub file is the public key and is safe to share. The file without .pub is the private key and must never leave your computer.'},
+  {q: 'ssh -T git@github.com prints: Hi mitu! You have successfully authenticated, but GitHub does not provide shell access. What does it mean?', o: ['It worked: GitHub knows your key belongs to mitu', 'The key is wrong', 'You need to enable shell access in Settings', 'SSH is blocked on your network'], a: 0, w: 'That greeting is the success message. Nobody gets a shell on GitHub; the important part is that it greets you by your username.'},
+  {q: 'Your project already has commits on your computer. Which starting files should you choose on the New repository form?', o: ['A README only', 'A README, a .gitignore and a licence', 'None: create an empty repository and push to it', 'A .gitignore only'], a: 2, w: 'An empty GitHub repository takes your existing history cleanly with git push -u origin main. Starting files would make a commit on GitHub that your local history does not have.'},
+  {q: 'Why is a fine-grained personal access token usually better than a classic one?', o: ['It never expires', 'It can be limited to chosen repositories and chosen permissions', 'It works without an internet connection', 'It also works as your GitHub password'], a: 1, w: 'Fine-grained tokens are scoped to the repositories and permissions you pick, and must expire, so a leaked one does far less harm.'},
+]} />
+
+## Exercises
+
+<details>
+<summary>1. Write the commands to move a repository from HTTPS to SSH and check it</summary>
+
+Your `game` repository's `origin` is `https://github.com/mitu/game.git`. Write the commands to switch it to SSH, check the new address, and prove SSH works.
+
+Answer:
+
+```console
+$ git remote set-url origin git@github.com:mitu/game.git
+$ git remote -v
+$ ssh -T git@github.com
+```
+
+`git remote -v` should show the `git@github.com:` address twice, for fetch and push, and `ssh -T` should greet you by name. Then `git push` works over SSH.
+</details>
+
+<details>
+<summary>2. Choose the right token</summary>
+
+Nadia wants a token that lets a script on Nadia's laptop push to one repository, `nadia/timetable`, and nothing else, for three months. Which kind of token, and which settings?
+
+Answer: a **fine-grained** token, made under **Settings > Developer settings > Personal access tokens > Fine-grained tokens**, with an expiration of 90 days, resource owner `nadia`, **Repository access: Only select repositories** with `timetable` picked, and the repository permission **Contents: Read and write**. A classic token with the `repo` scope would also work, but would let the script push to every repository Nadia can reach.
+</details>
+
+<details>
+<summary>3. Read the error</summary>
+
+Rafi used to work on Mitu's laptop and signed in there. Now Mitu pushes and sees `remote: Permission to mitu/notes.git denied to rafi.` What happened, and how does Mitu fix it?
+
+Answer: the credential manager still holds Rafi's login, so Git signs in as Rafi, who can't push to `mitu/notes`. Mitu removes the stored `github.com` login (Windows Credential Manager, or Keychain Access on macOS, or `git credential-manager github logout rafi`) and pushes again. This time GCM asks who is signing in, and Mitu signs in with their own account.
+</details>
+
+## Build: a GitHub account your Git can push to
+
+Do this on your own computer, with your real account:
+
+1. Sign up at `github.com`, confirm your email, and turn on two-factor authentication under **Settings > Password and authentication**. Save the recovery codes.
+2. Fill in **Settings > Public profile** (at least a name and a picture), and under **Settings > Emails** tick **Keep my email addresses private**. Set your commits to use the private address with `git config --global user.email`.
+3. Pick a road:
+   - **HTTPS**: check `git config --global credential.helper` shows a credential manager (install GCM if not).
+   - **SSH**: run `ssh-keygen -t ed25519 -C "your email"`, add the key to the agent, paste the `.pub` file into **Settings > SSH and GPG keys**, and check `ssh -T git@github.com` greets you.
+4. Create an empty **private** repository called `notes` with **New repository**, with no README, .gitignore or licence.
+5. In the notes repository from station 1·4, run the Quick setup commands, using the HTTPS or SSH address to match your road: `git remote add origin ...` and `git push -u origin main`.
+6. Reload the page on GitHub. Your files and commits are there. If Git asked you to sign in, it shouldn't ask again on the next push.
+7. Optional: install the GitHub CLI and run `gh auth login`, then `gh auth status`.
+
+| Command | What it does |
+| --- | --- |
+| `git remote add origin <url>` | Save a GitHub address under the name `origin` |
+| `git push -u origin main` | Send `main` to GitHub the first time and remember where it goes |
+| `git remote -v` | Show each remote's addresses |
+| `git remote set-url origin <url>` | Change a remote's address (for example HTTPS to SSH) |
+| `git config --global credential.helper` | Show which credential helper keeps your HTTPS login |
+| `ssh-keygen -t ed25519 -C "email"` | Make an SSH key pair |
+| `ssh-add ~/.ssh/id_ed25519` | Give your key to the SSH agent |
+| `ssh -T git@github.com` | Check GitHub accepts your SSH key |
+| `gh auth login` | Sign the GitHub CLI (and optionally Git) in to GitHub |
+| `gh auth status` | Show which accounts the GitHub CLI is signed in to |

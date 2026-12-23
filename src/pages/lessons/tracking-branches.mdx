@@ -1,0 +1,470 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Tracking branches and staying in sync"
+line: r
+module: r3
+meta: "about 45 minutes · real Git sessions · 1 playground · 3 challenges · 5-question quiz · 3 exercises"
+lede: "A branch can remember which remote branch it goes with: its upstream. That one link is why plain git push and git pull work, and how Git can tell you that you are 2 commits ahead and 1 behind. Learn to set it, read it, choose how pull joins work together, and tidy up branches that were deleted on GitHub."
+---
+import Fig from '../../components/Fig.astro';
+import Lab from '../../components/Lab.astro';
+import Quiz from '../../components/Quiz.astro';
+import Callout from '../../components/Callout.astro';
+
+## The picture
+
+<Fig name="r3-ahead-behind" caption="Your <code>exams</code> branch tracks <code>origin/exams</code>. Since they split, you made one commit GitHub doesn't have (ahead 1) and the laptop pushed one you don't have (behind 1). <code>git branch -vv</code> shows this as <code>[origin/exams: ahead 1, behind 1]</code>." />
+
+Three ideas carry this lesson:
+
+1. **An upstream is a branch's partner on a remote.** When `exams` tracks `origin/exams`, a plain `git push` sends `exams` there and a plain `git pull` brings that branch in. Set it once with `git push -u`.
+2. **Ahead and behind are just counts.** Ahead: commits on your branch that its upstream doesn't have. Behind: commits on the upstream that your branch doesn't have. Both at once means the branches have **diverged**.
+3. **A pull must choose how to join diverged work.** Merge makes a merge commit; rebase replays your commits on top; fast-forward-only refuses. Tell Git your choice once with `pull.rebase` or `pull.ff`.
+
+## Upstream branches
+
+Mitu keeps a school timetable on GitHub and works on it from two computers: a desktop (`~/timetable`) and a laptop (`~/timetable-laptop`, a clone of the same GitHub repository). On the desktop Mitu starts an `exams` branch. `git branch -vv` (two `v`s, "very verbose") shows each branch's upstream in square brackets:
+
+```console run setup=r3-two
+$ git branch -vv
+* main 9ad7ddf [origin/main] Add Monday
+$ git switch -c exams
+Switched to a new branch 'exams'
+$ echo "Maths exam: 10 March" > exams.txt
+$ git add exams.txt
+$ git commit -m "Add exams list"
+[exams 43fccf9] Add exams list
+ 1 file changed, 1 insertion(+)
+ create mode 100644 exams.txt
+$ git branch -vv
+* exams 43fccf9 Add exams list
+  main  9ad7ddf [origin/main] Add Monday
+$ git status
+On branch exams
+nothing to commit, working tree clean
+```
+
+`main` tracks `origin/main` (it was pushed with `-u` long ago). The new `exams` has no brackets: it tracks nothing. That's why `git status` says nothing about GitHub, and why a plain `git push` here would fail with "has no upstream branch".
+
+An **upstream** (also called a **tracking branch**) is the remote branch a local branch is paired with. It's set per branch and used as the default by:
+
+- `git push` with no arguments: where to send this branch.
+- `git pull` and `git fetch` with no arguments: which remote to ask, and what to merge.
+- `git status` and `git branch -vv`: what to count ahead and behind against.
+- `@{u}`: a short name for it (below).
+
+### push -u
+
+The usual way to set an upstream is the first push of a branch:
+
+```console run
+$ git push -u origin exams
+To https://github.com/mitu/timetable.git
+ * [new branch]      exams -> exams
+branch 'exams' set up to track 'origin/exams'.
+$ git branch -vv
+* exams 43fccf9 [origin/exams] Add exams list
+  main  9ad7ddf [origin/main] Add Monday
+$ git config --get-regexp '^branch\.exams'
+branch.exams.remote origin
+branch.exams.merge refs/heads/exams
+```
+
+`-u` is short for `--set-upstream`. The last command shows where Git keeps the link: two lines in `.git/config`. `branch.exams.remote` names the remote, and `branch.exams.merge` names the branch on that remote. Nothing else is needed.
+
+### Other ways to get an upstream
+
+| How | Example | When |
+| --- | --- | --- |
+| First push with `-u` | `git push -u origin exams` | You made the branch |
+| Switch to a branch that only exists on the remote | `git switch exams` (when only `origin/exams` exists) | A teammate made it |
+| Start a branch from a remote-tracking branch | `git switch -c fix origin/fix` or `git switch --track origin/fix` | The same, choosing the name |
+| Set it on an existing branch | `git branch -u origin/main` (long form `--set-upstream-to=origin/main`) | You pushed without `-u`, or want a different partner |
+| Let Git do it on the first plain push | `git config --global push.autoSetupRemote true` | Always; then `git push` on a new branch just works |
+
+To remove the link: `git branch --unset-upstream`. Here's the set and unset pair on `main`:
+
+```console run
+$ git switch main
+Switched to branch 'main'
+Your branch is up to date with 'origin/main'.
+$ git branch --unset-upstream
+$ git status
+On branch main
+nothing to commit, working tree clean
+$ git branch --set-upstream-to=origin/main
+branch 'main' set up to track 'origin/main'.
+$ git switch exams
+Switched to branch 'exams'
+Your branch is up to date with 'origin/exams'.
+```
+
+Without its upstream, `git status` on `main` stops comparing with GitHub at all. The upstream normally has the same name as the branch, but it doesn't have to: `git branch -u origin/main` on a branch called `exams` is allowed, though a plain `git push` then refuses to guess (the default `push.default` setting, `simple`, only pushes to an upstream of the same name).
+
+## Ahead, behind and diverged
+
+Now both computers work on `exams`. Meanwhile, on the laptop, Mitu switches to `exams`, adds the Physics exam and pushes. On the desktop Mitu adds a revision plan:
+
+```console run before=r3-laptop-exams
+$ echo "Week 1: algebra" > revision.txt
+$ git add revision.txt
+$ git commit -m "Add revision plan"
+[exams a7084de] Add revision plan
+ 1 file changed, 1 insertion(+)
+ create mode 100644 revision.txt
+$ git status
+On branch exams
+Your branch is ahead of 'origin/exams' by 1 commit.
+  (use "git push" to publish your local commits)
+
+nothing to commit, working tree clean
+```
+
+"Ahead by 1" counts the commit only you have. But `origin/exams` is a bookmark (station 3·2), last moved by the push an hour ago, so the desktop doesn't know about the laptop's commit yet. Fetch, and the picture changes:
+
+```console run
+$ git fetch
+From https://github.com/mitu/timetable
+   43fccf9..17fc3ee  exams      -> origin/exams
+$ git status
+On branch exams
+Your branch and 'origin/exams' have diverged,
+and have 1 and 1 different commits each, respectively.
+  (use "git pull" if you want to integrate the remote branch with yours)
+
+nothing to commit, working tree clean
+$ git branch -vv
+* exams a7084de [origin/exams: ahead 1, behind 1] Add revision plan
+  main  9ad7ddf [origin/main] Add Monday
+```
+
+The four states you'll see:
+
+| `git branch -vv` shows | `git status` says | What to do |
+| --- | --- | --- |
+| `[origin/exams]` | up to date | Nothing |
+| `[origin/exams: ahead 2]` | ahead by 2 commits | `git push` |
+| `[origin/exams: behind 3]` | behind by 3 commits, and can be fast-forwarded | `git pull` (a fast-forward, no choice needed) |
+| `[origin/exams: ahead 1, behind 1]` | have diverged | `git pull` with merge or rebase, then `git push` |
+| `[origin/exams: gone]` | the upstream is gone | The branch was deleted on the remote: see pruning below |
+
+<Callout kind="warn" title="Counts are only as fresh as your last fetch">
+Ahead and behind compare your branch with your <em>bookmark</em> of the remote. Run <code>git fetch</code> first (or <code>git fetch --all</code> for every remote) when you want the true numbers. Some editors fetch in the background every few minutes, which is why their counts sometimes change while you watch.
+</Callout>
+
+## `@{u}`: the upstream by name
+
+`@{u}` (or `@{upstream}`) means "the upstream of the current branch", and `exams@{u}` means the upstream of `exams`. It works anywhere Git wants a commit, so you can ask the ahead and behind questions without typing the remote's name:
+
+```console run
+$ git log --oneline @{u}..
+a7084de Add revision plan
+$ git log --oneline ..@{u}
+17fc3ee Add Physics exam
+$ git rev-parse --abbrev-ref @{u}
+origin/exams
+$ git rev-list --left-right --count HEAD...@{u}
+1	1
+```
+
+- `@{u}..` (short for `@{u}..HEAD`): commits you have that the upstream doesn't. These are what `git push` would send.
+- `..@{u}`: commits the upstream has that you don't. These are what `git pull` would bring.
+- `git rev-parse --abbrev-ref @{u}` prints the upstream's name, handy in scripts.
+- `git rev-list --left-right --count HEAD...@{u}` prints the two counts, ahead then behind.
+
+`git diff @{u}` compares your files with the upstream, and `git merge @{u}` merges it, which is exactly what `git pull` does after fetching. In some shells, such as PowerShell, put it in quotes: `'@{u}'`.
+
+## Pull with merge or with rebase
+
+Now `git pull` has to join two lines of work. It can't fast-forward, and Git 2.33 and later won't pick a way for you:
+
+```console run
+$ git pull
+hint: You have divergent branches and need to specify how to reconcile them.
+hint: You can do so by running one of the following commands sometime before
+hint: your next pull:
+hint:
+hint:   git config pull.rebase false  # merge
+hint:   git config pull.rebase true   # rebase
+hint:   git config pull.ff only       # fast-forward only
+hint:
+hint: You can replace "git config" with "git config --global" to set a default
+hint: preference for all repositories. You can also pass --rebase, --no-rebase,
+hint: or --ff-only on the command line to override the configured default per
+hint: invocation.
+fatal: Need to specify how to reconcile divergent branches.
+$ git pull --ff-only
+hint: Diverging branches can't be fast-forwarded, you need to either:
+hint:
+hint: 	git merge --no-ff
+hint:
+hint: or:
+hint:
+hint: 	git rebase
+hint:
+hint: Disable this message with "git config advice.diverging false"
+fatal: Not possible to fast-forward, aborting.
+```
+
+Both refuse and change nothing. (The fetch part already ran, so `origin/exams` is up to date.) You choose, either once per pull with a flag, or once for good with a setting.
+
+### Rebase: replay your commits on top
+
+`git pull --rebase` fetches, then takes your commits that aren't on the upstream, sets them aside, moves your branch to the upstream, and replays them on top (station 2·6 explains rebase in full). In a terminal it ends with:
+
+```console
+$ git pull --rebase
+Successfully rebased and updated refs/heads/exams.
+```
+
+```console run before=r3-pull-rebase
+$ git log --oneline --graph
+* d0db160 Add revision plan
+* 17fc3ee Add Physics exam
+* 43fccf9 Add exams list
+* 9ad7ddf Add Monday
+* 74ce5ff Start timetable
+$ git push
+To https://github.com/mitu/timetable.git
+   17fc3ee..d0db160  exams -> exams
+```
+
+The history is a straight line: the laptop's "Add Physics exam" first, then the desktop's "Add revision plan" on top. The revision plan commit got a new id (it's a new commit with a new parent), which is fine because it had never been pushed. Now the branch is only ahead, so the push works.
+
+### Merge: join with a merge commit
+
+Later the same thing happens again: the laptop pushes the Chemistry exam while the desktop plans week 2. This time Mitu pulls with a merge:
+
+```console run before=r3-laptop-again
+$ echo "Week 2: mechanics" >> revision.txt
+$ git commit -am "Plan week 2"
+[exams 1db785b] Plan week 2
+ 1 file changed, 1 insertion(+)
+$ git pull --no-rebase
+From https://github.com/mitu/timetable
+   d0db160..7abee47  exams      -> origin/exams
+Merge made by the 'ort' strategy.
+ exams.txt | 1 +
+ 1 file changed, 1 insertion(+)
+$ git log --oneline --graph -6
+*   35c22b5 Merge branch 'exams' of https://github.com/mitu/timetable into exams
+|\
+| * 7abee47 Add Chemistry exam
+* | 1db785b Plan week 2
+|/
+* d0db160 Add revision plan
+* 17fc3ee Add Physics exam
+* 43fccf9 Add exams list
+$ git push
+To https://github.com/mitu/timetable.git
+   7abee47..35c22b5  exams -> exams
+```
+
+`--no-rebase` means merge. Git made a merge commit with the message "Merge branch 'exams' of ...", and the graph shows the little loop. (In a terminal Git first opens your editor so you can change that message; the sessions here skip the editor.) Nothing was rewritten, and the push works.
+
+### Which to choose
+
+| | Merge (`pull.rebase false`) | Rebase (`pull.rebase true`) | Fast-forward only (`pull.ff only`) |
+| --- | --- | --- | --- |
+| History | Loops: a merge commit each time both sides moved | Straight line | Straight line, or nothing happens |
+| Your unpushed commits | Kept as they are | Rewritten with new ids | Kept |
+| Conflicts | Fixed once, in the merge | Fixed per replayed commit | You choose what to do |
+| Good for | Branches where the merge itself tells a story | Everyday syncing of your own work | People who like to decide each time |
+
+Many people set rebase as their default, because a merge commit that only says "I pulled" adds noise. Rebasing only rewrites commits you haven't pushed yet, so it's safe for `git pull`. Set your choice for all repositories with `--global`, or for one repository without it:
+
+```console run
+$ git config pull.rebase true
+$ git config --get pull.rebase
+true
+$ git config --global pull.ff only
+$ git config --global push.autoSetupRemote true
+```
+
+The first line sets rebase for this repository only. The `--global` lines go in your own `~/.gitconfig` and apply everywhere unless a repository says otherwise. A flag on the command line always wins over a setting: with `pull.rebase true` set, `git pull --no-rebase` still merges.
+
+<Callout kind="tip" title="Uncommitted changes and pull --rebase">
+A rebase refuses to start if you have uncommitted changes to tracked files. Commit or stash them first (station 2·5), or set <code>git config --global rebase.autoStash true</code>, which stashes them before the rebase and puts them back afterwards.
+</Callout>
+
+## Pruning deleted branches
+
+The `exams` work is finished. On the laptop Mitu merges `exams` into `main`, pushes, and deletes the branch on GitHub with `git push origin --delete exams`. Back on the desktop, a plain fetch brings the new `main`, but the bookmark for the deleted branch stays:
+
+```console run before=r3-laptop-delete
+$ git branch -r
+  origin/exams
+  origin/main
+$ git fetch
+From https://github.com/mitu/timetable
+   9ad7ddf..35c22b5  main       -> origin/main
+$ git branch -r
+  origin/exams
+  origin/main
+```
+
+By default `git fetch` adds and updates remote-tracking branches but never removes them, so `origin/exams` hangs around for a branch that no longer exists. Over months these **stale** bookmarks pile up. `--prune` (or `-p`) removes the ones whose branch is gone from the remote:
+
+```console run
+$ git fetch --prune
+From https://github.com/mitu/timetable
+ - [deleted]         (none)     -> origin/exams
+$ git branch -vv
+* exams 35c22b5 [origin/exams: gone] Merge branch 'exams' of https://github.com/mitu/timetable into exams
+  main  9ad7ddf [origin/main: behind 6] Add Monday
+$ git switch main
+Switched to branch 'main'
+Your branch is behind 'origin/main' by 6 commits, and can be fast-forwarded.
+  (use "git pull" to update your local branch)
+$ git pull
+Updating 9ad7ddf..35c22b5
+Fast-forward
+ exams.txt    | 3 +++
+ revision.txt | 2 ++
+ 2 files changed, 5 insertions(+)
+ create mode 100644 exams.txt
+ create mode 100644 revision.txt
+$ git branch -d exams
+Deleted branch exams (was 35c22b5).
+$ git config --global fetch.prune true
+```
+
+Pruning only touches bookmarks. Your local `exams` branch is still there, now marked `[origin/exams: gone]`, which is a handy sign that its work was merged and deleted upstream. After switching to `main` and pulling, `git branch -d exams` deletes it safely: `-d` refuses if the branch has commits that aren't merged anywhere. The last line makes every fetch prune from now on. `git remote prune origin` does a prune without fetching anything new.
+
+<Callout kind="gh">
+After you merge a pull request, GitHub offers a <b>Delete branch</b> button, and a repository can delete merged branches by itself (<b>Settings &gt; General</b>, "Automatically delete head branches"). Either way, every clone keeps a stale <code>origin/...</code> bookmark until it fetches with <code>--prune</code>.
+</Callout>
+
+## Try it
+
+This playground has a GitHub repository with a `main` and a `plans` branch, already cloned. `github commit BRANCH "message" file=text` plays the part of your other computer pushing. Watch the ahead and behind counts in `git status` and `git branch -vv`, try `git pull` when both sides moved, and set `pull.rebase` to see the difference.
+
+<Lab title="A cloned repository with a busy GitHub"
+  setup={['github create timetable --readme', 'github branch plans', 'git clone https://github.com/you/timetable.git', 'cd timetable']}
+  intro="You're in ~/timetable, cloned from GitHub. Try: git branch -vv, git switch plans, echo 'gym' > friday.txt, git add friday.txt, git commit -m 'Add Friday', github commit plans 'Laptop: add Monday' monday.txt=Maths, git fetch, git branch -vv, git log --oneline ..@{u}, git pull, git config pull.rebase true, git pull, git push." />
+
+## Challenges
+
+<Lab id="r3-1" title="Give a branch its upstream"
+  ask="You pushed the branch <b>fix</b> with <code>git push origin fix</code> and forgot <code>-u</code>, so it tracks nothing. Make <b>fix</b> track <code>origin/fix</code> without pushing again."
+  setup={['github create notes --readme', 'git clone https://github.com/you/notes.git', 'cd notes', 'git switch -c fix', 'echo "fixed" > typo.txt', 'git add typo.txt', 'git commit -m "Fix typo"', 'git push origin fix']}
+  goal={[
+    ['fix tracks origin/fix', 'g.upstream("fix") === "origin/fix"'],
+    ['main still tracks origin/main', 'g.upstream("main") === "origin/main"'],
+  ]}
+  hint="git branch has an option to set the upstream of the current branch: -u (long form --set-upstream-to)."
+  solution={['git branch -u origin/fix', 'git branch -vv']} />
+
+<Lab id="r3-2" title="Rebase when you pull"
+  ask="You committed on the desktop while your laptop pushed a commit to <b>main</b>. Set <b>this repository</b> to rebase when pulling, pull, and push, so GitHub's main is a straight line with all three commits."
+  setup={['github create timetable --readme', 'git clone https://github.com/you/timetable.git', 'cd timetable', 'echo "Gym" > friday.txt', 'git add friday.txt', 'git commit -m "Add Friday"', 'github commit main "Add Monday" monday.txt=Maths']}
+  goal={[
+    ['pull.rebase is true here', 'g.config("pull.rebase") === "true"'],
+    ['main has all three commits', 'g.count("main") === 3'],
+    ['main has no merge commits', 'g.linear("main")'],
+    ['GitHub\'s main is your main', 'g.pushed("main")'],
+  ]}
+  hint="git config pull.rebase true, then git pull (it replays Add Friday on top of Add Monday), then git push."
+  solution={['git config pull.rebase true', 'git pull', 'git push']} />
+
+<Lab id="r3-3" title="Prune for good"
+  ask="The branch <b>old-idea</b> was deleted on GitHub, but your <code>origin/old-idea</code> bookmark is still here. Set this repository so that <b>every</b> fetch prunes, then fetch to remove the stale bookmark."
+  setup={['github create notes --readme', 'github branch old-idea', 'git clone https://github.com/you/notes.git', 'cd notes', 'github delete-branch old-idea']}
+  goal={[
+    ['fetch.prune is true', 'g.config("fetch.prune") === "true"'],
+    ['origin/old-idea is gone', 'g.rb("origin/old-idea") === null'],
+    ['origin/main is still there', 'g.rb("origin/main") !== null'],
+  ]}
+  hint="git config fetch.prune true, then a plain git fetch. (git fetch --prune would remove it once, without the setting.)"
+  solution={['git config fetch.prune true', 'git fetch']} />
+
+## When things go wrong
+
+- **`There is no tracking information for the current branch.`** `git pull` doesn't know what to pull. Give it one: `git branch -u origin/NAME`, or pull once with `git pull origin NAME`.
+- **`fatal: The current branch NAME has no upstream branch.`** First push: `git push -u origin NAME`, or set `push.autoSetupRemote`.
+- **`fatal: the requested upstream branch 'origin/NAME' does not exist`.** Your bookmark doesn't exist yet. `git fetch` first, or push the branch.
+- **`Your branch is based on 'origin/NAME', but the upstream is gone.`** The branch was deleted on GitHub. If its work is merged, delete your local branch; if not, push it again with `-u`.
+- **A pull made an unexpected merge commit.** You pulled with merge when you wanted rebase. If you haven't pushed it, `git reset --hard ORIG_HEAD` undoes the merge (line 4), then `git pull --rebase`.
+- **A rebasing pull stopped with a conflict.** Fix the files, `git add` them, `git rebase --continue`; or `git rebase --abort` to go back to how things were before the pull.
+
+## Quiz
+
+<Quiz q={[
+  {q: 'git branch -vv shows [origin/plans: ahead 2, behind 1]. What does it mean?', o: ['GitHub has 2 commits you lack, you have 1 it lacks', 'You have 2 commits the upstream lacks, and it has 1 you lack', 'You must push twice and pull once', 'The branch was deleted on GitHub'], a: 1, w: 'Ahead counts your commits missing from the upstream; behind counts the upstream\'s commits missing from yours. Both at once means the branches have diverged.'},
+  {q: 'Which command lists the commits that git push would send?', o: ['git log ..@{u}', 'git log @{u}', 'git log @{u}..', 'git log origin'], a: 2, w: '@{u}.. means commits reachable from HEAD but not from the upstream: your unpushed commits. ..@{u} is the other way round: what a pull would bring.'},
+  {q: 'You run git config --global pull.rebase true. What does git pull do from now on when both sides have new commits?', o: ['Fetches, then replays your new commits on top of the upstream', 'Makes a merge commit', 'Refuses with an error', 'Pushes first, then pulls'], a: 0, w: 'pull.rebase true makes pull rebase your unpushed commits onto the fetched upstream, giving a straight history.'},
+  {q: 'A teammate deleted the branch old on GitHub. What does your plain git fetch do with origin/old?', o: ['Deletes it', 'Deletes your local branch old too', 'Marks it as merged', 'Leaves it there until you fetch with --prune (or set fetch.prune)'], a: 3, w: 'Fetch never removes remote-tracking branches unless asked to prune. Pruning never deletes local branches.'},
+  {q: 'Where does Git store that exams tracks origin/exams?', o: ['In a file on GitHub', 'In .git/config, as branch.exams.remote and branch.exams.merge', 'Inside the last commit of exams', 'In ~/.gitconfig'], a: 1, w: 'The link is two lines of the repository\'s own config. git push -u and git branch -u write them; git branch --unset-upstream removes them.'},
+]} />
+
+## Exercises
+
+<details>
+<summary>1. Read the branch list</summary>
+
+What should Mitu do for each branch?
+
+```console
+  docs  3f1a2b4 [origin/docs: behind 2] Add guide
+* game  8c9d0e1 [origin/game: ahead 3] Add enemy
+  old   1a2b3c4 [origin/old: gone] Try idea
+  spike 5d6e7f8 Experiment
+```
+
+Answer: **docs** is behind 2: `git switch docs` then `git pull` (a fast-forward). **game** is ahead 3: `git push`. **old** lost its upstream: it was deleted on GitHub, so if its work is merged, `git branch -d old`. **spike** has no upstream: it has never been pushed; push it with `git push -u origin spike` if it should be shared.
+</details>
+
+<details>
+<summary>2. Set up a new computer the way you like</summary>
+
+Write the three global settings that make: pull rebase by default, fetch always prune, and the first plain push of a new branch set its upstream.
+
+Answer:
+
+```console
+$ git config --global pull.rebase true
+$ git config --global fetch.prune true
+$ git config --global push.autoSetupRemote true
+```
+
+`git config --global --list` shows them afterwards, and they live in `~/.gitconfig`.
+</details>
+
+<details>
+<summary>3. Count without status</summary>
+
+Write a command that prints how many commits your current branch is ahead of and behind its upstream, and say what you should run before it.
+
+Answer: run `git fetch` first so the upstream bookmark is fresh, then:
+
+```console
+$ git rev-list --left-right --count HEAD...@{u}
+```
+
+It prints two numbers separated by a tab: ahead, then behind. `1	1` means one each way.
+</details>
+
+## Build: a branch that knows its upstream, kept in sync from two computers
+
+Use two folders as two computers (or really use two computers), and the GitHub repository from station 3·2:
+
+1. Set your defaults once: `git config --global pull.rebase true`, `git config --global fetch.prune true`, `git config --global push.autoSetupRemote true`.
+2. In the first folder: `git switch -c plans`, commit something, and `git push` (thanks to `push.autoSetupRemote` it sets the upstream). Check `git branch -vv` shows `[origin/plans]`.
+3. In the second folder: `git fetch`, then `git switch plans`. Git creates a local `plans` that tracks `origin/plans`. Commit something and `git push`.
+4. In the first folder, commit something else **without** pulling first. Run `git status` (ahead 1), then `git fetch` and `git status` again (diverged, 1 and 1).
+5. Look at both sides: `git log --oneline @{u}..` and `git log --oneline ..@{u}`.
+6. `git pull`. Because of `pull.rebase true` it replays your commit on top: check `git log --oneline --graph` is a straight line, then `git push`.
+7. On GitHub, delete the `plans` branch (the **Branches** page lists them, each with a delete icon). In either folder run `git fetch` and `git branch -vv`: `plans` now shows `gone`. Switch to `main` and delete it with `git branch -d plans` (or `-D` if its work was not merged).
+
+| Command | What it does |
+| --- | --- |
+| `git push -u origin <branch>` | Push and set the upstream |
+| `git branch -vv` | List branches with their upstream and ahead/behind counts |
+| `git branch -u origin/<branch>` | Set the current branch's upstream |
+| `git branch --unset-upstream` | Remove it |
+| `git log @{u}..` / `git log ..@{u}` | Commits you'd push / commits you'd pull |
+| `git pull --rebase` / `--no-rebase` / `--ff-only` | Pull by rebasing / merging / only fast-forwarding |
+| `git config pull.rebase true` | Make rebase the default for pull |
+| `git config pull.ff only` | Make pull refuse anything but a fast-forward |
+| `git fetch --prune` | Fetch and remove bookmarks of deleted remote branches |
+| `git config fetch.prune true` | Prune on every fetch |

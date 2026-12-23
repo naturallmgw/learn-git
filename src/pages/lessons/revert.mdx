@@ -1,0 +1,479 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Revert: undo commits that are already shared"
+line: u
+module: u3
+meta: "about 45 minutes · real Git sessions · 1 playground · 4 challenges · 5-question quiz · 3 exercises"
+lede: "Once a commit is on GitHub, you can't take it back without causing trouble for everyone who has it. git revert undoes a commit the safe way: by adding a new commit that does the opposite. Learn to revert one commit, several, and a whole merged pull request, and how to bring reverted work back later."
+---
+import Fig from '../../components/Fig.astro';
+import Lab from '../../components/Lab.astro';
+import Quiz from '../../components/Quiz.astro';
+import Callout from '../../components/Callout.astro';
+
+## The picture
+
+<Fig name="u3-revert-vs-reset" caption="Reset moves the branch back, so the bad commit leaves the branch and the history changes. Revert keeps every commit and adds a new one that undoes the bad one, so the branch only moves forward and a normal push works." />
+
+Three ideas carry this lesson:
+
+1. **Revert adds; it never removes.** `git revert X` works out the opposite of commit X's changes and commits that as a new commit. X stays in history, and so does the fact that it was undone.
+2. **That's why it's safe on shared branches.** Nobody's existing commits change, so teammates just pull the new commit as usual. Reset rewrites history; revert writes more of it.
+3. **Reverting a merge needs care.** You must tell Git which side to keep (`-m 1`), and afterwards Git believes the branch is already merged, so bringing that work back later means *reverting the revert*.
+
+## Revert the last commit
+
+Mitu's timetable app is on GitHub, and Sam has a clone. Yesterday Mitu pushed a change to the weekday bus time. It turns out the old time was right.
+
+```console run setup=u3-timetable
+$ cd timetable
+$ git log --oneline
+cea41cf Add ferry times
+3eaf6c6 Change weekday bus to 09:30
+f9c1f03 Add train times
+64eb9b3 Add bus times
+3983d83 Start timetable app
+$ git show HEAD~1
+commit 3eaf6c6e2d9380eea64a6df0fa3c32600b65767d
+Author: Mitu Akter <mitu@example.com>
+Date:   Thu Jan 1 09:08:00 2026 +0600
+
+    Change weekday bus to 09:30
+
+diff --git a/bus.txt b/bus.txt
+index bdbfa46..ae7edea 100644
+--- a/bus.txt
++++ b/bus.txt
+@@ -1,3 +1,3 @@
+ Bus to college
+-Mon-Fri 08:00
++Mon-Fri 09:30
+ Sat     10:00
+```
+
+The bad commit is "Change weekday bus to 09:30", and one more commit ("Add ferry times") has been pushed since. To see what revert does, Mitu first tries it on the simplest case, the newest commit:
+
+```console run
+$ git revert HEAD
+[main 0a4b563] Revert "Add ferry times"
+ Date: Thu Jan 1 09:16:00 2026 +0600
+ 1 file changed, 2 deletions(-)
+ delete mode 100644 ferry.txt
+$ git log --oneline -3
+0a4b563 Revert "Add ferry times"
+cea41cf Add ferry times
+3eaf6c6 Change weekday bus to 09:30
+$ ls
+README.md
+bus.txt
+train.txt
+```
+
+`git revert HEAD` made a new commit, `Revert "Add ferry times"`, that deletes `ferry.txt` again. Normally Git opens your editor so you can explain *why* you're reverting; this sandbox accepts the suggested message straight away. `--no-edit` does the same on your computer.
+
+That wasn't the commit Mitu wanted to undo, and the revert hasn't been pushed, so Mitu throws it away with a reset (station 2: resetting is fine for commits only you have) and reverts the right one:
+
+```console run
+$ git reset --hard HEAD~1
+HEAD is now at cea41cf Add ferry times
+$ git revert --no-edit HEAD~1
+[main 73f3e1b] Revert "Change weekday bus to 09:30"
+ Date: Thu Jan 1 09:19:00 2026 +0600
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+$ cat bus.txt
+Bus to college
+Mon-Fri 08:00
+Sat     10:00
+$ git log --oneline -4
+73f3e1b Revert "Change weekday bus to 09:30"
+cea41cf Add ferry times
+3eaf6c6 Change weekday bus to 09:30
+f9c1f03 Add train times
+```
+
+The weekday bus is back at 08:00, and the ferry commit is untouched. You can revert any commit in the history, not just the newest; name it by id (the ids in `git log --oneline` work) or by a relative name such as `HEAD~1`.
+
+### What a revert commit says
+
+```console run
+$ git show HEAD
+commit 73f3e1b7fc35e97f2b115ccd07dff8fbaf6166d8
+Author: Mitu Akter <mitu@example.com>
+Date:   Thu Jan 1 09:19:00 2026 +0600
+
+    Revert "Change weekday bus to 09:30"
+
+    This reverts commit 3eaf6c6e2d9380eea64a6df0fa3c32600b65767d.
+
+diff --git a/bus.txt b/bus.txt
+index ae7edea..bdbfa46 100644
+--- a/bus.txt
++++ b/bus.txt
+@@ -1,3 +1,3 @@
+ Bus to college
+-Mon-Fri 09:30
++Mon-Fri 08:00
+ Sat     10:00
+```
+
+The message `Revert "..."` and the line `This reverts commit <full id>.` are written for you. Leave them, and add a line saying **why**, for example "The 09:30 bus doesn't exist; the operator confirmed 08:00." The next person to read the history will want to know.
+
+Now push it. It's a new commit on top of what GitHub has, so it is an ordinary fast-forward push, and Sam gets the fix with a normal `git pull`:
+
+```console run
+$ git push
+To https://github.com/mitu/timetable.git
+   cea41cf..73f3e1b  main -> main
+```
+
+<Callout kind="gh" title="Revert on GitHub">
+A merged pull request has a <b>Revert</b> button on its page. GitHub then makes a new branch with a revert commit and opens a pull request for it, so the undo is reviewed like any other change. Nothing reaches <code>main</code> until you merge that pull request.
+</Callout>
+
+## When a revert conflicts
+
+Revert works out "the opposite of commit X" and applies it to the code as it is *now*. If later commits changed the same lines, Git can't apply it cleanly, and you get a conflict, just as with a merge. Mitu adds a Friday train and then fixes a typo on the same line:
+
+```console run
+$ echo "Fri   18:45" >> train.txt
+$ git commit -qam "Add Friday train"
+$ sed -i 's/Fri   18:45/Fri   18:40/' train.txt
+$ git commit -qam "Fix Friday train time"
+$ git revert --no-edit HEAD~1
+Auto-merging train.txt
+CONFLICT (content): Merge conflict in train.txt
+error: could not revert eec8c60... Add Friday train
+hint: After resolving the conflicts, mark them with
+hint: "git add/rm <pathspec>", then run
+hint: "git revert --continue".
+hint: You can instead skip this commit with "git revert --skip".
+hint: To abort and get back to the state before "git revert",
+hint: run "git revert --abort".
+```
+
+Reverting "Add Friday train" would remove the line `Fri   18:45`, but that line now says `18:40`. Git stops and marks the clash:
+
+```console run
+$ git status --short
+UU train.txt
+$ cat train.txt
+Train to Dhaka
+Daily 07:15
+<<<<<<< HEAD
+Fri   18:40
+=======
+>>>>>>> parent of eec8c60 (Add Friday train)
+```
+
+The top part (`HEAD`) is the file as it is now; the bottom part is what the revert wants (the file before the Friday train existed). You have three ways out:
+
+| Command | What it does |
+| --- | --- |
+| Edit the file, `git add` it, then `git revert --continue` | Finish the revert with your resolution |
+| `git revert --skip` | Give up on this one commit (useful when reverting several) |
+| `git revert --abort` | Stop and go back to how things were before `git revert` |
+
+Mitu wants the Friday train gone completely, so the resolution is the old file with no Friday line:
+
+```console run
+$ printf 'Train to Dhaka\nDaily 07:15\n' > train.txt
+$ git add train.txt
+$ git revert --continue
+[main e2017e2] Revert "Add Friday train"
+ 1 file changed, 1 deletion(-)
+$ cat train.txt
+Train to Dhaka
+Daily 07:15
+```
+
+Notice that "Fix Friday train time" still exists in history, but its line is gone now, because the revert's resolution removed it. When you resolve a revert conflict, ask yourself what the code should look like with that commit's idea removed, not just its exact lines.
+
+## Revert several commits
+
+Next, Mitu tries a dark theme in two commits, then decides against it:
+
+```console run
+$ echo "body { background: #111; }" > theme.css
+$ git add theme.css
+$ git commit -qm "Add dark theme"
+$ echo "icons: white" > icons.txt
+$ git add icons.txt
+$ git commit -qm "Use white icons for dark theme"
+$ git log --oneline -3
+0008d25 Use white icons for dark theme
+e4cbc7b Add dark theme
+e2017e2 Revert "Add Friday train"
+```
+
+`git revert` takes several commits, or a range. `HEAD~2..HEAD` means "the commits after `HEAD~2`, up to and including `HEAD`" (line 5, station 1 explains ranges). Git reverts them **newest first**, which is the order that undoes cleanly:
+
+```console run
+$ git revert --no-edit HEAD~2..HEAD
+[main ce3be79] Revert "Use white icons for dark theme"
+ Date: Thu Jan 1 09:34:00 2026 +0600
+ 1 file changed, 1 deletion(-)
+ delete mode 100644 icons.txt
+[main f41437a] Revert "Add dark theme"
+ Date: Thu Jan 1 09:34:00 2026 +0600
+ 1 file changed, 1 deletion(-)
+ delete mode 100644 theme.css
+$ git log --oneline -4
+f41437a Revert "Add dark theme"
+ce3be79 Revert "Use white icons for dark theme"
+0008d25 Use white icons for dark theme
+e4cbc7b Add dark theme
+```
+
+One revert commit per original commit. That's very clear, but sometimes you'd rather have a single commit that says "remove the dark theme". These reverts aren't pushed yet, so Mitu resets them away and does it again with `-n` (`--no-commit`), which applies all the reverts to the staging area and lets you commit once:
+
+```console run
+$ git reset --hard HEAD~2
+HEAD is now at 0008d25 Use white icons for dark theme
+$ git revert -n HEAD~2..HEAD
+$ git status --short
+D  icons.txt
+D  theme.css
+$ git commit -qm "Remove the dark theme" -m "It made the timetable hard to read in daylight."
+$ git log --oneline -3
+f6e5371 Remove the dark theme
+0008d25 Use white icons for dark theme
+e4cbc7b Add dark theme
+```
+
+<Callout kind="tip" title="Ranges and the first commit">
+The left end of <code>A..B</code> is <em>not</em> included. To revert the last three commits, write <code>HEAD~3..HEAD</code>, not <code>HEAD~2..HEAD</code>. If you're unsure, <code>git log --oneline HEAD~3..HEAD</code> lists exactly the commits a range names.
+</Callout>
+
+## Revert a merge
+
+A branch called `fares` added ticket prices in two commits, and Mitu merged it with a merge commit (as GitHub's "Create a merge commit" button does). After it was pushed, the prices turned out to be wrong.
+
+```console run before=u3-fares
+$ git log --oneline --graph -5
+*   b12a20e Merge branch 'fares'
+|\
+| * 85a20ef Add train fares
+| * dcc6b7e Add bus fares
+|/
+* f6e5371 Remove the dark theme
+* 0008d25 Use white icons for dark theme
+$ git revert HEAD
+error: commit b12a20e37d26583c26eaf929038db94f6de600f9 is a merge but no -m option was given.
+fatal: revert failed
+```
+
+A merge commit has **two parents**, and Git doesn't know which one you want to go back to. "Undo the merge" means "make it as if only the first parent existed", so you name it with `-m 1` (the mainline):
+
+```console run
+$ git log -1 --format="%h has parents %p" HEAD
+b12a20e has parents f6e5371 85a20ef
+$ git revert -m 1 --no-edit HEAD
+[main 9531c8c] Revert "Merge branch 'fares'"
+ Date: Thu Jan 1 09:51:00 2026 +0600
+ 1 file changed, 2 deletions(-)
+ delete mode 100644 fares.txt
+$ ls
+README.md
+bus.txt
+ferry.txt
+train.txt
+```
+
+Parent 1 is the commit `main` was on before the merge; parent 2 is the tip of `fares`. `-m 1` keeps parent 1's side and removes everything the merge brought in from `fares`, so `fares.txt` is gone. `-m 2` would do the opposite (keep the branch and undo `main`'s side), which is almost never what you want.
+
+<Fig name="u3-merge-revert" caption="After <code>git revert -m 1</code>, the files are back as they were, but the history still says that fares was merged. Merging the branch again later brings only its newer commits." />
+
+### The revert-the-revert problem
+
+The prices get checked on the `fares` branch, a help note is added there, and it's time to merge again:
+
+```console run
+$ git switch -q fares
+$ echo "Fares are per person, one way." > fares-help.txt
+$ git add fares-help.txt
+$ git commit -qm "Explain fares"
+$ git switch -q main
+$ git merge --no-edit fares
+Merge made by the 'ort' strategy.
+ fares-help.txt | 1 +
+ 1 file changed, 1 insertion(+)
+ create mode 100644 fares-help.txt
+$ ls
+README.md
+bus.txt
+fares-help.txt
+ferry.txt
+train.txt
+```
+
+Only `fares-help.txt` arrived. `fares.txt` didn't come back! Git looked at the history, saw that the first two `fares` commits are **already merged** into `main` (the old merge commit is still there), and only brought in the one new commit. The revert removed their *changes*, but not the fact that they were merged.
+
+The fix is to revert the revert first, which puts the original changes back, and then merge. This merge hasn't been pushed, so Mitu undoes it with `ORIG_HEAD` (station 2) and tries again:
+
+```console run
+$ git reset --hard ORIG_HEAD
+HEAD is now at 9531c8c Revert "Merge branch 'fares'"
+$ git log --oneline -2
+9531c8c Revert "Merge branch 'fares'"
+b12a20e Merge branch 'fares'
+$ git revert --no-edit HEAD
+[main abd77e4] Reapply "Merge branch 'fares'"
+ Date: Thu Jan 1 09:59:00 2026 +0600
+ 1 file changed, 2 insertions(+)
+ create mode 100644 fares.txt
+$ git merge --no-edit fares
+Merge made by the 'ort' strategy.
+ fares-help.txt | 1 +
+ 1 file changed, 1 insertion(+)
+ create mode 100644 fares-help.txt
+$ ls
+README.md
+bus.txt
+fares-help.txt
+fares.txt
+ferry.txt
+train.txt
+```
+
+Now everything is there: the original fares (brought back by the revert of the revert) and the new help note (from the merge). Git 2.43 and later call a revert of a revert `Reapply "..."` instead of the older `Revert "Revert "...""`, which is easier to read; it's the same kind of commit. Remember this pattern whenever you revert a merged pull request and plan to merge that branch again: **revert the revert, then merge**.
+
+<Callout kind="core">
+A merge looks for the merge base: the newest commit both branches share. After the first merge, that is the tip of <code>fares</code> at the time, so a second merge only considers commits made after it. A revert is just a commit with the opposite changes; it doesn't change any parents, so it can't make Git forget a merge happened.
+</Callout>
+
+## Revert or reset?
+
+| | `git revert X` | `git reset X` |
+| --- | --- | --- |
+| What it does | Adds a new commit that undoes X | Moves the branch back to X |
+| History | Kept; grows by one commit | Rewritten; later commits leave the branch |
+| Safe on a shared, pushed branch? | Yes | No: needs a force push, breaks others' clones |
+| Undoes a commit in the middle of history | Yes, leaving later commits alone | Only by also removing everything after it |
+| Uncommitted changes | Must be committed or stashed first | `--hard` throws them away |
+| Leaves a record that you undid something | Yes, with your reason in the message | No |
+| Best for | `main`, anything others have | Local work you haven't pushed |
+
+A simple rule: **if it's pushed and shared, revert; if it's only yours, reset (or amend) is fine.**
+
+## Try it
+
+The playground has the timetable on "GitHub" and a clone in your home folder, with a bad commit in the middle of `main` and a merged branch. Try `git revert HEAD~1`, `git revert -n`, `git revert -m 1` on the merge, then `git push`, and watch the GitHub line below your own.
+
+<Lab title="A shared timetable with a few things to undo"
+  setup={['github create timetable --readme', 'git clone https://github.com/you/timetable.git', 'cd timetable', 'echo "Bus Mon-Fri 08:00" > bus.txt', 'git add bus.txt', 'git commit -m "Add bus times"', 'echo "Bus Mon-Fri 09:30" > bus.txt', 'git commit -am "Change weekday bus"', 'echo "Ferry daily 14:00" > ferry.txt', 'git add ferry.txt', 'git commit -m "Add ferry times"', 'git switch -c fares', 'echo "Bus fare: 25" > fares.txt', 'git add fares.txt', 'git commit -m "Add fares"', 'git switch main', 'git merge --no-ff fares -m "Merge branch fares"', 'git push']}
+  intro="You are in ~/timetable, everything is pushed. Try: git log --oneline, git revert HEAD~2 (the bus change), git revert -m 1 HEAD (the merge), git push" />
+
+## Challenges
+
+<Lab id="u3-1" title="Undo a pushed commit, safely"
+  ask="The newest commit on the shared <b>main</b>, <b>Change weekday bus</b>, is wrong and already on GitHub. Undo it without rewriting history, and push the fix so GitHub has it too."
+  setup={['github create timetable --readme', 'git clone https://github.com/you/timetable.git', 'cd timetable', 'echo "Bus Mon-Fri 08:00" > bus.txt', 'git add bus.txt', 'git commit -m "Add bus times"', 'echo "Bus Mon-Fri 09:30" > bus.txt', 'git commit -am "Change weekday bus"', 'git push']}
+  goal={[
+    ['bus.txt on GitHub says 08:00 again', 'g.ghFile("bus.txt", "main") === "Bus Mon-Fri 08:00"'],
+    ['The bad commit is still in history (nothing rewritten)', 'g.ghMsgs("main").indexOf("Change weekday bus") >= 0'],
+    ['The newest commit is a revert', 'g.msg("main").indexOf("Revert") === 0'],
+    ['Your main and GitHub\'s main are the same', 'g.pushed("main")'],
+  ]}
+  hint="git revert HEAD makes the undo commit; then git push. No --force needed."
+  solution={['git revert --no-edit HEAD', 'git push']} />
+
+<Lab id="u3-2" title="Undo a commit in the middle"
+  ask="Three commits were made after <b>Change weekday bus</b>. Undo just that one commit, keeping the later work (the train, ferry and tram files) as it is."
+  setup={['git init', 'echo "Bus Mon-Fri 08:00" > bus.txt', 'git add bus.txt', 'git commit -m "Add bus times"', 'echo "Bus Mon-Fri 09:30" > bus.txt', 'git commit -am "Change weekday bus"', 'echo "Train daily 07:15" > train.txt', 'git add train.txt', 'git commit -m "Add train times"', 'echo "Ferry daily 14:00" > ferry.txt', 'git add ferry.txt', 'git commit -m "Add ferry times"', 'echo "Tram every 10 minutes" > tram.txt', 'git add tram.txt', 'git commit -m "Add tram"']}
+  goal={[
+    ['bus.txt says 08:00 again', 'g.file("bus.txt", "main") === "Bus Mon-Fri 08:00"'],
+    ['train, ferry and tram are all still there', 'g.file("train.txt", "main") !== null && g.file("ferry.txt", "main") !== null && g.file("tram.txt", "main") !== null'],
+    ['main has 6 commits (one new, none removed)', 'g.count("main") === 6'],
+  ]}
+  hint="The bad commit is HEAD~3 (count back from the newest with git log --oneline). git revert works on any commit."
+  solution={['git revert --no-edit HEAD~3']} />
+
+<Lab id="u3-3" title="One commit to undo two"
+  ask="The last two commits added a dark theme. Undo both in <b>one</b> new commit with the message <b>Remove the dark theme</b>."
+  setup={['git init', 'echo "# Timetable" > README.md', 'git add README.md', 'git commit -m "Start timetable"', 'echo "background: black" > theme.css', 'git add theme.css', 'git commit -m "Add dark theme"', 'echo "icons: white" > icons.txt', 'git add icons.txt', 'git commit -m "Use white icons"']}
+  goal={[
+    ['theme.css and icons.txt are gone from main', 'g.file("theme.css", "main") === null && g.file("icons.txt", "main") === null'],
+    ['Exactly one new commit was added (4 in all)', 'g.count("main") === 4'],
+    ['Its message is Remove the dark theme', 'g.msg("main") === "Remove the dark theme"'],
+    ['The working tree is clean', 'g.clean()'],
+  ]}
+  hint="In this playground, revert both with git revert --no-edit HEAD~2..HEAD, then squash the two revert commits into one with git reset --soft HEAD~2 and a new commit (station 2). On your own computer, git revert -n HEAD~2..HEAD followed by one commit does the same."
+  solution={['git revert --no-edit HEAD~2..HEAD', 'git reset --soft HEAD~2', 'git commit -m "Remove the dark theme"']} />
+
+<Lab id="u3-4" title="Revert a merged branch"
+  ask="The branch <b>fares</b> was merged into <b>main</b> with a merge commit, and it shouldn't have been. Undo the whole merge with one revert commit, keeping everything that was on main before."
+  setup={['git init', 'echo "Bus Mon-Fri 08:00" > bus.txt', 'git add bus.txt', 'git commit -m "Add bus times"', 'git switch -c fares', 'echo "Bus fare: 25" > fares.txt', 'git add fares.txt', 'git commit -m "Add bus fares"', 'echo "Train fare: 120" >> fares.txt', 'git commit -am "Add train fares"', 'git switch main', 'echo "Train daily 07:15" > train.txt', 'git add train.txt', 'git commit -m "Add train times"', 'git merge --no-ff fares -m "Merge branch fares"']}
+  goal={[
+    ['fares.txt is gone from main', 'g.file("fares.txt", "main") === null'],
+    ['bus.txt and train.txt are still there', 'g.file("bus.txt", "main") !== null && g.file("train.txt", "main") !== null'],
+    ['The merge is still in history', 'g.merges("main") === 1'],
+    ['The newest commit is a revert', 'g.msg("main").indexOf("Revert") === 0'],
+  ]}
+  hint="A plain git revert HEAD refuses on a merge. Tell it to keep the first parent (main's side): git revert -m 1 HEAD."
+  solution={['git revert -m 1 --no-edit HEAD']} />
+
+## When things go wrong
+
+- **`error: commit ... is a merge but no -m option was given.`** You're reverting a merge commit. Add `-m 1` to keep the side of the branch you merged *into*.
+- **`error: your local changes would be overwritten by revert.`** Revert needs a clean working tree. Commit or stash your changes (`git stash`), revert, then `git stash pop`.
+- **A conflict in the middle of reverting several commits.** Resolve the file, `git add` it and `git revert --continue`; or `git revert --skip` that commit; or `git revert --abort` to stop and go back.
+- **The merged branch won't come back when you merge it again.** You reverted its merge earlier. Revert that revert first, then merge.
+- **You reverted the wrong commit.** If you haven't pushed, `git reset --hard HEAD~1` removes the revert. If you have, revert the revert.
+- **`git revert` opened Vim and you're stuck.** Press <kbd>Esc</kbd>, type `:wq`, press <kbd>Enter</kbd> to accept the message. Or use `--no-edit` next time.
+
+## Quiz
+
+<Quiz q={[
+  {q: 'What does git revert X do?', o: ['Deletes commit X from history', 'Moves the branch back to before X', 'Makes a new commit that undoes the changes X made', 'Restores the files from X into the working tree'], a: 2, w: 'Revert adds a new commit with the opposite changes. X stays in history.'},
+  {q: 'Why is revert safe on a branch others have pulled?', o: ['It only adds a commit, so the push is an ordinary fast-forward and nobody\'s commits change', 'It asks your teammates first', 'It uses --force-with-lease', 'It only works on local branches'], a: 0, w: 'Nothing is rewritten. Teammates get the revert with a normal pull.'},
+  {q: 'Which range reverts exactly the last three commits?', o: ['HEAD~2..HEAD', 'HEAD..HEAD~3', 'HEAD~3', 'HEAD~3..HEAD'], a: 3, w: 'A..B means commits reachable from B but not from A, so HEAD~3 itself is left out and the three after it are included.'},
+  {q: 'You revert a merge with git revert -m 1. What does the 1 mean?', o: ['Revert only one commit', 'Keep the first parent\'s side: the branch you merged into', 'Keep the branch that was merged in', 'Make one revert commit for the whole range'], a: 1, w: 'Parent 1 of a merge is the branch that was checked out when you merged (usually main). -m 1 undoes what the other side brought in.'},
+  {q: 'You reverted the merge of feature, then fixed feature and merged it again. Its old changes are missing. Why?', o: ['The revert deleted the feature branch', 'Git thinks those commits are already merged, because the old merge is still in history', 'Merges never bring back deleted files', 'You need git pull --rebase'], a: 1, w: 'The revert undid the changes but not the merge itself. Revert the revert, then merge.'},
+]} />
+
+## Exercises
+
+<details>
+<summary>1. Revert or reset?</summary>
+
+Decide for each: (a) you committed a debug print on your own feature branch 5 minutes ago, not pushed; (b) a commit on `main` from last week broke the login page, and the team has pulled it; (c) a merged pull request should be taken out of the release, and the team may want it back next week.
+
+Answer: (a) reset (`git reset --hard HEAD~1`) or amend: it's only yours. (b) revert: `git revert <id>`, then push. (c) revert the merge with `git revert -m 1 <merge id>` (or GitHub's Revert button); next week, revert that revert before merging the branch again.
+</details>
+
+<details>
+<summary>2. Predict the log</summary>
+
+`git log --oneline` shows (newest first) `d4 Add D`, `c3 Add C`, `b2 Add B`, `a1 Add A`. You run `git revert --no-edit b2..d4`. What are the top two lines of the log afterwards?
+
+Answer: `Revert "Add C"` on top, then `Revert "Add D"` under it. The range is C and D (B is excluded), and Git reverts newest first, so "Add D" is reverted first.
+</details>
+
+<details>
+<summary>3. Undo an undo</summary>
+
+You pushed `Revert "Add search box"`, and now the team wants the search box back. What's the cleanest way?
+
+Answer: revert the revert. Find its id with `git log --oneline`, then `git revert <id-of-the-revert>` and push. The new commit, called `Reapply "Add search box"` in Git 2.43 and later (`Revert "Revert "Add search box""` in older versions), puts the change back, and the history explains exactly what happened.
+</details>
+
+## Build: undo a bad commit on a shared main
+
+Practise on GitHub with a throwaway repository, so you can see that nothing is rewritten.
+
+1. On GitHub, create a new repository (with a README), and clone it to your computer.
+2. Make three commits on `main` (for example: add `bus.txt`, then change a time wrongly, then add `train.txt`), and push them.
+3. On GitHub, open the commit list (the clock icon with "commits" on the repository's main page) and note the three commits.
+4. Revert the middle, wrong commit: `git revert <its id>`. In the editor, add a line saying why. Push with a plain `git push`: no force needed.
+5. Refresh the commit list on GitHub. The wrong commit is still there, and above it is the revert, with your reason. The file shows the right time.
+6. Bonus: make a branch with two commits, push it, open a pull request and merge it with a merge commit. Then click **Revert** on the merged pull request, and merge the revert pull request GitHub opens. Look at the history on your computer after `git pull`.
+
+| Command | What it does |
+| --- | --- |
+| `git revert REV` | Make a new commit that undoes REV (opens the editor) |
+| `git revert --no-edit REV` | The same, keeping the suggested message |
+| `git revert A..B` | Revert each commit after A up to B, newest first, one commit each |
+| `git revert -n A..B` | Apply all the reverts to the staging area; you commit once |
+| `git revert -m 1 MERGE` | Undo a merge, keeping the first parent's side |
+| `git revert --continue` / `--skip` / `--abort` | Carry on, skip this commit, or give up, after a conflict |
+| `git revert REVERT-ID` | Revert a revert: bring the original change back |

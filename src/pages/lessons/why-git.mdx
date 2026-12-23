@@ -1,0 +1,355 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "What version control is, and why Git"
+line: a
+module: a1
+meta: "about 30 minutes · real Git sessions · 1 playground · 3 challenges · 5-question quiz · 3 exercises"
+lede: "Before you type a single command, it helps to know what Git is for and how it thinks. This station explains the problems version control solves, why Git saves snapshots, how a distributed system differs from a central server, and where Git ends and GitHub begins."
+---
+import Fig from '../../components/Fig.astro';
+import Lab from '../../components/Lab.astro';
+import Quiz from '../../components/Quiz.astro';
+import Callout from '../../components/Callout.astro';
+
+## The picture
+
+<Fig name="a1-map" caption="Git lives on your computer: your working folder plus a hidden <code>.git</code> folder that holds every snapshot. GitHub is a website that keeps another copy of the same repository, and you move commits between the two only when you ask." />
+
+Three ideas carry this lesson:
+
+1. **Version control remembers every saved version of a project**, who made it, when and why, so you can compare, undo and work with other people without fear.
+2. **Git saves snapshots.** Each commit records what the whole project looked like at one moment, and points back at the commit before it.
+3. **Git and GitHub are different things.** Git is a program on your computer. GitHub is a website that hosts copies of Git repositories and adds tools for working together.
+
+## The problems version control solves
+
+Picture Mitu writing a school report. On Monday it's `report.docx`. On Tuesday Mitu is afraid of breaking it, so saves a copy called `report_v2.docx`. Their friend Sam sends back `report_Sam_edits.docx`. By Friday the folder holds `report_final.docx`, `report_final_2.docx` and `report_FINAL_really.docx`.
+
+<Fig name="a1-snapshots" caption="Copying files by hand leaves you guessing. Version control keeps one folder and a labelled history of every saved version." />
+
+That folder has real problems, and every one of them gets worse for code, where a project has hundreds of files:
+
+| Problem | What happens without version control | What version control gives you |
+| --- | --- | --- |
+| Undo | You broke something and can't remember what it looked like yesterday | Every saved version is kept; go back to any of them |
+| What changed? | You compare two files by eye | Git shows the exact lines added and removed |
+| Why? | Nobody remembers why a line was changed | Every saved version carries a message saying why |
+| Who? | "Did you change this, or did I?" | Every version records its author and time |
+| Working together | People email files and overwrite each other's work | Each person works on their own copy, and Git combines the changes |
+| Trying ideas | You copy the whole project to experiment | Branches let you try an idea and throw it away safely (line 2) |
+| Backups | One broken laptop loses everything | Every copy of the repository holds the whole history |
+
+A **version control system** (VCS) is a program that keeps this history for you. You work in an ordinary folder, and when you reach a point worth keeping you tell the VCS to save it. Git is the most widely used version control system in the world. Almost every software company, open source project and game studio uses it, and it works just as well for notes, writing, websites and art.
+
+## Snapshots, not lists of changes
+
+Some older systems stored history as a list of changes: "file A, line 12 changed from this to that". Git thinks differently. Each time you save, Git records a **snapshot**: what every tracked file looked like at that moment. That saved snapshot is called a **commit**.
+
+Let's watch it happen. This is a real terminal session (station 3 teaches the commands that aren't Git; station 4 explains each Git command properly). Mitu makes a folder of notes and saves two versions of it:
+
+```console run
+$ mkdir notes
+$ cd notes
+$ git init
+Initialized empty Git repository in /home/mitu/notes/.git/
+$ echo "# My notes" > README.md
+$ echo "- rice" > shopping.md
+$ git add README.md shopping.md
+$ git commit -m "Start notes"
+[main (root-commit) 86c35c0] Start notes
+ 2 files changed, 2 insertions(+)
+ create mode 100644 README.md
+ create mode 100644 shopping.md
+$ echo "- lentils" >> shopping.md
+$ git add shopping.md
+$ git commit -m "Add lentils"
+[main bbc0c33] Add lentils
+ 1 file changed, 1 insertion(+)
+```
+
+Two commits now exist. `git log` lists them, newest first, with the author, the time and the message:
+
+```console run
+$ git log
+commit bbc0c33dbba0d0d4200e36c09ebf68a208bda796
+Author: Mitu Akter <mitu@example.com>
+Date:   Thu Jan 1 09:05:00 2026 +0600
+
+    Add lentils
+
+commit 86c35c0b9a2026ae354436bbb352eec08bd29406
+Author: Mitu Akter <mitu@example.com>
+Date:   Thu Jan 1 09:03:00 2026 +0600
+
+    Start notes
+```
+
+That long string after `commit` is the commit's **id** (also called its hash). Git works it out from everything in the commit, so no two different commits share one. You usually only need the first seven characters.
+
+Now look inside both snapshots. `git ls-tree` lists the files a commit holds. `HEAD` means "the commit I'm on now", and `HEAD~1` means "one commit before that":
+
+```console run
+$ git ls-tree HEAD~1
+100644 blob 96ac6d0c68fce01c3c0be3f218b541e6b4274c5d	README.md
+100644 blob cb82da0e046f85d649f90dfcf72979b498a3757e	shopping.md
+$ git ls-tree HEAD
+100644 blob 96ac6d0c68fce01c3c0be3f218b541e6b4274c5d	README.md
+100644 blob e09e2fa686519672cc8ee166b8cd6bf3fb3605b1	shopping.md
+```
+
+Both commits list **both** files: each one is a full picture of the folder, not just the file that changed. Look at the long id beside `README.md`: it is the same in both commits. Git stored the README's contents once and the second snapshot simply points at the same stored copy. `shopping.md` changed, so it has a new id. That's why saving a full snapshot every time costs almost nothing.
+
+<Callout kind="core">
+Git keeps every version of every file as an <i>object</i> named by a hash of its contents. Identical contents always give the same name, so a file that didn't change is never stored twice. Later, to save space, Git packs objects together and stores similar ones as differences, but that's a storage trick hidden from you: every commit still behaves like a complete snapshot. Line 6 opens the <code>.git</code> folder and shows all of this.
+</Callout>
+
+Because Git has full snapshots, it can always tell you what changed between any two of them. It works out the differences when you ask:
+
+```console run
+$ git diff HEAD~1 HEAD
+diff --git a/shopping.md b/shopping.md
+index cb82da0..e09e2fa 100644
+--- a/shopping.md
++++ b/shopping.md
+@@ -1 +1,2 @@
+ - rice
++- lentils
+$ git show HEAD~1:shopping.md
+- rice
+```
+
+The line starting with `+` was added. `git show HEAD~1:shopping.md` prints the file exactly as it was in the older snapshot: the old version is never lost. Station 6 teaches you to read diffs and history fluently.
+
+## What a repository is
+
+A **repository** (often shortened to *repo*) is a project whose history Git keeps. On your computer it's two things together:
+
+- **The working folder** (Git calls it the *working tree*): your ordinary files, which you open and edit with any program you like.
+- **The `.git` folder**: a hidden folder at the top of the project where Git stores every commit, every branch and every setting.
+
+```console run
+$ ls -A
+.git
+README.md
+shopping.md
+$ ls .git
+COMMIT_EDITMSG
+HEAD
+branches
+config
+description
+hooks
+index
+info
+logs
+objects
+refs
+```
+
+You never need to edit anything in `.git` by hand. `objects` holds the stored snapshots, `refs` holds branch names, `HEAD` remembers which branch you're on, and `config` holds this repository's settings. If you delete `.git`, your files stay but the whole history is gone, so treat it with care.
+
+<Callout kind="note" title="Hidden files">
+On macOS and Linux a name that starts with a dot, like <code>.git</code>, is hidden: plain <code>ls</code> skips it, and <code>ls -A</code> shows it. Windows Explorer hides <code>.git</code> too unless you turn on <b>View &gt; Show &gt; Hidden items</b>. Station 3 explains hidden files.
+</Callout>
+
+## Local, centralised and distributed
+
+Version control systems have come in three kinds. Knowing them explains why Git works the way it does.
+
+<Fig name="a1-models" caption="Local systems keep history on one computer, centralised ones on one server, and distributed ones like Git give every copy the full history." />
+
+| Kind | Where the history lives | Examples | Weak spot |
+| --- | --- | --- | --- |
+| Local | On one computer only | SCCS (1972), RCS (1982) | No way to share; one dead disk loses everything |
+| Centralised | On one central server; people check out files from it | CVS (1990), Subversion (2000), Perforce | You need the server for almost everything; if it dies, history can go with it |
+| Distributed | In every copy; each person has the whole history | Git (2005), Mercurial (2005) | Very large binary files need extra help (line 7, station 8) |
+
+Git is **distributed**. When you copy a repository (Git calls this *cloning*), you get every commit ever made, not just the latest files. So you can commit, look at history and compare versions on a plane with no internet. You share work by sending commits between copies, and every copy is a full backup.
+
+Here Mitu clones her notes into a second folder. Nothing is on the internet; a clone works from any repository, even one next door:
+
+```console run
+$ cd ..
+$ git clone notes notes-copy
+Cloning into 'notes-copy'...
+done.
+$ cd notes-copy
+$ git log --oneline
+bbc0c33 Add lentils
+86c35c0 Start notes
+```
+
+The copy has both commits, with the same ids. Nobody's copy is special to Git. In practice teams agree that one copy, usually on GitHub, is the shared meeting point, but that's a habit, not a rule of Git.
+
+<Callout kind="tip" title="Perforce and big game projects">
+Some game studios still use centralised systems such as Perforce, because their projects hold huge art files. Git copes with large files using Git LFS, which line 7 covers. For code, websites and most projects, Git is the standard.
+</Callout>
+
+## Where Git came from
+
+Git was written by **Linus Torvalds**, the creator of Linux, in April 2005. The Linux kernel had been using a commercial distributed system called BitKeeper for free. When that free licence was withdrawn, Torvalds wrote his own tool in a few weeks, with three goals: it had to be **fast**, it had to be **distributed**, and it had to make it **impossible to change history by accident**, because every id depends on everything before it.
+
+Within months Git was managing the Linux kernel, and in July 2005 Torvalds handed it over to **Junio Hamano**, who still leads it today. The name is a joke: in British slang a *git* is an unpleasant person, and Torvalds said he names all his projects after himself.
+
+Git won because it is fast, free and open source, works offline, and makes branching cheap. When GitHub made sharing Git repositories easy, almost everyone moved to it.
+
+## Git is not GitHub
+
+This is the most common confusion for beginners, so let's be exact.
+
+**Git** is a program. You install it on your computer (station 2), and it keeps the history of your projects in `.git` folders. It needs no account, no website and no internet. Everything in this line works without GitHub.
+
+**GitHub** is a website (github.com), owned by Microsoft since 2018, that stores copies of Git repositories on its servers. It adds things Git doesn't have:
+
+- a page for each repository where people can read the code and its history in a browser,
+- **pull requests** for proposing and reviewing changes (line 7),
+- **issues** for tracking bugs and ideas, and **Projects** boards,
+- **GitHub Actions** for running tests and builds on every push (line 8),
+- **GitHub Pages** for publishing websites,
+- accounts, permissions and organisations for teams.
+
+You send your commits to GitHub with `git push` and bring other people's commits down with `git pull` (line 3). GitHub is not the only such website:
+
+| Service | Who runs it | Good to know |
+| --- | --- | --- |
+| GitHub | Microsoft | The largest; most open source projects live here. This course uses it. |
+| GitLab | GitLab Inc. | Strong built-in CI/CD; you can also run GitLab on your own servers. |
+| Bitbucket | Atlassian | Fits with Jira and other Atlassian tools; common in companies. |
+| Codeberg, Gitea, Forgejo | Community projects | Free and open source; you can host Gitea or Forgejo yourself. |
+
+They all host ordinary Git repositories, so the Git you learn works with every one of them. Only the website features, such as pull requests (GitLab calls them *merge requests*), differ.
+
+<Callout kind="gh">
+On GitHub, every repository has a page at <code>https://github.com/OWNER/NAME</code>. The <b>Code</b> tab shows the files of the newest commit, and a clock icon labelled with the number of commits opens the full history: the same commits that <code>git log</code> shows on your computer.
+</Callout>
+
+## Words you'll meet everywhere
+
+| Word | Meaning |
+| --- | --- |
+| Repository (repo) | A project whose history Git keeps: your files plus the `.git` folder |
+| Commit | One saved snapshot of the project, with a message, author, time and parent |
+| Commit id (hash) | The 40-character name Git gives a commit, such as `bbc0c33...` |
+| Working tree | The files you see and edit in the folder |
+| Branch | A named line of commits; the first one is usually called `main` (line 2) |
+| HEAD | Git's marker for "where you are now", usually the newest commit of your branch |
+| Clone | A full copy of a repository, history and all |
+| Remote | Another copy of the repository that yours knows about, such as the one on GitHub (line 3) |
+| Push / pull | Send your commits to a remote / bring a remote's new commits to you |
+
+## Try it
+
+The playground below is a small model of Git that runs in your browser. Type commands into its terminal, and it draws your commits as stations on a railway line. Nothing you do here can harm your computer.
+
+<Lab title="A notes repository to explore"
+  setup={['git init', 'echo "# My notes" > README.md', 'echo "- rice" > shopping.md', 'git add README.md shopping.md', 'git commit -m "Start notes"']}
+  intro="This repository has one commit. Try: git log, then echo '- lentils' >> shopping.md, git add shopping.md, git commit -m 'Add lentils', and git log --oneline. Type help for every command the playground knows." />
+
+## Challenges
+
+These challenges check themselves: the list of goals turns green as you meet them. Use **Hint** if you get stuck.
+
+<Lab id="a1-1" title="Two snapshots"
+  ask="This repository already has one commit. Add a line to <code>shopping.md</code> and save a second commit with the message <b>Add tea</b>, so that the history holds two snapshots."
+  setup={['git init', 'echo "# My notes" > README.md', 'echo "- rice" > shopping.md', 'git add README.md shopping.md', 'git commit -m "Start notes"']}
+  goal={[
+    ['main has 2 commits', 'g.count("main") === 2'],
+    ['The newest message is Add tea', 'g.msg("main") === "Add tea"'],
+    ['The new snapshot has a longer shopping list', 'g.file("shopping.md", "main") !== null && g.file("shopping.md", "main").split("\\n").length > 1'],
+    ['The first snapshot is unchanged', 'g.file("shopping.md", "main~1") === "- rice"'],
+  ]}
+  hint="Add a line with echo '- tea' >> shopping.md, stage it with git add shopping.md, then git commit -m 'Add tea'."
+  solution={['echo "- tea" >> shopping.md', 'git add shopping.md', 'git commit -m "Add tea"']} />
+
+<Lab id="a1-2" title="Undo a mistake"
+  ask="Oops: someone overwrote <code>poem.txt</code> with the word <b>oops</b>, but hasn't committed it. Bring back the version from the last commit, so the folder matches the last snapshot again."
+  setup={['git init', 'echo "Rain on the tin roof" > poem.txt', 'echo "drums all night" >> poem.txt', 'git add poem.txt', 'git commit -m "Write poem"', 'echo "oops" > poem.txt']}
+  goal={[
+    ['poem.txt has its two lines back', 'g.file("poem.txt") === "Rain on the tin roof\\ndrums all night"'],
+    ['Nothing is left changed', 'g.clean()'],
+    ['History still has one commit', 'g.count("main") === 1'],
+  ]}
+  hint="git status suggests the command. git restore poem.txt puts back the version from the last commit."
+  solution={['git restore poem.txt']} />
+
+<Lab id="a1-3" title="A full copy from GitHub"
+  ask="Sam has a <b>recipes</b> repository on the playground's GitHub, with two commits. Clone it with <code>git clone https://github.com/you/recipes.git</code>, go into the folder, and check that your copy has the whole history, not just the files."
+  setup={['github create recipes --readme', 'github commit main "Add dal recipe" dal.md="Lentils, turmeric, salt"']}
+  goal={[
+    ['You have a local repository', 'g.inited()'],
+    ['It knows where it came from (a remote called origin)', 'g.remote("origin") !== null'],
+    ['Your main has both commits', 'g.count("main") === 2'],
+    ['The terminal is inside the recipes folder', 'g.cwdInRepo()'],
+  ]}
+  hint="Run git clone with the address, then cd recipes, then git log --oneline to see both commits."
+  solution={['git clone https://github.com/you/recipes.git', 'cd recipes', 'git log --oneline']} />
+
+## Myths and mix-ups
+
+- **"Git is only for programmers."** Git tracks any text files well: notes, essays, websites, game scripts, settings. It tracks pictures and other binary files too, though it can't show what changed inside them.
+- **"I need GitHub to use Git."** No. Git works entirely on your computer. GitHub is for sharing and backing up.
+- **"Git saves my work automatically."** It doesn't. Git only saves a snapshot when you commit. Until then, your edits are just ordinary unsaved-in-Git changes in the folder.
+- **"Git stores only the changes, so old versions are fragile."** Each commit behaves as a full snapshot, and every clone holds all of them.
+- **"Deleting my GitHub repository deletes my history."** Your local `.git` folder still has everything. The reverse is also true: deleting your local folder leaves GitHub's copy alone.
+
+## Quiz
+
+<Quiz q={[
+  {q: 'What is the difference between Git and GitHub?', o: ['They are two names for the same thing', 'Git is a website; GitHub is the program you install', 'Git is a program on your computer; GitHub is a website that hosts copies of Git repositories', 'GitHub is the paid version of Git'], a: 2, w: 'Git keeps history in .git folders on your computer and needs no account. GitHub, GitLab and Bitbucket host copies and add tools like pull requests.'},
+  {q: 'What does a Git commit record?', o: ['A snapshot of every tracked file, plus a message, author, time and parent', 'Only the lines that changed since yesterday', 'A copy of the whole hard disk', 'Just the file you last edited'], a: 0, w: 'A commit is a full snapshot. Unchanged files are not stored again: the new snapshot points at the same stored copy.'},
+  {q: 'Why is Git called distributed?', o: ['It runs on many servers at GitHub', 'Every clone holds the full history, so each copy can work and commit on its own', 'It splits files into pieces', 'It sends your work to everyone automatically'], a: 1, w: 'In a distributed system nobody needs a central server to commit or read history, and every copy is a backup.'},
+  {q: 'Where does Git keep a repository\'s history on your computer?', o: ['In a cloud folder', 'In each file, hidden at the end', 'In the Windows registry', 'In a hidden .git folder at the top of the project'], a: 3, w: 'Everything lives in .git. Delete it and the folder becomes an ordinary folder with no history.'},
+  {q: 'Who wrote Git, and why?', o: ['Microsoft, to sell GitHub', 'Linus Torvalds in 2005, when the Linux kernel lost free use of BitKeeper', 'Junio Hamano in 1990, to replace CVS', 'A team at Google, for Android'], a: 1, w: 'Torvalds wrote Git quickly in April 2005 and handed it to Junio Hamano, who has maintained it since July 2005.'},
+]} />
+
+## Exercises
+
+<details>
+<summary>1. Sort these into Git or GitHub</summary>
+
+Which of these belong to Git (the program) and which to GitHub (the website)? Commits, pull requests, branches, issues, the `.git` folder, Actions, `git log`, stars.
+
+Answer: **Git**: commits, branches, the `.git` folder, `git log`. **GitHub**: pull requests, issues, Actions, stars. Branches and commits also *appear* on GitHub, because GitHub hosts a copy of the repository, but Git is what makes them.
+</details>
+
+<details>
+<summary>2. Which kind of version control?</summary>
+
+For each situation, say whether a local, centralised or distributed system fits the description.
+
+1. "The server is down, so nobody can commit today."
+2. "I'm on a train with no signal and I just made three commits."
+3. "My history is only on this laptop, and nobody else can get it."
+
+Answer: 1 is centralised (everything goes through the server). 2 is distributed (Git: each copy works on its own). 3 is local.
+</details>
+
+<details>
+<summary>3. Snapshots or changes?</summary>
+
+A project has three files. You change only `a.txt` and commit. How many files does the new commit's snapshot list, and how many new file contents does Git have to store?
+
+Answer: the snapshot lists all **three** files. Git stores only **one** new file content (the new `a.txt`); the other two entries point at contents Git already has. You saw this in the `git ls-tree` session: `README.md` kept the same id in both commits.
+</details>
+
+## Build: a mental map of Git
+
+You'll build a map you can keep beside you for the rest of the course. Do it on paper or in a notes app.
+
+1. Draw two big boxes: **My computer** on the left and **GitHub** on the right.
+2. Inside *My computer*, draw a smaller box called **Working folder** and list two or three files from a project of yours. Next to it, draw a box called **.git** and put a row of three dots joined by a line inside it: those are commits.
+3. Label the arrow from the working folder into `.git` with **add + commit** ("save a snapshot"). Write *works offline* under `.git`.
+4. Inside *GitHub*, draw **a copy** of the same row of commits. Underneath, list what only the website adds: pull requests, issues, Actions, Pages.
+5. Draw an arrow from your `.git` to GitHub labelled **push**, and one back labelled **pull / clone**. Next to both, write *only when I ask*.
+6. Write the three kinds of version control in a corner (local, centralised, distributed) and circle the one Git is.
+7. Check your map against the figure at the top of this page. Keep it: by the end of line 3 you'll have used every arrow on it.
+
+| Command | What it does |
+| --- | --- |
+| `git init` | Make the current folder a repository (creates `.git`) |
+| `git add <file>` | Choose a file's current contents for the next snapshot |
+| `git commit -m "msg"` | Save a snapshot with a message |
+| `git log` | List the commits, newest first |
+| `git diff A B` | Show what changed between two commits |
+| `git show HEAD~1:<file>` | Print a file as it was one commit ago |
+| `git clone <source> <folder>` | Make a full copy of a repository, history and all |

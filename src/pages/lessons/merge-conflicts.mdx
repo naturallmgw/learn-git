@@ -1,0 +1,470 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Merge conflicts, and how to fix them calmly"
+line: b
+module: b3
+meta: "about 50 minutes · real Git sessions · 1 playground · 3 challenges · 5-question quiz · 3 exercises"
+lede: "A conflict is not an error. It's Git saying: two people changed the same lines, and only a human can decide what the result should be. Learn to read conflict markers, resolve them in any editor, take one side with --ours or --theirs, back out with --abort, and handle the trickier case of a file deleted on one side."
+---
+import Fig from '../../components/Fig.astro';
+import Lab from '../../components/Lab.astro';
+import Quiz from '../../components/Quiz.astro';
+import Callout from '../../components/Callout.astro';
+
+## The picture
+
+<Fig name="b3-conflict" caption="Both branches changed Wednesday's line since their merge base. Git can't choose, so it stops halfway, writes both versions into the file between conflict markers, and waits. You edit the file to say what it should, <code>git add</code> it, and finish the merge commit." />
+
+Three ideas carry this lesson:
+
+1. **A conflict means both sides changed the same lines.** Changes in different files, or in different parts of a file, merge by themselves. Only overlapping changes stop the merge.
+2. **During a conflict, the merge is paused, not broken.** Everything that merged cleanly is already staged. The conflicted files hold both versions between `<<<<<<<`, `=======` and `>>>>>>>` markers. Nothing is lost.
+3. **You resolve by making the file right, then `git add`.** Edit it by hand, or take one whole side with `git checkout --ours` / `--theirs`. Then `git merge --continue` (or `git commit`) makes the merge commit. Changed your mind? `git merge --abort` puts everything back.
+
+## Why conflicts happen
+
+Station 2 showed how a three-way merge works: for every file, Git compares the merge base with both tips. If only one side changed a part of a file, Git takes that change. If both sides made *the same* change, fine too. But if both sides changed the same lines **differently**, Git has no way to know which is right, or whether the right answer is a mix of both. So it asks you.
+
+Mitu's timetable app has exactly that. Sam made Wednesday a chemistry lab day on a branch; meanwhile Mitu swapped chemistry for computing on `main`:
+
+```console run setup=b3-timetable
+$ git log --oneline --graph --all
+* 2e4626e (HEAD -> main) Swap chemistry for computing
+| * 3a9ba52 (sam-wednesday) Make Wednesday a lab day
+|/
+* a648359 Start timetable
+```
+
+## Meeting a conflict
+
+```console run
+$ git merge sam-wednesday
+Auto-merging timetable.txt
+CONFLICT (content): Merge conflict in timetable.txt
+Automatic merge failed; fix conflicts and then commit the result.
+```
+
+Read it calmly. `Auto-merging timetable.txt` means Git tried. `CONFLICT (content)` names the file where it couldn't finish. `Automatic merge failed` means no merge commit was made yet: Git has paused the merge for you. `git status` tells you exactly where you are:
+
+```console run
+$ git status
+On branch main
+You have unmerged paths.
+  (fix conflicts and run "git commit")
+  (use "git merge --abort" to abort the merge)
+
+Unmerged paths:
+  (use "git add <file>..." to mark resolution)
+	both modified:   timetable.txt
+
+no changes added to commit (use "git add" and/or "git commit -a")
+```
+
+`Unmerged paths` lists every file that needs you; `both modified` says why. The two hints are your two ways out: fix and commit, or abort.
+
+## Reading conflict markers
+
+Open the file. Git has written both versions into it:
+
+```console run
+$ cat timetable.txt
+Monday: Maths
+Tuesday: Physics
+<<<<<<< HEAD
+Wednesday: Computing
+=======
+Wednesday: Chemistry lab
+>>>>>>> sam-wednesday
+Thursday: Biology
+Friday: English
+```
+
+| Marker | Meaning |
+| --- | --- |
+| `<<<<<<< HEAD` | Start of **your** version: the branch you're on (`HEAD`, here `main`), often called *ours* or *current* |
+| `=======` | Divider between the two versions |
+| `>>>>>>> sam-wednesday` | End of **their** version: the branch you're merging in, often called *theirs* or *incoming* |
+
+Everything outside the markers (Monday, Tuesday, Thursday, Friday) merged fine. Only the block between `<<<<<<<` and `>>>>>>>` needs a decision. A file can have many such blocks; each one is called a *hunk*.
+
+<Callout kind="core">
+During a conflict, Git's staging area holds three versions of the file, numbered by <b>stage</b>: 1 is the merge base, 2 is ours, 3 is theirs. <code>git ls-files -u</code> lists them, and <code>git show :1:timetable.txt</code> prints the base version (<code>:2:</code> ours, <code>:3:</code> theirs). Resolving a file means replacing those three entries with one, which is exactly what <code>git add</code> does.
+</Callout>
+
+```console run
+$ git ls-files -u
+100644 dda339f600c0def25b4305e4eb621cbb6e8958cf 1	timetable.txt
+100644 749fc74dcbd4900fa3f808477f4f6c09d5f27b98 2	timetable.txt
+100644 2e3463e902f1508915e4a5214122d30cb07f6f1c 3	timetable.txt
+$ git show :1:timetable.txt
+Monday: Maths
+Tuesday: Physics
+Wednesday: Chemistry
+Thursday: Biology
+Friday: English
+```
+
+## Resolving in an editor
+
+To resolve, make the file say what it *should* say, and delete the three marker lines. The answer might be your version, their version, both, or something new. Here Mitu talks to Sam, and they agree: computing on Wednesday, and the chemistry lab moves to Thursday. Mitu writes the file as it should be (in real life you'd do this in your editor):
+
+```console run
+$ cat > timetable.txt <<'EOF'
+Monday: Maths
+Tuesday: Physics
+Wednesday: Computing
+Thursday: Biology, Chemistry lab
+Friday: English
+EOF
+$ git diff
+diff --cc timetable.txt
+index 749fc74,2e3463e..0000000
+--- a/timetable.txt
++++ b/timetable.txt
+@@@ -1,5 -1,5 +1,5 @@@
+  Monday: Maths
+  Tuesday: Physics
+ -Wednesday: Chemistry lab
+ -Thursday: Biology
+ +Wednesday: Computing
+- Thursday: Biology
+++Thursday: Biology, Chemistry lab
+  Friday: English
+```
+
+During a merge, `git diff` shows a *combined diff* with two columns of `+` and `-`: the first column compares with your side, the second with theirs. It's a good last check that no `<<<<<<<` lines are left. Now mark the file as resolved and finish:
+
+```console run
+$ git add timetable.txt
+$ git status
+On branch main
+All conflicts fixed but you are still merging.
+  (use "git commit" to conclude merge)
+
+Changes to be committed:
+	modified:   timetable.txt
+$ git merge --continue
+[main 830fc29] Merge branch 'sam-wednesday'
+$ git log --oneline --graph
+*   830fc29 (HEAD -> main) Merge branch 'sam-wednesday'
+|\
+| * 3a9ba52 (sam-wednesday) Make Wednesday a lab day
+* | 2e4626e Swap chemistry for computing
+|/
+* a648359 Start timetable
+```
+
+`git add` here doesn't mean "add a new file"; it means "this file is resolved". When `git status` says `All conflicts fixed but you are still merging`, finish with `git merge --continue` or plain `git commit`. Both open your editor with the message `Merge branch 'sam-wednesday'` (and a list of the conflicted files, commented out) ready to accept. It's good practice to add a line saying how you resolved it.
+
+<Callout kind="warn" title="Never commit the markers">
+Git doesn't check that you removed the <code>&lt;&lt;&lt;&lt;&lt;&lt;&lt;</code> lines; <code>git add</code> happily stages a file full of them, and the code breaks. Before you add, search the file for <code>&lt;&lt;&lt;&lt;&lt;&lt;&lt;</code>, or run <code>git diff --check</code>, which warns about leftover conflict markers. Then build or test the project: a merge with no textual conflict can still be wrong if the two changes don't make sense together.
+</Callout>
+
+### In VS Code and other tools
+
+You rarely resolve conflicts with `cat`. Editors make it much easier:
+
+- **VS Code** highlights each conflict, with the current change (yours) and the incoming change (theirs) in different colours, and small buttons above each one: *Accept Current Change*, *Accept Incoming Change*, *Accept Both Changes* and *Compare Changes*. For harder cases, the **Resolve in Merge Editor** button opens a three-pane merge editor: incoming and current on top, the result below, where you tick the changes you want and edit freely, then press *Complete Merge*. The Source Control panel lists conflicted files under *Merge Changes*; staging a file there is the same as `git add`.
+- **JetBrains IDEs** (IntelliJ, PyCharm, Rider), **GitHub Desktop**, **Sublime Merge** and others have similar three-way views.
+- **`git mergetool`** opens each conflicted file in a merge tool you have configured with `git config --global merge.tool NAME` (for example `vimdiff`, `meld`, `kdiff3`, or VS Code). It walks through every conflicted file and stages each one once you save and close the tool. It may leave `.orig` backup files behind; `git config --global mergetool.keepBackup false` stops that.
+
+Whatever the tool, the steps underneath are the same: make the file right, stage it, commit.
+
+## Backing out: git merge --abort
+
+Sometimes a conflict is bigger than you expected, or you merged the wrong branch, or you need to ask someone before deciding. You can always go back to how things were before the merge started. Here a second branch, `rooms`, also conflicts:
+
+```console run before=b3-rooms
+$ git merge rooms
+Auto-merging timetable.txt
+CONFLICT (content): Merge conflict in timetable.txt
+Automatic merge failed; fix conflicts and then commit the result.
+$ git merge --abort
+$ git status
+On branch main
+nothing to commit, working tree clean
+$ head -n 1 timetable.txt
+Monday: Further maths
+```
+
+`git merge --abort` throws away the half-done merge and restores your branch and files to exactly where they were before `git merge`. It's safe precisely because you started from a clean working tree. (If you had uncommitted changes when you started the merge, Git may not be able to bring them back exactly, which is one more reason to start every merge with a clean `git status`.)
+
+## See the base too: diff3 and zdiff3
+
+The standard markers show your version and theirs, but not what the line was *before* either change. Often that's the most useful clue: knowing the original was `Monday: Maths` tells you Sam only added a room and Mitu only changed the subject, so the right answer probably keeps both. Turn on a conflict style that shows the base:
+
+```console run
+$ git config --global merge.conflictStyle zdiff3
+$ git merge rooms
+Auto-merging timetable.txt
+CONFLICT (content): Merge conflict in timetable.txt
+Automatic merge failed; fix conflicts and then commit the result.
+$ cat timetable.txt
+<<<<<<< HEAD
+Monday: Further maths
+||||||| 830fc29
+Monday: Maths
+=======
+Monday: Maths (room 4)
+>>>>>>> rooms
+Tuesday: Physics
+Wednesday: Computing
+Thursday: Biology, Chemistry lab
+Friday: English
+```
+
+The new section between `|||||||` and `=======` is the merge base's version. `merge.conflictStyle` has three values: `merge` (the default, two sections), `diff3` (adds the base section), and `zdiff3` ("zealous diff3", Git 2.35 and later), which also moves lines that both sides agree on out of the conflict block, so the block is as small as possible. Many people turn on `zdiff3` once and never look back.
+
+## Taking one side: --ours and --theirs
+
+When you know one whole version of a file is right, you don't need to edit it. `git checkout --ours FILE` takes your side's version and `git checkout --theirs FILE` takes theirs, for every hunk in that file:
+
+```console run
+$ git checkout --theirs timetable.txt
+Updated 1 path from the index
+$ head -n 1 timetable.txt
+Monday: Maths (room 4)
+$ git checkout --ours timetable.txt
+Updated 1 path from the index
+$ head -n 1 timetable.txt
+Monday: Further maths
+```
+
+Picked the wrong one? `git checkout -m FILE` puts the conflict markers back so you can start that file again:
+
+```console run
+$ git checkout -m timetable.txt
+Recreated 1 merge conflict
+$ head -n 2 timetable.txt
+<<<<<<< ours
+Monday: Further maths
+```
+
+(The labels now say `ours` and `theirs`, since Git rebuilt the file from the three stages.) The best answer here is really both changes, so Mitu writes `Monday: Further maths (room 4)`, stages it and commits:
+
+```console run
+$ sed -i '1,7c Monday: Further maths (room 4)' timetable.txt
+$ cat timetable.txt
+Monday: Further maths (room 4)
+Tuesday: Physics
+Wednesday: Computing
+Thursday: Biology, Chemistry lab
+Friday: English
+$ git add timetable.txt
+$ git commit --no-edit
+[main f5d9737] Merge branch 'rooms'
+```
+
+`git commit --no-edit` accepts the prepared message without opening an editor.
+
+| You want | Command | Scope |
+| --- | --- | --- |
+| Your version of one file | `git checkout --ours FILE` (then `git add FILE`) | whole file |
+| Their version of one file | `git checkout --theirs FILE` (then `git add FILE`) | whole file |
+| Conflict markers back | `git checkout -m FILE` | whole file |
+| Your side wins every conflicting hunk, other changes still merge | `git merge -X ours BRANCH` | the whole merge, decided up front |
+| Their side wins every conflicting hunk | `git merge -X theirs BRANCH` | the whole merge, decided up front |
+
+`-X ours` and `-X theirs` are options you give *when you start* the merge: they settle content conflicts automatically, hunk by hunk, while still merging every change that didn't conflict. Use them only when you're sure; they don't settle a modify/delete conflict (next section). Don't confuse `-X ours` with `-s ours`, a different and rarely wanted strategy that ignores the other branch's changes completely.
+
+<Callout kind="warn" title="Ours and theirs swap during a rebase">
+In a merge, <i>ours</i> is the branch you're on. During a rebase (station 6), Git is replaying <i>your</i> commits on top of the other branch, so <code>--ours</code> means the branch you're rebasing onto and <code>--theirs</code> means your own commits. Check the file after choosing, every time.
+</Callout>
+
+## Conflicts in deleted files
+
+A **modify/delete conflict** happens when one side deleted a file and the other side changed it. There are no lines to show markers in: the question is simply "should this file exist?" Sam deleted `old-plan.txt` on a `cleanup` branch, while Mitu added a line to it on `main`:
+
+```console run before=b3-cleanup
+$ git merge cleanup
+CONFLICT (modify/delete): old-plan.txt deleted in cleanup and modified in HEAD.  Version HEAD of old-plan.txt left in tree.
+Automatic merge failed; fix conflicts and then commit the result.
+$ git status
+On branch main
+You have unmerged paths.
+  (fix conflicts and run "git commit")
+  (use "git merge --abort" to abort the merge)
+
+Unmerged paths:
+  (use "git add/rm <file>..." as appropriate to mark resolution)
+	deleted by them: old-plan.txt
+
+no changes added to commit (use "git add" and/or "git commit -a")
+$ cat old-plan.txt
+Old plan: keep Friday free.
+Also keep Thursday afternoon free.
+```
+
+`deleted by them` (or `deleted by us`, when it's the other way round) tells you which side deleted it. Git left your modified version in the folder so you can look at it. You resolve by choosing:
+
+- **Keep the file** (with your changes): `git add old-plan.txt`.
+- **Accept the deletion**: `git rm old-plan.txt`.
+
+Mitu checks with Sam: the old plan really is out of date, and the Thursday note belongs in the timetable instead. So the deletion wins:
+
+```console run
+$ git rm old-plan.txt
+rm 'old-plan.txt'
+$ git status
+On branch main
+All conflicts fixed but you are still merging.
+  (use "git commit" to conclude merge)
+
+Changes to be committed:
+	deleted:    old-plan.txt
+$ git commit --no-edit
+[main 9fecc5a] Merge branch 'cleanup'
+$ ls
+README.md
+timetable.txt
+```
+
+Other "whole file" conflicts work the same way: **rename/delete** (one side renamed a file, the other deleted it) and **add/add** (both sides created a file with the same name and different contents; this one gets normal markers). `git status` always names the kind, and `git add` or `git rm` settles it.
+
+<Callout kind="gh">
+When a pull request has conflicts, GitHub shows <b>This branch has conflicts that must be resolved</b>. For simple content conflicts there's a <b>Resolve conflicts</b> button that opens a web editor with the same markers; you edit, press <b>Mark as resolved</b>, then <b>Commit merge</b>, which merges the base branch into the pull request's branch. Conflicts like modify/delete are too complex for the web editor: GitHub tells you to resolve them on your computer, exactly as above, and push.
+</Callout>
+
+## Avoiding conflicts
+
+You can't avoid every conflict, and you shouldn't fear them. But you can make them small and rare:
+
+- **Merge often.** Merge `main` into your branch (station 2) or rebase onto it (station 6) every day or two. Two days of changes conflict far less than two weeks.
+- **Keep branches short-lived and focused.** A branch that does one thing touches few files.
+- **Don't reformat what you didn't change.** Re-indenting a whole file, or an editor that rewrites line endings, turns every line into a change and guarantees conflicts. Agree on a formatter and line-ending settings (`.gitattributes`) as a team.
+- **Talk.** If you know Sam is reworking the menu, don't start rewriting it too.
+- **Commit and pull before you start.** Begin every merge from a clean `git status`, so `--abort` can always take you back.
+
+## Try it
+
+This playground is the timetable with three branches waiting: `sam-wednesday` (conflicts on Wednesday), `rooms` (conflicts on Monday) and `cleanup` (deletes `old-plan.txt`, which `main` changed). Merge each, read the markers with `cat`, and practise `--abort`, `checkout --ours`/`--theirs` and finishing with `git add` and `git commit`.
+
+<Lab title="A timetable with three conflicting branches"
+  setup={['git init', 'printf "Monday: Maths\\nTuesday: Physics\\nWednesday: Chemistry\\nThursday: Biology\\n" > timetable.txt', 'echo "Keep Friday free" > old-plan.txt', 'git add .', 'git commit -m "Start timetable"', 'git switch -c sam-wednesday', 'sed -i "s/Wednesday: Chemistry/Wednesday: Chemistry lab/" timetable.txt', 'git commit -am "Make Wednesday a lab day"', 'git switch main', 'git switch -c rooms', 'sed -i "s/Monday: Maths/Monday: Maths (room 4)/" timetable.txt', 'git commit -am "Add Monday room"', 'git switch main', 'git switch -c cleanup', 'rm old-plan.txt', 'git add old-plan.txt', 'git commit -m "Remove old plan"', 'git switch main', 'sed -i "s/Wednesday: Chemistry/Wednesday: Computing/" timetable.txt', 'sed -i "s/Monday: Maths/Monday: Further maths/" timetable.txt', 'echo "Keep Thursday free" >> old-plan.txt', 'git commit -am "Swap chemistry for computing, further maths"']}
+  intro="Try: git merge sam-wednesday, git status, cat timetable.txt, then either fix the file (sed -i or echo) and git add it, or git merge --abort. To delete a file in a modify/delete conflict here, use rm old-plan.txt then git add old-plan.txt." />
+
+## Challenges
+
+<Lab id="b3-1" title="Combine both changes by hand"
+  ask="Merge <b>sam-wednesday</b> into <b>main</b>. It conflicts on Wednesday. Resolve it so the Wednesday line reads exactly <code>Wednesday: Computing, then Chemistry lab</code>, with no conflict markers left, and finish the merge commit."
+  setup={['git init', 'printf "Monday: Maths\\nTuesday: Physics\\nWednesday: Chemistry\\nThursday: Biology\\n" > timetable.txt', 'git add timetable.txt', 'git commit -m "Start timetable"', 'git switch -c sam-wednesday', 'sed -i "s/Wednesday: Chemistry/Wednesday: Chemistry lab/" timetable.txt', 'git commit -am "Make Wednesday a lab day"', 'git switch main', 'sed -i "s/Wednesday: Chemistry/Wednesday: Computing/" timetable.txt', 'git commit -am "Swap chemistry for computing"']}
+  goal={[
+    ['main ends in a merge commit that includes sam-wednesday', 'g.parents("main") === 2 && g.ancestor("sam-wednesday", "main")'],
+    ['The committed timetable has the combined Wednesday line and no markers', 'g.file("timetable.txt", "main") === "Monday: Maths\\nTuesday: Physics\\nWednesday: Computing, then Chemistry lab\\nThursday: Biology"'],
+    ['The merge is finished and nothing is left uncommitted', 'g.busy() === null && g.clean()'],
+  ]}
+  hint="git merge sam-wednesday, then cat timetable.txt. Rewrite the file without markers, for example: printf 'Monday: Maths\nTuesday: Physics\nWednesday: Computing, then Chemistry lab\nThursday: Biology\n' > timetable.txt. Then git add timetable.txt and git commit --no-edit. (Show solution uses a shortcut that never stops at the conflict: -X ours, then it fixes the line and amends the merge commit.)"
+  solution={['git merge -X ours sam-wednesday -m "Merge branch sam-wednesday"', 'sed -i "s/Wednesday: Computing/Wednesday: Computing, then Chemistry lab/" timetable.txt', 'git commit -a --amend --no-edit']} />
+
+<Lab id="b3-2" title="Let their side win the conflicts"
+  ask="Merge <b>rooms</b> into <b>main</b>. Where the two sides conflict (Monday), Sam's version from <b>rooms</b> must win. But your own change on <code>Friday</code>, which doesn't conflict, must be kept."
+  setup={['git init', 'printf "Monday: Maths\\nTuesday: Physics\\nWednesday: Chemistry\\nThursday: Biology\\nFriday: English\\n" > timetable.txt', 'git add timetable.txt', 'git commit -m "Start timetable"', 'git switch -c rooms', 'sed -i "s/Monday: Maths/Monday: Maths (room 4)/" timetable.txt', 'git commit -am "Add Monday room"', 'git switch main', 'sed -i "s/Monday: Maths/Monday: Further maths/" timetable.txt', 'sed -i "s/Friday: English/Friday: English and Art/" timetable.txt', 'git commit -am "Change Monday and Friday"']}
+  goal={[
+    ['main ends in a merge commit that includes rooms', 'g.parents("main") === 2 && g.ancestor("rooms", "main")'],
+    ['Monday is Sam\'s version', 'g.file("timetable.txt", "main").split("\\n")[0] === "Monday: Maths (room 4)"'],
+    ['Your Friday change is kept', 'g.file("timetable.txt", "main").split("\\n")[4] === "Friday: English and Art"'],
+    ['No conflict markers, nothing left over', 'g.file("timetable.txt", "main").indexOf("<<<") < 0 && g.busy() === null && g.clean()'],
+  ]}
+  hint="git merge -X theirs rooms settles every conflicting hunk in their favour and still merges the rest. (Resolving by hand works too: merge, fix Monday's line, git add, git commit. Careful: git checkout --theirs would take their whole file and lose your Friday change.)"
+  solution={['git merge -X theirs rooms -m "Merge rooms"']} />
+
+<Lab id="b3-3" title="A file deleted on one side"
+  ask="On <b>cleanup</b>, Sam deleted <code>old-plan.txt</code>. On <b>main</b>, you edited it. Merge <b>cleanup</b> into <b>main</b> and accept the deletion: the merge commit must not contain <code>old-plan.txt</code>."
+  setup={['git init', 'echo "Monday: Maths" > timetable.txt', 'echo "Keep Friday free" > old-plan.txt', 'git add .', 'git commit -m "Start timetable"', 'git switch -c cleanup', 'rm old-plan.txt', 'git add old-plan.txt', 'git commit -m "Remove old plan"', 'git switch main', 'echo "Keep Thursday free" >> old-plan.txt', 'git commit -am "Add Thursday to the old plan"']}
+  goal={[
+    ['main ends in a merge commit that includes cleanup', 'g.parents("main") === 2 && g.ancestor("cleanup", "main")'],
+    ['old-plan.txt is not in the merge commit', 'g.file("old-plan.txt", "main") === null'],
+    ['timetable.txt is still there', 'g.file("timetable.txt", "main") === "Monday: Maths"'],
+    ['The merge is finished, the folder is clean', 'g.busy() === null && g.clean()'],
+  ]}
+  hint="git merge cleanup stops with CONFLICT (modify/delete). Accept the deletion: rm old-plan.txt, then git add old-plan.txt (on your computer, git rm old-plan.txt does both). Then git commit --no-edit. (Show solution uses another route: delete the file on main first, so the merge has nothing to disagree about.)"
+  solution={['rm old-plan.txt', 'git add old-plan.txt', 'git commit -m "Remove old plan on main too"', 'git merge cleanup -m "Merge branch cleanup"']} />
+
+## When things go wrong
+
+- **You committed conflict markers.** Fix the file, then commit the fix (`git commit -am "Remove conflict markers"`), or, if you haven't pushed, `git commit --amend` the merge commit. Run `git diff --check` before committing to catch them.
+- **You chose the wrong side and already committed.** If it isn't pushed, `git reset --hard ORIG_HEAD` undoes the whole merge (line 4); merge again. If it is pushed, fix the file in a new commit.
+- **`git merge --abort` says `There is no merge to abort`.** There's no merge in progress; maybe you already committed it, or it was a rebase or cherry-pick (they have their own `--abort`, stations 6 and 8). `git status` always says which operation is in progress.
+- **`git commit` refuses with `Committing is not possible because you have unmerged files`.** Some file is still unresolved. `git status` lists it under *Unmerged paths*; resolve it and `git add` (or `git rm`) it.
+- **The merge had no conflicts, but the program is broken.** Git merges text, not meaning: if Mitu renamed a function and Sam added a new call to the old name, both changes merge cleanly and the code fails. Build and test after every merge.
+
+## Quiz
+
+<Quiz q={[
+  {q: 'When does a merge stop with a content conflict?', o: ['Whenever both branches changed the same file', 'When both branches changed the same lines in different ways', 'When the branches have different numbers of commits', 'When the merge base is too old'], a: 1, w: 'Changes to different parts of a file merge cleanly. Only overlapping, different changes to the same lines need a human.'},
+  {q: 'In a conflict block, what is between <<<<<<< HEAD and =======?', o: ['Your version: the branch you are on', 'Their version: the branch being merged in', 'The merge base version', 'Lines that merged cleanly'], a: 0, w: 'HEAD is your side (ours/current). The part after ======= up to >>>>>>> is theirs (incoming). With diff3 or zdiff3, a ||||||| section shows the base.'},
+  {q: 'You edited a conflicted file so it is right. What tells Git it is resolved?', o: ['Saving the file', 'git merge --abort', 'git add on the file', 'git checkout -m on the file'], a: 2, w: 'git add replaces the three conflict stages with your version. Then git merge --continue or git commit makes the merge commit.'},
+  {q: 'Halfway through a conflicted merge you decide you are not ready. What returns everything to how it was before git merge?', o: ['git reset --soft', 'git checkout --ours .', 'git commit --no-edit', 'git merge --abort'], a: 3, w: 'git merge --abort throws away the half-done merge and restores your branch and files, as long as you started from a clean working tree.'},
+  {q: 'git status shows deleted by them: old-plan.txt. You want the deletion. What do you run?', o: ['git rm old-plan.txt', 'git add old-plan.txt', 'git checkout --ours old-plan.txt', 'git merge -X theirs'], a: 0, w: 'In a modify/delete conflict, git rm accepts the deletion and git add keeps the file. -X theirs does not settle modify/delete conflicts.'},
+]} />
+
+## Exercises
+
+<details>
+<summary>1. Will it conflict?</summary>
+
+The merge base of `a.txt` has lines 1 to 10. For each case, does `git merge` conflict?
+
+1. Ours changed line 2; theirs changed line 9.
+2. Ours changed line 5 to `x`; theirs changed line 5 to `x` as well.
+3. Ours changed line 5 to `x`; theirs changed line 5 to `y`.
+4. Ours deleted `a.txt`; theirs didn't touch it.
+
+Answer: 1 merges cleanly (different places). 2 merges cleanly (the same change on both sides). 3 conflicts. 4 merges cleanly: only one side changed the file, so the deletion wins. It would be a modify/delete conflict only if theirs had *changed* `a.txt`. (Changes on lines right next to each other, like 5 and 6, also count as overlapping and conflict.)
+</details>
+
+<details>
+<summary>2. Resolve a conflict three ways</summary>
+
+Make a repository with `colour.txt` containing `blue`. On branch `x` change it to `green`; on `main` change it to `red`. Merge `x` into `main` three times (using `git reset --hard ORIG_HEAD` between tries, which undoes a finished merge on an unshared branch): once keeping `red`, once keeping `green`, once writing `red and green`.
+
+Answer:
+
+```console
+$ git merge x
+$ git checkout --ours colour.txt && git add colour.txt && git commit --no-edit
+$ git reset --hard ORIG_HEAD
+$ git merge x
+$ git checkout --theirs colour.txt && git add colour.txt && git commit --no-edit
+$ git reset --hard ORIG_HEAD
+$ git merge x
+$ echo "red and green" > colour.txt && git add colour.txt && git commit --no-edit
+```
+
+`git show HEAD:colour.txt` after each commit shows the result.
+</details>
+
+<details>
+<summary>3. Turn on zdiff3 and compare</summary>
+
+Set `git config --global merge.conflictStyle zdiff3`, cause a conflict and look at the markers. Then undo it with `git merge --abort`, set the style back with `git config --global --unset merge.conflictStyle`, and merge again. What's different?
+
+Answer: with `zdiff3` each conflict block has a third section, after `|||||||` and the base commit's short id, holding the merge base's version of those lines. With the default style there are only two sections. Knowing the base tells you what each side actually changed, which makes the right resolution much easier to see.
+</details>
+
+## Build: three conflicts, calmly resolved
+
+On your own computer, make a small project and practise all three kinds of fix:
+
+1. `git init conflicts-practice`, `cd` into it, and commit a `menu.txt` with five lines (one dish per line) and a file `notes.txt`.
+2. Make branch `sam` and on it: change line 2 of `menu.txt`, change line 4, and delete `notes.txt`. Commit.
+3. Back on `main`: change line 2 differently, change line 4 differently, and add a line to `notes.txt`. Commit.
+4. Turn on the helpful style: `git config --global merge.conflictStyle zdiff3`.
+5. `git merge sam`. You get two content conflicts in `menu.txt` (or one, if the lines are close) and a modify/delete conflict on `notes.txt`. Read `git status`.
+6. First, practise backing out: `git merge --abort`, check `git status` is clean, then `git merge sam` again.
+7. Resolve line 2 by keeping both dishes, in your editor (VS Code's buttons are fine). Resolve line 4 by taking Sam's version. Keep or delete `notes.txt` on purpose, with `git add` or `git rm`.
+8. Search for leftover markers (`git diff --check`), then `git merge --continue`. Look at the result with `git log --oneline --graph` and `git show HEAD`.
+
+| Command | What it does |
+| --- | --- |
+| `git status` | Shows the conflicted files under *Unmerged paths* and what kind of conflict each is |
+| `git diff` | During a conflict: a combined diff of what's still unresolved |
+| `git add FILE` | Mark FILE as resolved (keeping it, for modify/delete) |
+| `git rm FILE` | Resolve by deleting FILE |
+| `git checkout --ours FILE` / `--theirs FILE` | Take one side's whole version of FILE |
+| `git checkout -m FILE` | Put the conflict markers back in FILE |
+| `git merge --continue` | Make the merge commit once everything is resolved (same as `git commit`) |
+| `git merge --abort` | Cancel the merge and go back to before it started |
+| `git merge -X ours` / `-X theirs BRANCH` | Merge, settling content conflicts in one side's favour |
+| `git config --global merge.conflictStyle zdiff3` | Show the base version inside every conflict |
+| `git mergetool` | Open each conflicted file in your configured merge tool |

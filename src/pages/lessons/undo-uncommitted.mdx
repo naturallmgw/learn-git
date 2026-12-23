@@ -1,0 +1,494 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Undo changes you haven't committed"
+line: u
+module: u1
+meta: "about 40 minutes · real Git sessions · 1 playground · 4 challenges · 5-question quiz · 3 exercises"
+lede: "You edited a file and wish you hadn't, staged the wrong thing, or filled the folder with junk. This station shows the commands that put things back: git restore for tracked files, git clean for untracked ones, and the older git checkout forms you will still see in answers online."
+---
+import Fig from '../../components/Fig.astro';
+import Lab from '../../components/Lab.astro';
+import Quiz from '../../components/Quiz.astro';
+import Callout from '../../components/Callout.astro';
+
+## The picture
+
+<Fig name="u1-restore-map" caption="Undoing uncommitted work means copying a file back from one area into another. <code>git restore</code> copies from the staging area into the working tree, <code>--staged</code> copies from HEAD into the staging area, <code>--source</code> copies from any commit, and <code>git clean</code> deletes untracked files." />
+
+Three ideas carry this lesson:
+
+1. **Undoing uncommitted work is copying.** Every file lives in up to three places: the working tree (your folder), the staging area and the last commit (HEAD). To undo, you copy a good version over a bad one. The only question is *from where* and *to where*.
+2. **This is the one place Git can really lose your work.** A change that was never committed is not in any snapshot, so when you throw it away it is gone. Look before you discard: `git status` and `git diff` first, every time.
+3. **Tracked and untracked files are undone by different commands.** `git restore` puts tracked files back. Files Git has never tracked aren't in any area it can copy from, so the only "undo" for them is deleting them, which is what `git clean` does.
+
+## Look before you undo
+
+Mitu has a small recipe site with four commits, and opens it to do some editing.
+
+```console run setup=u1-recipes
+$ cd recipes
+$ git log --oneline
+ebfcf7a Ignore build output
+32d58be Add lime to dal
+f64dd4a Add rice
+23fa3ff Start recipe site
+$ echo "- 2 green chillies" >> dal.md
+$ echo "TODO: write a fish curry" > fish.md
+$ sed -i 's/2 cups water/3 cups water/' rice.md
+$ git status
+On branch main
+Changes not staged for commit:
+  (use "git add <file>..." to update what will be committed)
+  (use "git restore <file>..." to discard changes in working directory)
+	modified:   dal.md
+	modified:   rice.md
+
+Untracked files:
+  (use "git add <file>..." to include in what will be committed)
+	fish.md
+
+no changes added to commit (use "git add" and/or "git commit -a")
+```
+
+Three kinds of change, three different undo commands. Before touching any of them, Mitu checks exactly what would be lost:
+
+```console run
+$ git diff
+diff --git a/dal.md b/dal.md
+index bbfd054..97bdef1 100644
+--- a/dal.md
++++ b/dal.md
+@@ -3,3 +3,4 @@ Dal
+ - 3 cups water
+ - turmeric, salt
+ - a squeeze of lime
++- 2 green chillies
+diff --git a/rice.md b/rice.md
+index f2e08e6..b311fee 100644
+--- a/rice.md
++++ b/rice.md
+@@ -1,3 +1,3 @@
+ Rice
+ - 1 cup rice
+-- 2 cups water
++- 3 cups water
+```
+
+`git diff` with no arguments compares the working tree with the staging area: it shows the changes that a "discard" would throw away. If anything in it is worth keeping, commit it, stash it (line 2, station 5) or copy it somewhere first.
+
+<Callout kind="warn" title="There is no undo for this undo">
+<code>git restore</code> and <code>git clean</code> overwrite or delete files without asking and without keeping a copy. The reflog (station 4 of this line) can bring back lost <em>commits</em>, but a change you never committed or staged was never in Git at all. Your editor's own local history (VS Code's Timeline view, for example) is the last hope then.
+</Callout>
+
+## Discard changes in the working tree: git restore
+
+The chilli line in `dal.md` was a mistake. `git restore` with a file name copies that file from the staging area over the working tree:
+
+```console run
+$ git restore dal.md
+$ git status --short
+ M rice.md
+?? fish.md
+$ cat dal.md
+Dal
+- 1 cup red lentils
+- 3 cups water
+- turmeric, salt
+- a squeeze of lime
+```
+
+The ` M dal.md` line is gone and the file reads exactly as it did in the last commit. `git restore` prints nothing when it works.
+
+The same command takes several files, a folder, or `.` for everything under the current folder:
+
+```console run
+$ git restore rice.md
+$ git status --short
+?? fish.md
+```
+
+Notice that `fish.md` is still there. `git restore` never touches untracked files, because there is no saved version to copy back. You will meet `git clean` for those below.
+
+### Why "from the staging area"?
+
+Without options, `git restore` copies from the **staging area**, not from the last commit. Most of the time the two are the same, so the difference doesn't show. It matters when you have staged a file and then edited it again:
+
+```console run
+$ echo "- 1 onion, sliced" >> dal.md
+$ git add dal.md
+$ echo "- 10 chillies (too many!)" >> dal.md
+$ git status --short
+MM dal.md
+?? fish.md
+$ git restore dal.md
+$ git status --short
+M  dal.md
+?? fish.md
+$ tail -2 dal.md
+- a squeeze of lime
+- 1 onion, sliced
+```
+
+`MM` means "changes staged, and more changes not staged". `git restore dal.md` threw away only the unstaged part (the ten chillies) and kept the onion that was already staged. That makes the staging area a handy "save point" while you work: stage the parts that are good, keep experimenting, and restore back to the staged version if the experiment fails.
+
+## Unstage: git restore --staged
+
+Now Mitu decides the onion doesn't belong in this commit after all. `--staged` copies the file from HEAD into the staging area. The edit stays in the working tree; it is only taken out of the next commit:
+
+```console run
+$ git restore --staged dal.md
+$ git status
+On branch main
+Changes not staged for commit:
+  (use "git add <file>..." to update what will be committed)
+  (use "git restore <file>..." to discard changes in working directory)
+	modified:   dal.md
+
+Untracked files:
+  (use "git add <file>..." to include in what will be committed)
+	fish.md
+
+no changes added to commit (use "git add" and/or "git commit -a")
+```
+
+The status output even tells you the commands: `git restore --staged <file>` to unstage, `git restore <file>` to discard. Git prints these hints for exactly the situation you're in, so read them.
+
+To unstage **and** discard in one go, give both `--staged` and `--worktree` (short forms `-S` and `-W`). Both copies come from HEAD:
+
+```console run
+$ git add dal.md
+$ git restore --staged --worktree dal.md
+$ git status --short
+?? fish.md
+```
+
+`dal.md` is back to the last commit in both places. Only the untracked `fish.md` is left.
+
+### Undoing a git rm or git mv before you commit
+
+The same two commands undo a staged delete or rename. A delete is just a staged change whose new content is "no file":
+
+```console run
+$ git rm -q rice.md
+$ git status --short
+D  rice.md
+?? fish.md
+$ git restore --staged --worktree rice.md
+$ git status --short
+?? fish.md
+$ ls
+README.md
+dal.md
+fish.md
+rice.md
+```
+
+`rice.md` is back, staged as it was and in the folder. For a rename made with `git mv old new`, restore the old name with `git restore --staged --worktree old` and delete the new file, or simply run `git mv new old`.
+
+## Restore a file from an older commit: --source
+
+Sometimes the good version isn't the last commit but an older one. `--source` (short form `-s`) names the commit to copy from. Mitu wants the dal recipe from before the lime was added, two commits ago:
+
+```console run
+$ git log --oneline -- dal.md
+32d58be Add lime to dal
+23fa3ff Start recipe site
+$ git restore --source=HEAD~2 dal.md
+$ git status --short
+ M dal.md
+?? fish.md
+$ cat dal.md
+Dal
+- 1 cup red lentils
+- 3 cups water
+- turmeric, salt
+```
+
+`git log -- dal.md` lists only the commits that changed that file, which is how you find the version you want. `HEAD~2` means "two commits before the current one" (station 1 of line 5 is all about naming commits); a commit id such as the one in the log works too.
+
+With only `--source`, the old version lands in the working tree and nothing is staged, so it shows as ` M`. You can look at it, test it, and then either commit it or throw it away with `git restore dal.md`. To put it in the staging area as well, add `--staged --worktree`:
+
+```console run
+$ git restore --source=HEAD~2 --staged --worktree dal.md
+$ git status --short
+M  dal.md
+?? fish.md
+$ git restore -SW dal.md
+```
+
+The last line put everything back to HEAD again (`-SW` is `--staged --worktree`).
+
+<Callout kind="tip" title="Just looking? Use git show">
+If you only want to <em>see</em> an old version, or save it under another name, <code>git show HEAD~2:dal.md</code> prints the file as it was in that commit, and <code>git show HEAD~2:dal.md &gt; old-dal.md</code> saves a copy without touching <code>dal.md</code> at all.
+</Callout>
+
+### Bringing back a deleted file
+
+If a file was deleted in an earlier commit, it is still in the commits before that one. Find the commit that deleted it, then restore from its parent (the `^` after an id means "the commit before"):
+
+```console run
+$ git rm -q rice.md
+$ git commit -qm "Remove rice"
+$ git log --oneline --diff-filter=D -- rice.md
+50a7106 Remove rice
+$ git restore --source=HEAD^ rice.md
+$ git status --short
+?? fish.md
+?? rice.md
+```
+
+`--diff-filter=D` keeps only commits that **D**eleted the file. Because the file isn't in HEAD any more, the restored copy shows as untracked (`??`); `git add rice.md` and a commit put it back for good. Mitu doesn't want it back yet, so Mitu deletes the copy again:
+
+```console run
+$ rm rice.md
+```
+
+### Restoring part of a file
+
+`git restore -p dal.md` (patch mode) walks through the file's changes one hunk at a time and asks `Discard this hunk from worktree [y,n,q,a,d,e,?]?` for each. Answer `y` to throw a hunk away and `n` to keep it. It is the reverse of `git add -p`, and it is the safest way to throw away half of an edit. It needs your keyboard, so try it in your own terminal.
+
+## Untracked files: git clean
+
+`fish.md` is untracked, and Mitu's build tool has also left some output behind. Make a little mess first:
+
+```console run
+$ mkdir -p build drafts
+$ echo "<html>" > build/index.html
+$ echo "idea" > drafts/curry.md
+$ echo "scratch" > notes.tmp
+$ git status --short
+?? drafts/
+?? fish.md
+?? notes.tmp
+```
+
+`build/` doesn't show, because `.gitignore` ignores it. `drafts/` shows as one line because Git lists a folder with only untracked files in it as the folder.
+
+`git clean` deletes untracked files. Because it deletes for real, it refuses to run unless you say how:
+
+```console run
+$ git clean
+fatal: clean.requireForce defaults to true and neither -i, -n, nor -f given; refusing to clean
+$ git clean -n
+Would remove fish.md
+Would remove notes.tmp
+```
+
+**Always run `git clean -n` (dry run) first.** It lists what would be removed and removes nothing. Notice that the list has `fish.md` and `notes.tmp` but not `drafts/`: plain `git clean` leaves untracked *folders* alone. Add `-d` to include them:
+
+```console run
+$ git clean -n -d
+Would remove drafts/
+Would remove fish.md
+Would remove notes.tmp
+$ git clean -f -d
+Removing drafts/
+Removing fish.md
+Removing notes.tmp
+$ git status --short
+$ ls
+README.md
+build
+dal.md
+```
+
+`-f` (force) does the deleting. Now the folder is clean as far as `git status` can see, but the ignored `build/` folder is still on disk. Ignored files are left alone unless you ask:
+
+| Option | What it adds |
+| --- | --- |
+| `-n` | Dry run: list, don't delete. Use it first, every time. |
+| `-f` | Actually delete (needed because `clean.requireForce` is on by default) |
+| `-d` | Untracked folders too, not only files |
+| `-x` | Ignored files too (build output, `node_modules`, `.env` files...) |
+| `-X` | **Only** ignored files: a "make clean" that keeps your new, unignored files |
+| `-i` | Interactive: shows the list and lets you pick |
+| `-- path` | Only clean under that path |
+
+```console run
+$ git clean -n -d -X
+Would remove build/
+$ git clean -f -d -X
+Removing build/
+$ ls
+README.md
+dal.md
+```
+
+`-X` removed only the ignored `build/`. Be very careful with `-x`: it also deletes ignored files you care about, such as a `.env` file with your local settings or a `config.local.json`, and they are not in Git, so they can't be restored.
+
+<Callout kind="tip" title="Not sure? Stash instead">
+If you might want the untracked files later, <code>git stash -u</code> (or <code>--include-untracked</code>) puts them away with your other changes instead of deleting them, and <code>git stash pop</code> brings them back. <code>git stash -a</code> also takes ignored files.
+</Callout>
+
+## The old way: git checkout -- file
+
+`git restore` arrived in Git 2.23 (2019), together with `git switch`. Before that, one command, `git checkout`, did both jobs: switching branches *and* restoring files. You will still see the old forms in older tutorials, Stack Overflow answers and scripts, and they still work:
+
+```console run
+$ echo "oops" >> README.md
+$ git checkout -- README.md
+$ git status --short
+```
+
+| Old command | Same as today | Note |
+| --- | --- | --- |
+| `git checkout -- file` | `git restore file` | Discards working-tree changes (copies from the staging area) |
+| `git checkout HEAD~2 -- file` | `git restore -s HEAD~2 -SW file` | Puts the old version in the working tree **and** stages it |
+| `git reset HEAD file` or `git reset file` | `git restore --staged file` | Unstages |
+| `git checkout -- .` | `git restore .` | Discards everything under the current folder |
+
+The `--` matters. It tells Git that what follows are file names, not branch names. Without it, `git checkout main` with a file called `main` is ambiguous, and Git might switch branches when you meant to throw away changes, or the other way round. That confusion is exactly why `git restore` and `git switch` were split out: `restore` only ever touches files.
+
+<Callout kind="core">
+Under the hood, the staging area (the index, a file at <code>.git/index</code>) holds a pointer to a stored copy of every tracked file. <code>git restore file</code> copies the index's version into your folder; <code>--staged</code> points the index entry back at HEAD's copy; <code>--source=X</code> uses commit X's copy. That is also why something you once ran <code>git add</code> on but never committed may still be found: <code>git add</code> stored the content, and <code>git fsck --lost-found</code> can dig up such orphaned copies until Git's garbage collection removes them.
+</Callout>
+
+## I want to undo X: which command?
+
+| I want to... | Command |
+| --- | --- |
+| Throw away my edits to one file | `git restore file` |
+| Throw away all my edits (tracked files) | `git restore .` from the top folder |
+| Unstage a file but keep my edits | `git restore --staged file` |
+| Unstage and throw away the edits | `git restore -SW file` |
+| Undo a `git rm` before committing | `git restore -SW file` |
+| Get a file as it was in an older commit | `git restore --source=COMMIT file` |
+| See an old version without changing anything | `git show COMMIT:file` |
+| Bring back a file deleted in commit X | `git restore --source=X^ file` |
+| Throw away part of my edits | `git restore -p file` |
+| Delete untracked files | `git clean -n`, then `git clean -f` |
+| ...and untracked folders | `git clean -n -d`, then `git clean -f -d` |
+| Delete only ignored build output | `git clean -n -d -X`, then `git clean -f -d -X` |
+| Put everything aside in case I want it later | `git stash -u` |
+| Undo a commit | Not here: amend and reset (next station) or revert (station 3) |
+
+## Try it
+
+The playground has Mitu's recipe repository with a few changes waiting: an edited file, a staged file and an untracked one. Try `git status`, `git diff`, `git restore`, `git restore --staged`, `git restore --source=HEAD~1 dal.md`, `git clean -n` and `git clean -f`, and watch the files panel change.
+
+<Lab title="A recipe site with changes to undo"
+  setup={['git init', 'echo "# Recipes" > README.md', 'echo "Dal: lentils, water, turmeric" > dal.md', 'git add .', 'git commit -m "Start recipe site"', 'echo "Dal: lentils, water, turmeric, lime" > dal.md', 'git commit -am "Add lime to dal"', 'echo "Dal: lentils, water, turmeric, lime, 10 chillies" > dal.md', 'echo "Rice: rice, water" > rice.md', 'git add rice.md', 'echo "scratch" > notes.tmp']}
+  intro="dal.md is edited, rice.md is staged, notes.tmp is untracked. Start with git status." />
+
+## Challenges
+
+<Lab id="u1-1" title="Throw away one file's edits, keep the other's"
+  ask="Both <code>dal.md</code> and <code>README.md</code> have been edited. Throw away the edit to <code>dal.md</code> so it matches the last commit again, but keep the edit to <code>README.md</code>. Don't commit."
+  setup={['git init', 'echo "# Recipes" > README.md', 'echo "Dal: lentils, water, turmeric" > dal.md', 'git add .', 'git commit -m "Start recipe site"', 'echo "Dal: lentils, water, 10 chillies" > dal.md', 'echo "Simple food from home." >> README.md']}
+  goal={[
+    ['dal.md matches the last commit', 'g.file("dal.md") === g.file("dal.md", "HEAD")'],
+    ['README.md still has the new line', 'g.file("README.md") === "# Recipes\\nSimple food from home."'],
+    ['Nothing new was committed', 'g.count("main") === 1'],
+  ]}
+  hint="git restore takes a file name. Check with git status --short afterwards."
+  solution={['git restore dal.md']} />
+
+<Lab id="u1-2" title="Unstage, but keep the work"
+  ask="Mitu ran <code>git add .</code> and staged two files. Take <code>draft.md</code> out of the staging area without losing what's in it, so that only <code>dal.md</code> is staged. Then commit with the message <b>Add lime to dal</b>."
+  setup={['git init', 'echo "Dal: lentils, water" > dal.md', 'echo "old draft" > draft.md', 'git add .', 'git commit -m "Start"', 'echo "Dal: lentils, water, lime" > dal.md', 'echo "half-written idea" > draft.md', 'git add .']}
+  goal={[
+    ['The new commit has the lime', 'g.file("dal.md", "main") === "Dal: lentils, water, lime"'],
+    ['The new commit kept the old draft.md', 'g.file("draft.md", "main") === "old draft"'],
+    ['Your draft.md edit is still in the folder', 'g.file("draft.md") === "half-written idea"'],
+    ['The message is Add lime to dal', 'g.msg("main") === "Add lime to dal"'],
+  ]}
+  hint="git restore --staged draft.md unstages it; git status should then show draft.md as modified but not staged."
+  solution={['git restore --staged draft.md', 'git commit -m "Add lime to dal"']} />
+
+<Lab id="u1-3" title="Bring back last week's recipe"
+  ask="The recipe in <code>dal.md</code> was better two commits ago. Put that version back and commit it with the message <b>Go back to the simple dal</b>. Don't use reset or revert: the two newer commits should stay in history."
+  setup={['git init', 'echo "Dal: lentils, water, turmeric" > dal.md', 'git add dal.md', 'git commit -m "Simple dal"', 'echo "Dal: lentils, water, turmeric, cream" > dal.md', 'git commit -am "Add cream"', 'echo "Dal: lentils, water, turmeric, cream, cheese" > dal.md', 'git commit -am "Add cheese"']}
+  goal={[
+    ['main has 4 commits (nothing was removed)', 'g.count("main") === 4'],
+    ['The newest commit has the simple dal', 'g.file("dal.md", "main") === "Dal: lentils, water, turmeric"'],
+    ['Its message is Go back to the simple dal', 'g.msg("main") === "Go back to the simple dal"'],
+    ['The working tree is clean', 'g.clean()'],
+  ]}
+  hint="git restore --source=HEAD~2 dal.md copies the old version into the folder. Then add and commit it."
+  solution={['git restore --source=HEAD~2 dal.md', 'git add dal.md', 'git commit -m "Go back to the simple dal"']} />
+
+<Lab id="u1-4" title="Clean up the junk, keep the work"
+  ask="The folder has three untracked junk files (<code>a.tmp</code>, <code>b.tmp</code> and <code>debug.log</code>) and one real edit to <code>notes.md</code>. Delete the junk with <code>git clean</code> (look with a dry run first) and keep the edit."
+  setup={['git init', 'echo "Notes" > notes.md', 'git add notes.md', 'git commit -m "Start notes"', 'echo "Buy rice" >> notes.md', 'echo "x" > a.tmp', 'echo "y" > b.tmp', 'echo "log" > debug.log']}
+  goal={[
+    ['No untracked files are left', 'g.untracked().length === 0'],
+    ['The edit to notes.md is still there', 'g.file("notes.md") === "Notes\\nBuy rice"'],
+  ]}
+  hint="git clean -n shows the list. git clean -f deletes untracked files and never touches tracked ones."
+  solution={['git clean -n', 'git clean -f']} />
+
+## Mistakes everyone makes
+
+- **`git restore .` in the wrong folder.** `.` means "the current folder and everything under it". In a subfolder it only restores that subfolder; at the top it restores everything. Run `git status` first so you know what will go.
+- **Expecting `git restore` to delete new files.** It only touches files Git tracks. New files need `git clean`, or a plain `rm`.
+- **`git clean -fdx` on autopilot.** It deletes ignored files too: your `.env`, your local database, your editor settings. Use `-n` first, or `-X` to remove only ignored build output.
+- **Restoring when you meant to unstage.** `git restore file` throws your edit away; `git restore --staged file` keeps it. If unsure, use `--staged`: it never loses anything.
+- **Using reset or revert for uncommitted work.** `git reset --hard` would also do it, for every file at once, but it is a blunt tool that also moves branches (next station). For uncommitted changes, `restore` and `clean` say exactly what you mean.
+
+## Quiz
+
+<Quiz q={[
+  {q: 'You edited README.md and want to throw the edit away. It is not staged. Which command?', o: ['git restore --staged README.md', 'git clean -f README.md', 'git restore README.md', 'git revert README.md'], a: 2, w: 'git restore with just a file name copies the staged (here, the committed) version over your working copy.'},
+  {q: 'What does git restore --staged notes.md do to the file in your folder?', o: ['Nothing: it only takes the change out of the staging area', 'Deletes it', 'Puts back the last committed version', 'Commits it'], a: 0, w: '--staged only touches the staging area, copying HEAD\'s version there. Your edits stay in the working tree.'},
+  {q: 'Why does plain git clean refuse to run?', o: ['There is no repository', 'clean.requireForce is on by default, so you must give -f, -n or -i', 'It only works on branches', 'It needs a file name'], a: 1, w: 'Because clean deletes files for good, Git makes you choose: -n to look, -f to delete, or -i to pick.'},
+  {q: 'Which command deletes ignored build output but keeps new files you have not ignored?', o: ['git clean -f -d -x', 'git clean -f', 'git restore .', 'git clean -f -d -X'], a: 3, w: 'Capital -X removes only ignored files. Lowercase -x removes ignored and untracked files together.'},
+  {q: 'You want config.json as it was three commits ago, in your folder, without changing anything else. Which command?', o: ['git reset --hard HEAD~3', 'git restore --source=HEAD~3 config.json', 'git revert HEAD~3', 'git checkout HEAD~3'], a: 1, w: 'restore --source copies one file from any commit into the working tree. reset would move your branch; checkout HEAD~3 without -- would detach HEAD.'},
+]} />
+
+## Exercises
+
+<details>
+<summary>1. Predict the result</summary>
+
+In a clean repository you run:
+
+```console
+$ echo "one" >> a.txt
+$ git add a.txt
+$ echo "two" >> a.txt
+$ git restore a.txt
+```
+
+Does `a.txt` end with `one`, `two` or neither? What does `git status --short` show?
+
+Answer: it ends with `one`. Plain `git restore` copies from the staging area, which holds the version with `one`. Status shows `M  a.txt`: staged, with nothing left unstaged. To lose both lines you would use `git restore -SW a.txt`.
+</details>
+
+<details>
+<summary>2. A clean that keeps your settings</summary>
+
+Your project has a `dist/` folder (ignored build output), a `.env` file (ignored, holds your local passwords) and a new `todo.md` you haven't added yet. Which command removes `dist/` but keeps both `.env` and `todo.md`?
+
+Answer: none of the standard flags alone, because `-X` would remove `dist/` and `.env` together. Limit the clean to a path: `git clean -n -d -X -- dist/` to look, then `git clean -f -d -X -- dist/`. Or use `git clean -i` and choose.
+</details>
+
+<details>
+<summary>3. Translate the old commands</summary>
+
+Rewrite these in the modern form: `git checkout -- .`, `git reset HEAD style.css`, `git checkout v1.0 -- logo.svg`.
+
+Answer: `git restore .`, `git restore --staged style.css`, and `git restore --source=v1.0 --staged --worktree logo.svg` (the old checkout form stages the file as well as writing it).
+</details>
+
+## Build: a working tree cleaned up file by file
+
+On your own computer, make a mess and clean it up one piece at a time, keeping the parts you want.
+
+1. In any repository with a few commits (the notes repository from line 1 is fine), make four kinds of change: edit two tracked files, stage one of them, add a new file you want to keep, and add a junk file `scratch.tmp` and a folder `tmp/` with a file in it.
+2. Run `git status` and `git diff`, and write down which change you want to keep and which to throw away.
+3. Throw away the edit to the unstaged file with `git restore`.
+4. Unstage the staged file with `git restore --staged`, check with `git status` that the edit is still in your folder, and then decide: keep it, or throw it away too.
+5. Bring one file back as it was two commits ago with `git restore --source=HEAD~2`, look at it, and then put it back with `git restore -SW`.
+6. Run `git clean -n -d`. Make sure your new file is not in the list (add it with `git add` first if it is). Then delete the junk with `git clean -f -d`.
+7. Commit what's left, and check `git status` says the working tree is clean.
+
+| Command | What it does |
+| --- | --- |
+| `git restore file` | Discard working-tree changes (copy from the staging area) |
+| `git restore --staged file` | Unstage (copy HEAD's version into the staging area) |
+| `git restore -SW file` | Unstage and discard: back to HEAD in both places |
+| `git restore --source=REV file` | Copy a file from any commit into the working tree |
+| `git restore -p file` | Discard changes one hunk at a time |
+| `git show REV:file` | Print a file as it was in a commit, changing nothing |
+| `git clean -n` / `-f` | List / delete untracked files (`-d` folders, `-x` ignored too, `-X` only ignored) |
+| `git checkout -- file` | The old way to discard changes (still works) |

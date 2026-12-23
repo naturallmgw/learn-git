@@ -1,0 +1,456 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Amend and reset: undo your last commits"
+line: u
+module: u2
+meta: "about 50 minutes · real Git sessions · 1 playground · 4 challenges · 5-question quiz · 3 exercises"
+lede: "A typo in the message, a file you forgot, a commit you wish you hadn't made: as long as you haven't pushed, all of these are easy to fix. Learn git commit --amend, the three kinds of git reset and exactly what each one moves, and how to undo a reset you regret."
+---
+import Fig from '../../components/Fig.astro';
+import Lab from '../../components/Lab.astro';
+import Quiz from '../../components/Quiz.astro';
+import Callout from '../../components/Callout.astro';
+
+## The picture
+
+<Fig name="u2-reset-modes" caption="<code>git reset HEAD~2</code> moves the branch (and HEAD with it) back two stations. The mode decides what else is reset to match: <code>--soft</code> nothing, <code>--mixed</code> the staging area, <code>--hard</code> the staging area and your files. The two commits left behind are not deleted at once: the reflog still remembers them." />
+
+Three ideas carry this lesson:
+
+1. **Amend replaces the last commit; it doesn't edit it.** Commits can never change. `git commit --amend` makes a brand-new commit with your fixes and moves the branch to it. The old one is left behind.
+2. **Reset moves your branch to another commit.** `git reset X` points the current branch at commit X. The commits after X drop out of the branch's history. `--soft`, `--mixed` and `--hard` only decide what happens to the staging area and your files.
+3. **Only rewrite what you haven't shared.** Amend and reset change which commits your branch holds. That's fine on your own computer. Once a commit is on GitHub and others may have it, undo it with `git revert` (the next station) instead.
+
+## Fix the last commit's message
+
+Mitu is building a small game, Star Catcher. The repository has two commits. Mitu adds a line about controls and commits, but types the message too fast:
+
+```console run setup=u2-game
+$ cd game
+$ echo "Catch stars with the arrow keys." >> README.md
+$ git commit -am "Add contorls"
+[main 1276727] Add contorls
+ 1 file changed, 1 insertion(+)
+$ git commit --amend -m "Add controls"
+[main 7d4fe90] Add controls
+ Date: Thu Jan 1 09:06:00 2026 +0600
+ 1 file changed, 1 insertion(+)
+$ git log --oneline
+7d4fe90 Add controls
+47d883b Add game settings
+5ede1e7 Start Star Catcher
+```
+
+`git commit --amend -m "..."` replaced the last commit with one that has the new message. Look at the ids: the commit that said "Add contorls" and the one that says "Add controls" have **different ids**. The content is the same, but a commit's id is worked out from everything in it, the message included, so a new message means a new commit.
+
+Without `-m`, `git commit --amend` opens your editor with the old message already filled in, so you can edit it rather than retype it. Save and close the editor to finish, exactly as for a normal commit.
+
+## Add a file you forgot
+
+Amend takes whatever is staged now, as well as the old commit's contents. That makes it the tool for "I forgot a file":
+
+```console run
+$ echo "stars: 10" > level1.txt
+$ echo "background: night sky" > level1-art.txt
+$ git add level1.txt
+$ git commit -m "Add level 1"
+[main e3eb78b] Add level 1
+ 1 file changed, 1 insertion(+)
+ create mode 100644 level1.txt
+$ git status --short
+?? level1-art.txt
+```
+
+The art file was left out. Stage it and amend; `--no-edit` keeps the message as it is:
+
+```console run
+$ git add level1-art.txt
+$ git commit --amend --no-edit
+[main 8351c0b] Add level 1
+ Date: Thu Jan 1 09:10:00 2026 +0600
+ 2 files changed, 2 insertions(+)
+ create mode 100644 level1-art.txt
+ create mode 100644 level1.txt
+$ git show --stat --oneline HEAD
+8351c0b Add level 1
+ level1-art.txt | 1 +
+ level1.txt     | 1 +
+ 2 files changed, 2 insertions(+)
+```
+
+Now "Add level 1" holds both files, and there is still only one commit for it. The same works for a change you forgot: edit the file, `git add` it, `git commit --amend --no-edit`.
+
+<Fig name="u2-amend" caption="Amend makes a new commit with the same parent and moves <code>main</code> to it. The old commit isn't changed or deleted; it is just no longer on the branch (drawn faded), and only the reflog remembers it." />
+
+<Callout kind="tip" title="Other things amend can fix">
+<code>git commit --amend --reset-author --no-edit</code> fixes the author after you correct your <code>user.name</code> or <code>user.email</code>. To amend a commit further back than the last one, use interactive rebase (line 2, station 7) or a fixup commit with <code>git commit --fixup</code>.
+</Callout>
+
+### Undoing an amend
+
+Amend moved the branch from the old commit to the new one. The reflog (station 4 of this line covers it fully) records every move of HEAD, so the commit before the amend is one step back, written `HEAD@{1}`:
+
+```console run
+$ git reflog -3
+8351c0b HEAD@{0}: commit (amend): Add level 1
+e3eb78b HEAD@{1}: commit: Add level 1
+7d4fe90 HEAD@{2}: commit (amend): Add controls
+$ git reset --soft HEAD@{1}
+$ git status --short
+A  level1-art.txt
+$ git log --oneline -1
+e3eb78b Add level 1
+```
+
+`git reset --soft HEAD@{1}` moved the branch back to the commit from before the amend ("Add level 1" with only `level1.txt`), and left the art file staged, ready to be committed on its own. Mitu does exactly that, so the two files end up in two commits:
+
+```console run
+$ git commit -m "Add art for level 1"
+[main 688a345] Add art for level 1
+ 1 file changed, 1 insertion(+)
+ create mode 100644 level1-art.txt
+$ git log --oneline
+688a345 Add art for level 1
+e3eb78b Add level 1
+7d4fe90 Add controls
+47d883b Add game settings
+5ede1e7 Start Star Catcher
+```
+
+## Reset: move the branch
+
+Amend only reaches the last commit. `git reset` can move the branch back any number of commits. Its form is:
+
+```console
+$ git reset [--soft | --mixed | --hard] <commit>
+```
+
+It always does step 1, and then steps 2 and 3 depending on the mode:
+
+1. **Move the branch** that HEAD is on (here `main`) to `<commit>`. HEAD comes along, because it points at the branch.
+2. **Reset the staging area** to match that commit (`--mixed` and `--hard`).
+3. **Reset the working tree**, your actual files, to match it too (`--hard` only).
+
+| Mode | Branch and HEAD | Staging area | Working tree (your files) | Your work from the undone commits ends up |
+| --- | --- | --- | --- | --- |
+| `--soft` | moved | unchanged | unchanged | staged, ready to commit again |
+| `--mixed` (the default) | moved | reset | unchanged | in your files, unstaged |
+| `--hard` | moved | reset | reset | gone from your files (the reflog has the commits) |
+
+`<commit>` is usually written relative to HEAD: `HEAD~1` (or `HEAD^`) is one commit back, `HEAD~3` three back. A commit id or a branch name such as `origin/main` works too.
+
+### --soft: undo the commit, keep everything staged
+
+The last two commits, "Add level 1" and "Add art for level 1", really belong together. A soft reset of two commits followed by one new commit squashes them:
+
+```console run
+$ git reset --soft HEAD~2
+$ git status --short
+A  level1-art.txt
+A  level1.txt
+$ git commit -m "Add level 1 with its art"
+[main 5f9011b] Add level 1 with its art
+ 2 files changed, 2 insertions(+)
+ create mode 100644 level1-art.txt
+ create mode 100644 level1.txt
+$ git log --oneline
+5f9011b Add level 1 with its art
+7d4fe90 Add controls
+47d883b Add game settings
+5ede1e7 Start Star Catcher
+```
+
+After the reset, `main` pointed at "Add controls", but both files were still staged. One `git commit` turned them into a single commit. `--soft` is the gentlest reset: it never touches your files or the staging area.
+
+### --mixed: undo the commit, keep the changes unstaged
+
+`--mixed` is what you get with no mode at all. It moves the branch and resets the staging area, but leaves your files alone. Use it when you want to redo a commit differently, for example split it into smaller ones:
+
+```console run
+$ git reset HEAD~1
+$ git status
+On branch main
+Untracked files:
+  (use "git add <file>..." to include in what will be committed)
+	level1-art.txt
+	level1.txt
+
+nothing added to commit but untracked files present (use "git add" to track)
+```
+
+The commit is gone from `main`, and its two files are back in the folder as untracked files (they were new in that commit, so after the reset Git has no record of them in the staging area). For files that existed before, a mixed reset prints `Unstaged changes after reset:` and lists them as modified. Now Mitu can commit them one at a time:
+
+```console run
+$ git add level1.txt
+$ git commit -qm "Add level 1"
+$ git add level1-art.txt
+$ git commit -qm "Add art for level 1"
+$ git log --oneline
+5ea6213 Add art for level 1
+8304bdb Add level 1
+7d4fe90 Add controls
+47d883b Add game settings
+5ede1e7 Start Star Catcher
+```
+
+### --hard: throw the commits away
+
+`--hard` moves the branch and makes the staging area **and your files** match the target. Everything the undone commits added disappears from the folder:
+
+```console run
+$ git reset --hard HEAD~2
+HEAD is now at 7d4fe90 Add controls
+$ git log --oneline
+7d4fe90 Add controls
+47d883b Add game settings
+5ede1e7 Start Star Catcher
+$ ls
+README.md
+settings.txt
+```
+
+The level files are gone from the folder too. This is what you want when the last commits were a dead end. It is also the most dangerous command in this lesson.
+
+<Callout kind="warn" title="--hard also wipes uncommitted changes">
+<code>git reset --hard</code> resets every tracked file, including edits you never committed. Those edits are not in any commit, so nothing can bring them back. <code>git reset --hard HEAD</code> (or just <code>git reset --hard</code>) is the "throw away all my changes to tracked files" command; only run it when you mean that. Untracked files are left alone; <code>git clean</code> (station 1) deals with those. If you aren't sure, run <code>git stash</code> first.
+</Callout>
+
+## Undo a reset: ORIG_HEAD
+
+Whenever `git reset` (or a merge or rebase) moves HEAD a long way, Git saves where it was in a special name, `ORIG_HEAD`. So a reset you regret is undone by resetting back to it:
+
+```console run
+$ git reset --hard ORIG_HEAD
+HEAD is now at 5ea6213 Add art for level 1
+$ git log --oneline
+5ea6213 Add art for level 1
+8304bdb Add level 1
+7d4fe90 Add controls
+47d883b Add game settings
+5ede1e7 Start Star Catcher
+$ ls
+README.md
+level1-art.txt
+level1.txt
+settings.txt
+```
+
+The two level commits are back, and so are their files. `ORIG_HEAD` only remembers the **last** such move, though. If you've run another reset, merge or rebase since, use the reflog instead (station 4): it keeps every position for months.
+
+<Callout kind="core">
+A reset only changes which commit the branch name points at, by rewriting one small file such as <code>.git/refs/heads/main</code>. The commits themselves stay in the object database. Commits that no branch, tag or reflog entry can reach are removed eventually by garbage collection, but by default only after the reflog entries pointing at them expire (30 days for such unreachable commits). That's why "lost" commits can almost always be found.
+</Callout>
+
+### A safer hard reset: --keep
+
+`git reset --keep <commit>` moves the branch and updates your files like `--hard`, but it refuses if that would overwrite an uncommitted change. Mitu has a local edit to `settings.txt`, and tries to go back to before that file even existed:
+
+```console run
+$ echo "speed = 5" >> settings.txt
+$ git reset --keep HEAD~4
+error: Entry 'settings.txt' not uptodate. Cannot merge.
+fatal: Could not reset index file to revision 'HEAD~4'.
+$ git log --oneline -1
+5ea6213 Add art for level 1
+$ git restore settings.txt
+```
+
+Git refused and changed nothing, because going back would have thrown away the uncommitted speed change. With `--hard` the edit would have been lost without a word. (Afterwards Mitu throws the speed edit away with `git restore`, to keep the next example simple.)
+
+### Reset with a file name
+
+Given a file name instead of a commit, `git reset file` doesn't move any branch at all: it copies the file from HEAD into the staging area, which is to say it **unstages** it. It is the old way of writing `git restore --staged file`, and Git's own messages in old versions suggested it, so you'll see it often. `--soft` and `--hard` can't be used with a file name.
+
+## Why not reset (or amend) pushed commits
+
+Everything above rewrites history: commits drop out of a branch and new ones replace them. On your own computer, nobody notices. But when a commit is already on GitHub, your teammates may have pulled it and built on it. Here is Mitu's game after pushing three commits, with Sam's clone up to date:
+
+```console run setup=u2-pushed
+$ cd game
+$ git log --oneline
+2ce0d13 Add a score
+b1a4b39 Add game settings
+9080c09 Start Star Catcher
+$ git reset --hard HEAD~1
+HEAD is now at b1a4b39 Add game settings
+$ git push
+To https://github.com/mitu/game.git
+ ! [rejected]        main -> main (non-fast-forward)
+error: failed to push some refs to 'https://github.com/mitu/game.git'
+hint: Updates were rejected because the tip of your current branch is behind
+hint: its remote counterpart. If you want to integrate the remote changes,
+hint: use 'git pull' before pushing again.
+hint: See the 'Note about fast-forwards' in 'git push --help' for details.
+```
+
+GitHub refuses. Its `main` has the "Add a score" commit and yours no longer does, so pushing would *remove* a commit from GitHub. Git only allows pushes that add to a branch (fast-forwards), unless you force it.
+
+You *could* force it with `git push --force-with-lease` (line 3, station 4). GitHub's `main` would then lose the commit, but Sam's clone still has it. The next time Sam pulls, Git sees two different histories and either merges the removed commit straight back in or stops with a divergence error. That's how "deleted" work comes back and how teams end up with duplicated commits. The rule:
+
+- **Not pushed yet?** Amend and reset freely.
+- **Pushed to a branch only you use** (your own feature branch)? You may reset and then `git push --force-with-lease`, as long as nobody else has based work on it.
+- **Pushed to a shared branch like `main`?** Don't rewrite it. Use `git revert` to make a new commit that undoes the bad one (next station).
+
+Mitu puts the branch back where GitHub has it:
+
+```console run
+$ git reset --hard origin/main
+HEAD is now at 2ce0d13 Add a score
+$ git status
+On branch main
+Your branch is up to date with 'origin/main'.
+
+nothing to commit, working tree clean
+```
+
+`origin/main` is Git's record of where GitHub's `main` was at the last fetch, so resetting to it is a quick way to say "make my branch exactly like GitHub's".
+
+<Callout kind="gh">
+GitHub can protect a branch against force pushes: Settings &gt; Branches (branch protection rules) or Settings &gt; Rules &gt; Rulesets, with the rule that blocks force pushes. Most teams turn it on for <code>main</code>, so a rewritten history can't land there by accident.
+</Callout>
+
+## Which undo for which mistake?
+
+| Mistake (not pushed yet) | Fix |
+| --- | --- |
+| Typo in the last commit's message | `git commit --amend -m "Right message"` |
+| Forgot a file or change in the last commit | `git add` it, then `git commit --amend --no-edit` |
+| The last commit shouldn't exist, but keep its changes staged | `git reset --soft HEAD~1` |
+| Redo the last commit, splitting it differently | `git reset HEAD~1` (mixed), then add and commit again |
+| Squash the last 3 commits into one | `git reset --soft HEAD~3`, then `git commit` |
+| Throw away the last 2 commits completely | `git reset --hard HEAD~2` |
+| Throw away all uncommitted changes to tracked files | `git reset --hard` (or `git restore -SW .`) |
+| Undo the reset you just did | `git reset --hard ORIG_HEAD` |
+| Undo an amend | `git reset --soft HEAD@{1}` |
+| Make my branch the same as GitHub's | `git fetch`, then `git reset --hard origin/main` |
+| Any of these, but it's already pushed to a shared branch | `git revert` (next station) |
+
+## Try it
+
+The playground has a game repository with five commits. Try `git commit --amend -m "..."`, then each kind of reset: `git reset --soft HEAD~1`, `git reset HEAD~1`, `git reset --hard HEAD~2`, and `git reset --hard ORIG_HEAD` to come back. Commits that are only remembered by the reflog are drawn faded, so you can watch them drop off the line and come back.
+
+<Lab title="A game with five commits to amend and reset"
+  setup={['git init', 'echo "# Star Catcher" > README.md', 'git add README.md', 'git commit -m "Start Star Catcher"', 'echo "speed = 3" > settings.txt', 'git add settings.txt', 'git commit -m "Add game settings"', 'echo "stars: 10" > level1.txt', 'git add level1.txt', 'git commit -m "Add level 1"', 'echo "stars: 20" > level2.txt', 'git add level2.txt', 'git commit -m "Add level 2"', 'echo "score = 0" > score.txt', 'git add score.txt', 'git commit -m "Add a scroe"']}
+  intro="Try: git commit --amend -m 'Add a score', git reset --soft HEAD~1, git status, git reset --hard HEAD~2, git reset --hard ORIG_HEAD, git reflog" />
+
+## Challenges
+
+<Lab id="u2-1" title="Fix the typo"
+  ask="The last commit's message is <b>Add scroe</b>. Change it to <b>Add score</b> without adding a new commit."
+  setup={['git init', 'echo "# Star Catcher" > README.md', 'git add README.md', 'git commit -m "Start Star Catcher"', 'echo "score = 0" > score.txt', 'git add score.txt', 'git commit -m "Add scroe"']}
+  goal={[
+    ['The last commit says Add score', 'g.msg("main") === "Add score"'],
+    ['main still has 2 commits', 'g.count("main") === 2'],
+    ['It still holds score.txt', 'g.file("score.txt", "main") === "score = 0"'],
+  ]}
+  hint="git commit --amend -m 'Add score' replaces the last commit."
+  solution={['git commit --amend -m "Add score"']} />
+
+<Lab id="u2-2" title="The forgotten file"
+  ask="Mitu committed <b>Add level 1</b> but forgot <code>level1-art.txt</code>. Put the file into that same commit, keeping the message. There should be no new commit."
+  setup={['git init', 'echo "# Star Catcher" > README.md', 'git add README.md', 'git commit -m "Start Star Catcher"', 'echo "stars: 10" > level1.txt', 'echo "background: night sky" > level1-art.txt', 'git add level1.txt', 'git commit -m "Add level 1"']}
+  goal={[
+    ['The last commit holds level1-art.txt', 'g.file("level1-art.txt", "main") === "background: night sky"'],
+    ['It still holds level1.txt', 'g.file("level1.txt", "main") === "stars: 10"'],
+    ['The message is still Add level 1', 'g.msg("main") === "Add level 1"'],
+    ['main still has 2 commits', 'g.count("main") === 2'],
+  ]}
+  hint="Stage the file with git add, then git commit --amend --no-edit."
+  solution={['git add level1-art.txt', 'git commit --amend --no-edit']} />
+
+<Lab id="u2-3" title="Squash the last three commits"
+  ask="The last three commits are small steps of one change. Turn them into <b>one</b> commit with the message <b>Add level 2</b>, holding the final versions of the files. Use a reset, not rebase."
+  setup={['git init', 'echo "# Star Catcher" > README.md', 'git add README.md', 'git commit -m "Start Star Catcher"', 'echo "stars: 20" > level2.txt', 'git add level2.txt', 'git commit -m "WIP level 2"', 'echo "speed: fast" >> level2.txt', 'git commit -am "More level 2"', 'echo "background: dawn" > level2-art.txt', 'git add level2-art.txt', 'git commit -m "level 2 art oops"']}
+  goal={[
+    ['main has 2 commits', 'g.count("main") === 2'],
+    ['The new commit is Add level 2', 'g.msg("main") === "Add level 2"'],
+    ['It holds the final level2.txt', 'g.file("level2.txt", "main") === "stars: 20\\nspeed: fast"'],
+    ['It holds level2-art.txt', 'g.file("level2-art.txt", "main") === "background: dawn"'],
+    ['Nothing is left uncommitted', 'g.clean()'],
+  ]}
+  hint="git reset --soft HEAD~3 moves main back three commits and keeps everything staged. Then make one commit."
+  solution={['git reset --soft HEAD~3', 'git commit -m "Add level 2"']} />
+
+<Lab id="u2-4" title="Undo the reset"
+  ask="Someone ran <code>git reset --hard HEAD~2</code> by mistake and the two newest commits, <b>Add level 2</b> and <b>Add a score</b>, vanished. Get <b>main</b> back to <b>Add a score</b>, with the files back in the folder."
+  setup={['git init', 'echo "# Star Catcher" > README.md', 'git add README.md', 'git commit -m "Start Star Catcher"', 'echo "stars: 10" > level1.txt', 'git add level1.txt', 'git commit -m "Add level 1"', 'echo "stars: 20" > level2.txt', 'git add level2.txt', 'git commit -m "Add level 2"', 'echo "score = 0" > score.txt', 'git add score.txt', 'git commit -m "Add a score"', 'git reset --hard HEAD~2']}
+  goal={[
+    ['main is at Add a score again', 'g.msg("main") === "Add a score"'],
+    ['main has 4 commits', 'g.count("main") === 4'],
+    ['score.txt is back in the folder', 'g.file("score.txt") === "score = 0"'],
+  ]}
+  hint="Git saved where HEAD was before the reset in ORIG_HEAD. Reset hard to it. (git reflog shows the same commit as HEAD@{1}.)"
+  solution={['git reset --hard ORIG_HEAD']} />
+
+## When things go wrong
+
+- **"I reset with --hard and lost my uncommitted edits."** Committed work can be found again with the reflog. Edits that were never committed are gone, unless they had been staged with `git add` at some point: then `git fsck --lost-found` may still find the stored copies. Check your editor's local history too. Next time, `git stash` before a hard reset.
+- **"I amended a commit that was already pushed."** Your branch and GitHub's now differ, and `git push` is rejected. If the branch is yours alone, `git push --force-with-lease` is fine. If it's shared, undo the amend with `git reset --soft HEAD@{1}`, then `git pull`, and make your fix as a new commit.
+- **"I reset the wrong branch."** A reset moves the branch you're *on*. Check `git status` (or `git branch --show-current`) first. Undo with `git reset --hard ORIG_HEAD`.
+- **"I wanted to unstage, and git reset HEAD~1 undid my commit."** Without a file name, `git reset` moves the branch. The commit isn't lost: `git reset ORIG_HEAD` (mixed) puts the branch back and leaves your files as they are.
+- **`fatal: ambiguous argument 'HEAD~1'`.** The repository has only one commit, so there is nothing before it. To change the first commit, amend it.
+
+## Quiz
+
+<Quiz q={[
+  {q: 'You run git commit --amend -m "New message". What happens to the old commit?', o: ['It is edited in place and keeps its id', 'It is deleted immediately', 'It is replaced by a new commit with a new id; the old one is left behind', 'It becomes the parent of the new commit'], a: 2, w: 'Commits never change. Amend makes a new commit with the same parent and moves the branch to it. The old one stays in the reflog for a while.'},
+  {q: 'Which reset leaves the changes from the undone commit staged?', o: ['git reset --soft HEAD~1', 'git reset HEAD~1', 'git reset --hard HEAD~1', 'git reset --keep HEAD~1'], a: 0, w: '--soft moves only the branch, so the staging area still holds what the undone commit had.'},
+  {q: 'What does git reset HEAD~1 (no mode) do to your files?', o: ['Deletes the changes from the last commit', 'Nothing: the files keep the changes, which are now unstaged', 'Stages them', 'Moves them to the stash'], a: 1, w: 'The default mode is --mixed: the branch moves and the staging area is reset, but your working tree is not touched.'},
+  {q: 'You just ran git reset --hard HEAD~3 by mistake. What is the quickest way back?', o: ['git revert HEAD~3', 'git pull', 'git restore .', 'git reset --hard ORIG_HEAD'], a: 3, w: 'Reset saves the old position in ORIG_HEAD. The reflog (HEAD@{1}) would work too.'},
+  {q: 'The bad commit is already on the shared main branch on GitHub. What should you do?', o: ['git reset --hard HEAD~1 and git push --force', 'git commit --amend and push', 'Make a new commit that undoes it with git revert', 'Delete the repository'], a: 2, w: 'Rewriting a shared branch breaks your teammates\' clones and can bring the commit back. Revert adds a new commit and rewrites nothing.'},
+]} />
+
+## Exercises
+
+<details>
+<summary>1. Which reset?</summary>
+
+For each situation, name the reset mode: (a) you want to rewrite the last commit's message *and* split it into two commits; (b) you made three experimental commits that didn't work and want no trace of them in your files; (c) you committed to `main` but meant to commit to a new branch `feature`.
+
+Answer: (a) `git reset HEAD~1` (mixed), then add and commit the parts separately with new messages. (b) `git reset --hard HEAD~3`. (c) First `git branch feature` (a new branch at the current commit, so the commit is safe there), then `git reset --hard HEAD~1` on `main` (or `--keep` if you have uncommitted work), then `git switch feature`.
+</details>
+
+<details>
+<summary>2. Predict the status</summary>
+
+Your last commit changed `a.txt` and added the new file `b.txt`. You run `git reset --soft HEAD~1`. What does `git status --short` show? And after `git reset HEAD~1` instead?
+
+Answer: after `--soft`, both are staged: `M  a.txt` and `A  b.txt`. After the mixed reset, `a.txt` is modified but unstaged (` M a.txt`) and `b.txt` is untracked (`?? b.txt`), because the staging area now matches the commit before, where `b.txt` didn't exist.
+</details>
+
+<details>
+<summary>3. Undo an undo</summary>
+
+You amended the last commit to add a file, then realised the file should have gone into a commit of its own. Write the commands.
+
+Answer:
+
+```console
+$ git reset --soft HEAD@{1}
+$ git commit -m "Add the file on its own"
+```
+
+`HEAD@{1}` is where HEAD was before the amend. The soft reset moves the branch there and keeps the file staged, so the next commit holds only it.
+</details>
+
+## Build: three local mistakes, fixed
+
+On your own computer, in a practice repository (don't use one you've pushed to a shared branch):
+
+1. **A typo.** Commit with the message "Add redme", then fix it with `git commit --amend -m "Add readme"`. Compare `git log --oneline` before and after: the id changed.
+2. **A forgotten file.** Make two new files, stage and commit only one, then add the other to the same commit with `git add` and `git commit --amend --no-edit`. Check with `git show --stat HEAD`.
+3. **Too many commits.** Make three small commits ("wip 1", "wip 2", "wip 3") on the same file. Squash them into one good commit with `git reset --soft HEAD~3` and `git commit -m "..."`.
+4. **A regretted reset.** Run `git reset --hard HEAD~1`, check that the commit and its changes are gone, and bring them back with `git reset --hard ORIG_HEAD`.
+5. Finally, run `git reflog` and find every step you just took, the amends and resets included.
+
+| Command | What it does |
+| --- | --- |
+| `git commit --amend -m "msg"` | Replace the last commit, with a new message |
+| `git commit --amend --no-edit` | Replace the last commit, adding what's staged, same message |
+| `git reset --soft REV` | Move the branch to REV; keep staging area and files |
+| `git reset REV` (`--mixed`) | Move the branch; reset the staging area; keep files |
+| `git reset --hard REV` | Move the branch; reset staging area and files |
+| `git reset --keep REV` | Like `--hard`, but refuses to overwrite uncommitted changes |
+| `git reset --hard ORIG_HEAD` | Undo the last reset, merge or rebase |
+| `git reset --soft HEAD@{1}` | Undo the last amend |
+| `git reset file` | Unstage a file (old form of `git restore --staged`) |

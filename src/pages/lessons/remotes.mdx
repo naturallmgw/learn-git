@@ -1,0 +1,444 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Remotes: clone, fetch, pull and push"
+line: r
+module: r2
+meta: "about 50 minutes · real Git sessions · 1 playground · 3 challenges · 5-question quiz · 3 exercises"
+lede: "A remote is another copy of your repository, usually on GitHub, that your Git knows by a short name. Learn to clone one, push your work to it, and bring other people's work back with fetch and pull, and see what origin/main really is."
+---
+import Fig from '../../components/Fig.astro';
+import Lab from '../../components/Lab.astro';
+import Quiz from '../../components/Quiz.astro';
+import Callout from '../../components/Callout.astro';
+
+## The picture
+
+<Fig name="r2-remotes" caption="Your repository and GitHub's copy each have their own <code>main</code>. <code>origin/main</code> is your repository's note of where GitHub's <code>main</code> was the last time you talked to it. Push sends commits up; fetch brings them down and moves only <code>origin/main</code>; pull is fetch followed by a merge into your <code>main</code>." />
+
+Three ideas carry this lesson:
+
+1. **Every copy is a full repository.** The copy on GitHub and the copy on your laptop each hold the whole history and their own branches. Nothing stays in step by itself: you move commits between them on purpose, with push and fetch.
+2. **`origin/main` is a bookmark, not a branch you work on.** It records where `main` on the remote called `origin` was the last time you fetched or pushed. It only moves when you talk to GitHub.
+3. **Fetch is safe; pull changes your branch.** `git fetch` only downloads and moves the bookmarks. `git pull` fetches and then merges into the branch you're on.
+
+## What a remote is
+
+A **remote** is another repository that yours knows about, saved under a short name together with its address. Usually it lives on GitHub (or GitLab, Bitbucket, a school server); it could even be another folder on the same computer. The remote lets you say `git push origin` instead of typing the address every time.
+
+**origin** is just the name Git gives the first remote by default: the one you cloned from, or the one you add first. There is nothing special about the word. A repository can have several remotes, and station 3·5 adds a second one called `upstream`.
+
+Station 3·1 left Mitu with a notes repository and an empty `mitu/notes` on GitHub. `git remote -v` lists remotes with their addresses (`-v` for verbose); at first there are none.
+
+```console run setup=r2-notes
+$ git remote -v
+$ git remote add origin https://github.com/mitu/notes.git
+$ git remote -v
+origin	https://github.com/mitu/notes.git (fetch)
+origin	https://github.com/mitu/notes.git (push)
+```
+
+`git remote add NAME ADDRESS` saves a remote. Each one has two addresses, one to fetch from and one to push to; they are almost always the same. Other `git remote` commands you'll use:
+
+| Command | What it does |
+| --- | --- |
+| `git remote` | List the names only |
+| `git remote -v` | List names with addresses |
+| `git remote add <name> <url>` | Add a remote |
+| `git remote rename <old> <new>` | Rename one (its bookmarks are renamed too) |
+| `git remote remove <name>` | Forget one, and its bookmarks |
+| `git remote set-url <name> <url>` | Change its address |
+| `git remote show <name>` | Ask the remote about its branches and how yours track them |
+
+<Callout kind="core">
+A remote is a few lines in <code>.git/config</code>: a <code>[remote "origin"]</code> section with a <code>url</code> and a <code>fetch</code> line. The fetch line, <code>+refs/heads/*:refs/remotes/origin/*</code>, says "copy every branch on the remote to a bookmark under <code>origin/</code>". That is where <code>origin/main</code> comes from.
+</Callout>
+
+## Push a new repository
+
+`git push` sends commits to a remote and moves a branch there. The first push of a branch names the remote and the branch:
+
+```console run
+$ git push -u origin main
+To https://github.com/mitu/notes.git
+ * [new branch]      main -> main
+branch 'main' set up to track 'origin/main'.
+```
+
+Read the output: `To` names the remote's address, and `main -> main` means "my `main` became GitHub's `main`". `[new branch]` says GitHub didn't have a `main` before. The `-u` (long form `--set-upstream`) makes your `main` **track** `origin/main`, so from now on a plain `git push` or `git pull` on `main` knows where to go. Station 3·3 is all about tracking.
+
+Look at the branches now. `git branch -a` lists all branches, including the remote-tracking ones:
+
+```console run
+$ git branch -a
+* main
+  remotes/origin/main
+$ git log --oneline --decorate
+d42e8db (HEAD -> main, origin/main) Add shopping list
+d149ad3 Start notes
+```
+
+`remotes/origin/main` appeared. It points at the same commit as `main`, because GitHub now has exactly what you pushed.
+
+## Remote-tracking branches like origin/main
+
+`origin/main` is a **remote-tracking branch**: a read-only bookmark that remembers where a branch on a remote was the last time your Git talked to that remote. Git moves it when you fetch, pull or push, and at no other time.
+
+| Name | Where it lives | Who moves it |
+| --- | --- | --- |
+| `main` | Your repository | You, when you commit, merge, reset |
+| `origin/main` | Your repository | Git, when you fetch, pull or push |
+| `main` on GitHub | GitHub's repository | Anyone who pushes to it |
+
+So `origin/main` can be out of date: if Sam pushed ten minutes ago and you haven't fetched, your `origin/main` doesn't know. That's why `git status` says "up to date with 'origin/main'", not "up to date with GitHub". It compares with your bookmark, not with the live remote.
+
+You can look at `origin/main` like any commit (`git log origin/main`, `git diff main origin/main`), but you can't commit on it. `git switch origin/main` would refuse; `git switch --detach origin/main` would visit it in detached HEAD. To work on a remote branch, make a local branch from it, as shown below.
+
+## git clone: a copy from GitHub
+
+Now Mitu wants the notes on a second computer, a laptop. `git clone` makes a new folder, copies the whole repository into it, adds the remote as `origin`, makes remote-tracking branches for every branch, and checks out the default branch. We pretend the laptop is another folder, `notes-laptop`:
+
+```console run
+$ cd ~
+$ git clone https://github.com/mitu/notes.git notes-laptop
+Cloning into 'notes-laptop'...
+done.
+$ cd notes-laptop
+$ git remote -v
+origin	https://github.com/mitu/notes.git (fetch)
+origin	https://github.com/mitu/notes.git (push)
+$ git branch -a
+* main
+  remotes/origin/HEAD -> origin/main
+  remotes/origin/main
+$ git log --oneline --decorate
+d42e8db (HEAD -> main, origin/main, origin/HEAD) Add shopping list
+d149ad3 Start notes
+$ git status
+On branch main
+Your branch is up to date with 'origin/main'.
+
+nothing to commit, working tree clean
+```
+
+Without the last argument, `git clone` names the folder after the repository (`notes`). The clone already has `origin`, and its `main` already tracks `origin/main`, so `git status` can compare them. `origin/HEAD` records the remote's default branch; you can ignore it. A real clone from GitHub also prints progress lines (`remote: Enumerating objects...`, `Receiving objects: 100%...`).
+
+<Callout kind="gh">
+The green <b>Code</b> button on a repository's page shows its address, with tabs for <b>HTTPS</b> and <b>SSH</b> (and <b>GitHub CLI</b>, which gives <code>gh repo clone mitu/notes</code>). Copy one and paste it after <code>git clone</code>.
+</Callout>
+
+Two clone options worth knowing: `git clone --branch ideas URL` checks out the `ideas` branch instead of the default, and `git clone --depth 1 URL` copies only the newest commit, for when you need the files and not the history (line 7 covers shallow clones).
+
+## Push from the clone
+
+On the laptop Mitu adds a goal and commits. The laptop's `main` is now one commit ahead of its bookmark, and `git status` says so. A plain `git push` works because `main` tracks `origin/main`:
+
+```console run
+$ echo "- Learn remotes" >> README.md
+$ git commit -am "Add a goal"
+[main 5b3342f] Add a goal
+ 1 file changed, 1 insertion(+)
+$ git status
+On branch main
+Your branch is ahead of 'origin/main' by 1 commit.
+  (use "git push" to publish your local commits)
+
+nothing to commit, working tree clean
+$ git push
+To https://github.com/mitu/notes.git
+   d42e8db..5b3342f  main -> main
+$ git status
+On branch main
+Your branch is up to date with 'origin/main'.
+
+nothing to commit, working tree clean
+```
+
+`d42e8db..5b3342f main -> main` means GitHub's `main` moved forward from the old commit to the new one. The push also moved the laptop's `origin/main` to match, so `git status` is up to date again.
+
+## git fetch: see what's new, change nothing
+
+Back on the first computer, `~/notes` hasn't heard about the laptop's commit. Its `git status` still says "up to date", because it compares with an old bookmark. `git fetch` asks GitHub what's new, downloads any commits you don't have, and moves the bookmarks:
+
+```console run
+$ cd ~/notes
+$ git status
+On branch main
+Your branch is up to date with 'origin/main'.
+
+nothing to commit, working tree clean
+$ git fetch
+From https://github.com/mitu/notes
+   d42e8db..5b3342f  main       -> origin/main
+$ git status
+On branch main
+Your branch is behind 'origin/main' by 1 commit, and can be fast-forwarded.
+  (use "git pull" to update your local branch)
+
+nothing to commit, working tree clean
+$ git log --oneline --decorate --all
+5b3342f (origin/main) Add a goal
+d42e8db (HEAD -> main) Add shopping list
+d149ad3 Start notes
+```
+
+The fetch line `d42e8db..5b3342f main -> origin/main` says GitHub's `main` moved, and Git moved your `origin/main` to follow. Your own `main`, your files and your staging area are untouched. Now `git status` knows you are one commit behind. This is why fetch is always safe: you can look before you change anything.
+
+```console run
+$ git diff --stat main origin/main
+ README.md | 1 +
+ 1 file changed, 1 insertion(+)
+$ git merge origin/main
+Updating d42e8db..5b3342f
+Fast-forward
+ README.md | 1 +
+ 1 file changed, 1 insertion(+)
+```
+
+`git diff main origin/main` shows what the new commits would change (`git log main..origin/main` lists them). When you're happy, merge `origin/main` into `main` like any other branch. Here `main` had no new commits of its own, so the merge is a **fast-forward**: `main` just moves up to `origin/main` (station 2·2).
+
+## git pull: fetch and merge in one go
+
+`git pull` does both steps: it fetches, then merges the branch your current branch tracks. Meanwhile Sam, whom Mitu invited as a collaborator, pushed a commit:
+
+```console run before=r2-sam
+$ git pull
+From https://github.com/mitu/notes
+   5b3342f..d4d4ff5  main       -> origin/main
+Updating 5b3342f..d4d4ff5
+Fast-forward
+ shopping.md | 1 +
+ 1 file changed, 1 insertion(+)
+$ git log --oneline --decorate -3
+d4d4ff5 (HEAD -> main, origin/main) Add milk
+5b3342f Add a goal
+d42e8db Add shopping list
+```
+
+The first two lines of the output are the fetch; the rest is the merge. Sam's "Add milk" is now on your `main`.
+
+| | `git fetch` | `git pull` |
+| --- | --- | --- |
+| Downloads new commits | Yes | Yes |
+| Moves `origin/main` | Yes | Yes |
+| Changes your `main` and your files | Never | Yes: merges (or rebases) into your current branch |
+| Can cause a merge conflict | No | Yes |
+| Use it when | You want to see what's new first, or update bookmarks for every branch | You're ready to bring the work in |
+
+When both sides have new commits, `git pull` can't simply fast-forward, and Git 2.33 and later stop and ask you to choose between merging and rebasing. Station 3·3 explains that choice and how to set it once.
+
+<Callout kind="tip" title="Pull before you start, push when you finish">
+A good habit with any shared repository: <code>git pull</code> before you start work, so you build on the newest version, and <code>git push</code> when you finish, so others see your work. Commits you haven't pushed exist only on your computer.
+</Callout>
+
+## Pushing branches
+
+Work usually happens on branches, and you push those too. Mitu starts an `ideas` branch:
+
+```console run
+$ git switch -c ideas
+Switched to a new branch 'ideas'
+$ echo "- a recipe site" > ideas.md
+$ git add ideas.md
+$ git commit -m "Add ideas"
+[ideas fb99ad6] Add ideas
+ 1 file changed, 1 insertion(+)
+ create mode 100644 ideas.md
+$ git push
+fatal: The current branch ideas has no upstream branch.
+To push the current branch and set the remote as upstream, use
+
+    git push --set-upstream origin ideas
+
+To have this happen automatically for branches without a tracking
+upstream, see 'push.autoSetupRemote' in 'git help config'.
+$ git push -u origin ideas
+To https://github.com/mitu/notes.git
+ * [new branch]      ideas -> ideas
+branch 'ideas' set up to track 'origin/ideas'.
+```
+
+A plain `git push` on a new branch fails, because the branch doesn't track anything yet, so Git doesn't know where to send it. The error tells you the fix: push it once with `-u` (or `--set-upstream`) and name the remote and branch. After that, plain `git push` and `git pull` work on `ideas` too. (`git config --global push.autoSetupRemote true` makes the first plain push do this by itself; station 3·3 shows it.)
+
+<Callout kind="gh">
+When you push a new branch to GitHub, the push output also has <code>remote:</code> lines with a link: "Create a pull request for 'ideas' on GitHub by visiting". The repository page shows a yellow banner offering <b>Compare &amp; pull request</b> too. Line 7 is about pull requests.
+</Callout>
+
+Three ways to see what the remote has:
+
+```console run
+$ git branch -r
+  origin/ideas
+  origin/main
+$ git ls-remote --heads origin
+fb99ad6673202ace149f29f6ec7c6404c08a8fed	refs/heads/ideas
+d4d4ff5a64fa399d41ea69c7015e572fce1cd44e	refs/heads/main
+$ git remote show origin
+* remote origin
+  Fetch URL: https://github.com/mitu/notes.git
+  Push  URL: https://github.com/mitu/notes.git
+  HEAD branch: main
+  Remote branches:
+    ideas tracked
+    main  tracked
+  Local branches configured for 'git pull':
+    ideas merges with remote ideas
+    main  merges with remote main
+  Local refs configured for 'git push':
+    ideas pushes to ideas (up to date)
+    main  pushes to main  (up to date)
+```
+
+`git branch -r` lists your bookmarks (fast, no network, possibly out of date). `git ls-remote --heads origin` asks GitHub right now and prints each branch's full commit id. `git remote show origin` also asks GitHub, and explains how each of your branches pulls and pushes.
+
+### Getting someone else's branch
+
+On the laptop, the new branch arrives with the next fetch, as a bookmark. To work on it, switch to its name: when there's no local branch called `ideas` but exactly one remote has `ideas`, `git switch ideas` makes a local `ideas` that tracks `origin/ideas`.
+
+```console run
+$ cd ~/notes-laptop
+$ git fetch
+From https://github.com/mitu/notes
+   5b3342f..d4d4ff5  main       -> origin/main
+ * [new branch]      ideas      -> origin/ideas
+$ git branch -a
+* main
+  remotes/origin/HEAD -> origin/main
+  remotes/origin/ideas
+  remotes/origin/main
+$ git switch ideas
+Switched to a new branch 'ideas'
+branch 'ideas' set up to track 'origin/ideas'.
+```
+
+### Deleting a branch on the remote
+
+When a branch is finished, delete it on GitHub with `git push origin --delete NAME`:
+
+```console run
+$ git push origin --delete ideas
+To https://github.com/mitu/notes.git
+ - [deleted]         ideas
+```
+
+This deletes GitHub's `ideas` and the bookmark `origin/ideas` in this repository, but not the local `ideas` branch, and not the bookmarks in your other clones. Station 3·3 shows how `git fetch --prune` tidies those up.
+
+## Try it
+
+The pretend GitHub here already has a repository, `you/notes`, with one commit. Clone it, then make GitHub change behind your back with `github commit main "Message" file=text`, which acts like a teammate pushing. Try `git fetch` and `git status` before `git pull`, and watch `origin/main` move in the graph.
+
+<Lab title="A notes repository on GitHub to clone"
+  setup={['github create notes --readme']}
+  intro="Start with: git clone https://github.com/you/notes.git and cd notes. Then try: github commit main 'Sam adds milk' shopping.md=milk, git status, git fetch, git status, git log --oneline --all, git pull, git switch -c ideas, git push -u origin ideas, git branch -a." />
+
+## Challenges
+
+<Lab id="r2-1" title="Look before you pull"
+  ask="Sam has pushed a new recipe to GitHub. Bring Sam's commit into your repository so that <code>origin/main</code> knows about it, but <b>don't</b> change your own <code>main</code> yet."
+  setup={['github create recipes --readme', 'git clone https://github.com/you/recipes.git', 'cd recipes', 'github commit main "Add biryani" biryani.md="Rice, chicken, saffron"']}
+  goal={[
+    ['origin/main matches main on GitHub', 'g.rb("origin/main") === g.gh("main")'],
+    ['Your main does not have Sam\'s commit yet', '!g.ancestor("origin/main", "main")'],
+    ['Your files are unchanged', 'g.file("biryani.md") === null'],
+  ]}
+  hint="One command downloads new commits and moves the bookmarks without touching your branch."
+  solution={['git fetch', 'git status']} />
+
+<Lab id="r2-2" title="Catch up with GitHub"
+  ask="Your laptop's copy of the timetable is two commits behind GitHub. Update your <code>main</code> so it has everything that's on GitHub, and nothing is left to pull."
+  setup={['github create timetable --readme', 'git clone https://github.com/you/timetable.git', 'cd timetable', 'github commit main "Add Monday" monday.txt="Maths, Physics"', 'github commit main "Add Tuesday" tuesday.txt="Chemistry"']}
+  goal={[
+    ['main has 3 commits', 'g.count("main") === 3'],
+    ['main is the same as main on GitHub', 'g.pushed("main")'],
+    ['tuesday.txt is in your folder', 'g.file("tuesday.txt") === "Chemistry"'],
+  ]}
+  hint="git pull fetches and merges in one go. (git fetch then git merge origin/main does the same in two.)"
+  solution={['git pull']} />
+
+<Lab id="r2-3" title="Share a branch"
+  ask="Make a branch called <b>dessert</b>, commit a file <code>kheer.md</code> on it with the message <b>Add kheer</b>, and push it to GitHub so that <b>dessert</b> tracks <code>origin/dessert</code>. Leave GitHub's <code>main</code> alone."
+  setup={['github create recipes --readme', 'git clone https://github.com/you/recipes.git', 'cd recipes']}
+  goal={[
+    ['GitHub has a branch called dessert', 'g.ghHas("dessert")'],
+    ['GitHub\'s dessert is your dessert', 'g.pushed("dessert") && g.msg("dessert") === "Add kheer"'],
+    ['dessert tracks origin/dessert', 'g.upstream("dessert") === "origin/dessert"'],
+    ['GitHub\'s main still has just one commit', 'g.ghCount("main") === 1'],
+  ]}
+  hint="git switch -c dessert, make the file, add and commit it, then push with -u and name origin and the branch."
+  solution={['git switch -c dessert', 'echo "Rice, milk, sugar, cardamom" > kheer.md', 'git add kheer.md', 'git commit -m "Add kheer"', 'git push -u origin dessert']} />
+
+## When things go wrong
+
+- **`fatal: 'origin' does not appear to be a git repository`.** There's no remote called `origin` here. `git remote -v` shows what there is; add one with `git remote add origin URL`.
+- **`error: remote origin already exists.`** You ran `git remote add origin` twice. Use `git remote set-url origin URL` to change the address.
+- **`error: src refspec main does not match any`.** You pushed a branch that doesn't exist yet: either you have no commits, or your branch is called `master`. `git branch` shows your branches.
+- **`fatal: The current branch ... has no upstream branch.`** First push of a new branch: use `git push -u origin BRANCH`.
+- **`! [rejected] main -> main (fetch first)`.** GitHub has commits you don't. Pull first, then push. Station 3·4 is all about this.
+- **"Up to date" but you know Sam pushed.** `git status` compares with your bookmark. Run `git fetch` first.
+
+## Quiz
+
+<Quiz q={[
+  {q: 'What is origin/main?', o: ['The main branch on GitHub itself', 'Your repository\'s record of where main on origin was when you last fetched or pushed', 'A second copy of your main that you commit on', 'A branch that only exists after a merge'], a: 1, w: 'origin/main is a remote-tracking branch: a bookmark in your repository that only moves when you fetch, pull or push.'},
+  {q: 'Which command downloads new commits but never changes your current branch or your files?', o: ['git pull', 'git merge origin/main', 'git clone', 'git fetch'], a: 3, w: 'git fetch only updates the remote-tracking branches. git pull fetches and then merges into your branch.'},
+  {q: 'You made a branch called ideas and run git push. Git says the branch has no upstream branch. What do you run?', o: ['git push -u origin ideas', 'git remote add origin ideas', 'git pull', 'git clone ideas'], a: 0, w: 'The first push of a branch must name the remote and branch. -u also makes the branch track origin/ideas so later pushes need no arguments.'},
+  {q: 'git status says Your branch is up to date with origin/main, but Sam pushed a commit an hour ago. Why?', o: ['Sam pushed to the wrong repository', 'Pushes take an hour to appear', 'status compares with your origin/main bookmark, which only moves when you fetch', 'Your main tracks the wrong branch'], a: 2, w: 'Run git fetch and status will know about Sam\'s commit.'},
+  {q: 'What does git clone NOT do?', o: ['Copy the whole history', 'Add the remote as origin', 'Check out the default branch', 'Make a local branch for every branch on the remote'], a: 3, w: 'Clone makes remote-tracking branches (origin/...) for every branch, but only one local branch, the default one. git switch NAME makes a local branch from origin/NAME when you need it.'},
+]} />
+
+## Exercises
+
+<details>
+<summary>1. Name the three mains</summary>
+
+After Mitu cloned on the laptop and committed "Add a goal" there but before pushing, where were these three: the laptop's `main`, the laptop's `origin/main`, and GitHub's `main`?
+
+Answer: the laptop's `main` was on "Add a goal". The laptop's `origin/main` and GitHub's `main` were both on "Add shopping list", one commit behind. That's what "ahead of 'origin/main' by 1 commit" meant. After `git push`, all three were on "Add a goal".
+</details>
+
+<details>
+<summary>2. Pull in two steps</summary>
+
+Write `git pull` on `main` as two commands, and say what you can do between them.
+
+Answer:
+
+```console
+$ git fetch
+$ git merge origin/main
+```
+
+Between them you can look at what's coming: `git log main..origin/main` lists the new commits, and `git diff main origin/main` shows what they change. If you don't like it, you simply don't merge yet.
+</details>
+
+<details>
+<summary>3. Rename a remote</summary>
+
+You cloned a repository, so its remote is called `origin`. You'd rather call it `github`. Which command, and what happens to `origin/main`?
+
+Answer: `git remote rename origin github`. The remote-tracking branches are renamed with it, so `origin/main` becomes `github/main`, and every branch that tracked `origin/...` now tracks `github/...`. Later you'd type `git push github` and `git fetch github`.
+</details>
+
+## Build: publish a project, then clone and update it from a second folder
+
+On your own computer, with your GitHub account from station 3·1:
+
+1. Create an empty repository on GitHub called `notes` (no README, .gitignore or licence).
+2. In your notes repository: `git remote add origin <address>`, then `git push -u origin main`. Reload the GitHub page to see your commits.
+3. Pretend to be a second computer: `cd ~` and `git clone <address> notes-laptop`, then `cd notes-laptop`. Check `git remote -v` and `git branch -a`.
+4. In `notes-laptop`, change a file, commit, and `git push`.
+5. Go back to the first folder. Run `git status` (it still says up to date), then `git fetch`, then `git status` again (now it says behind). Look at the new commit with `git log main..origin/main`, then bring it in with `git merge origin/main`.
+6. On GitHub, edit a file in the browser (the pencil icon on a file, then **Commit changes**). In either folder, `git pull` to get it.
+7. Make a branch in one folder, push it with `-u`, then in the other folder `git fetch` and `git switch` to it.
+
+| Command | What it does |
+| --- | --- |
+| `git clone <url> [folder]` | Copy a repository and set it up as `origin` |
+| `git remote -v` | List remotes and their addresses |
+| `git remote add <name> <url>` | Add a remote |
+| `git push -u origin <branch>` | Push a branch the first time and make it track the remote |
+| `git push` | Push the current branch to its upstream |
+| `git fetch` | Download new commits and move `origin/...` bookmarks only |
+| `git pull` | Fetch, then merge into the current branch |
+| `git branch -a` / `-r` | List all branches / only remote-tracking ones |
+| `git ls-remote --heads origin` | Ask the remote which branches it has right now |
+| `git push origin --delete <branch>` | Delete a branch on the remote |

@@ -1,0 +1,441 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "What a branch really is"
+line: b
+module: b1
+meta: "about 40 minutes · real Git sessions · 1 playground · 3 challenges · 5-question quiz · 3 exercises"
+lede: "A branch sounds big, but in Git it is tiny: a name that points at one commit. Once you see that, git branch, git switch, HEAD and even the scary detached HEAD stop being mysterious, and you can try ideas without ever putting main at risk."
+---
+import Fig from '../../components/Fig.astro';
+import Lab from '../../components/Lab.astro';
+import Quiz from '../../components/Quiz.astro';
+import Callout from '../../components/Callout.astro';
+
+## The picture
+
+<Fig name="b1-pointers" caption="Left: <code>git branch idea</code> only adds a second name on the same commit. Right: after <code>git switch idea</code> and one commit, <code>idea</code> has moved on and <code>main</code> stays exactly where it was. HEAD says which name moves when you commit." />
+
+Three ideas carry this lesson:
+
+1. **A branch is a name that points at a commit.** It is a 41-byte file holding a commit id. Making one is instant and costs nothing, so make them freely.
+2. **HEAD says where you are.** Usually HEAD points at a branch name. When you commit, Git makes the new commit and moves *that* branch name forward to it. The other branches don't move.
+3. **Switching branches changes your files to match.** `git switch` moves HEAD to another branch and rewrites the working tree to that branch's snapshot, carefully, so it never throws away work you haven't saved.
+
+## Why branches exist
+
+Imagine Mitu's notes repository. Its `main` branch works. Now Mitu wants to try a new idea: reorganise the files, maybe add a dark theme to the notes site. The idea might not work. Without branches, there are two bad choices: edit `main` and risk leaving it half-broken, or copy the whole folder to `notes-experiment` and lose track of which copy is which.
+
+A branch is the third choice. It's a separate line of commits inside the same repository. You work on the idea there. `main` stays exactly as it was, so you can go back to it any moment, fix a typo on it, and come back to the idea. If the idea works, you merge it into `main` (station 2). If it doesn't, you delete the branch and it's as if it never happened.
+
+Teams lean on this all day: every feature, every bug fix and every experiment gets its own branch, and `main` only gets work that is finished.
+
+## Look inside: a branch is a file with an id
+
+Here is Mitu's repository: three commits, all on `main`.
+
+```console run setup=b1-notes
+$ git log --oneline
+0ca15ef (HEAD -> main) Add tea to shopping
+c48aba6 Add shopping list
+85daf82 Start notes
+$ git branch
+* main
+```
+
+`git branch` with no arguments lists the branches; the `*` marks the one you're on. Now look at what a branch actually is on disk:
+
+```console run
+$ cat .git/refs/heads/main
+0ca15ef29b05738b17fff627dc6b952e4a296333
+$ git rev-parse main
+0ca15ef29b05738b17fff627dc6b952e4a296333
+```
+
+That's all. The branch `main` is a small file, `.git/refs/heads/main`, that holds the full id of one commit: the newest one. `git rev-parse` turns any name into the commit id it stands for. The *history* of the branch isn't stored in the branch at all: each commit already points at its parent, so starting from that one commit, Git can walk back through the whole chain.
+
+<Callout kind="core">
+A commit doesn't know which branch it is "on". Commits only know their parents. When people say "the commits on main", they mean every commit you can reach by starting at the commit <code>main</code> points to and following parents back. The same commit can be on several branches at once.
+</Callout>
+
+## HEAD: where you are
+
+There is one more name, and it's special: `HEAD`.
+
+```console run
+$ cat .git/HEAD
+ref: refs/heads/main
+```
+
+`HEAD` normally doesn't hold a commit id. It holds the *name of a branch*. "HEAD points at main" means: you are on `main`, your working tree came from `main`'s commit, and the next commit you make will move `main`. In `git log`, `HEAD -> main` shows exactly this.
+
+| Name | Stored in | Holds |
+| --- | --- | --- |
+| a branch, e.g. `main` | `.git/refs/heads/main` | the id of one commit |
+| `HEAD` | `.git/HEAD` | usually the name of a branch (`ref: refs/heads/main`) |
+| `HEAD~1`, `HEAD~2` | (worked out) | one, two commits back from where HEAD is |
+
+## Make a branch: git branch NAME
+
+```console run
+$ git branch idea
+$ git branch
+  idea
+* main
+$ git log --oneline
+0ca15ef (HEAD -> main, idea) Add tea to shopping
+c48aba6 Add shopping list
+85daf82 Start notes
+$ cat .git/refs/heads/idea
+0ca15ef29b05738b17fff627dc6b952e4a296333
+```
+
+`git branch idea` printed nothing and did one thing: it wrote a new file, `.git/refs/heads/idea`, holding the same commit id as `main`. Both names now point at the same commit, as the left side of the picture shows. No files were copied. You're still on `main` (the `*` and `HEAD -> main` say so), because `git branch` makes a branch but does **not** move you onto it.
+
+Branch names can contain letters, digits, `-`, `_`, `.` and `/` (so `feature/dark-mode` is fine), but not spaces, `..`, `~`, `^`, `:` or `?`. Station 4 covers good names.
+
+## Move onto it: git switch
+
+```console run
+$ git switch idea
+Switched to branch 'idea'
+$ cat .git/HEAD
+ref: refs/heads/idea
+$ echo "- Try a dark theme" > ideas.md
+$ echo "See ideas.md for plans." >> README.md
+$ git add ideas.md README.md
+$ git commit -m "Add ideas file"
+[idea 74840f2] Add ideas file
+ 2 files changed, 2 insertions(+)
+ create mode 100644 ideas.md
+$ git log --oneline --all
+74840f2 (HEAD -> idea) Add ideas file
+0ca15ef (main) Add tea to shopping
+c48aba6 Add shopping list
+85daf82 Start notes
+```
+
+`git switch idea` changed one line in `.git/HEAD`. Then the commit went onto `idea`: the first line of `git commit`'s output says `[idea 74840f2]`, and the log shows `idea` one commit ahead while `main` stayed on `Add tea to shopping`. That's the right side of the picture. `--all` asks `git log` to show every branch, not only the one you're on.
+
+Now switch back:
+
+```console run
+$ git switch main
+Switched to branch 'main'
+$ ls
+README.md
+shopping.md
+$ cat README.md
+My notes
+Things to remember.
+$ git log --oneline --graph --all
+* 74840f2 (idea) Add ideas file
+* 0ca15ef (HEAD -> main) Add tea to shopping
+* c48aba6 Add shopping list
+* 85daf82 Start notes
+```
+
+`ideas.md` is gone from the folder and the new line in `README.md` has vanished. Nothing is lost: Git rewrote your working tree to match `main`'s snapshot, and the idea's commit is safe on `idea`. `git switch idea` brings it all back. This is the everyday rhythm: switch to a branch, work, commit, switch away.
+
+<Callout kind="tip" title="Make and switch in one go">
+<code>git switch -c NAME</code> creates a branch where you are and switches to it. It's what you'll type most often when you start new work. Add a starting point to begin somewhere else: <code>git switch -c hotfix main~2</code>.
+</Callout>
+
+```console run
+$ git switch -c recipes
+Switched to a new branch 'recipes'
+$ git switch -
+Switched to branch 'main'
+```
+
+`git switch -` goes back to the branch you were on before, like `cd -` in the terminal.
+
+## The older command: git checkout
+
+Before Git 2.23 (2019), there was no `git switch`. Everything was done with `git checkout`, and you will see it in older tutorials, Stack Overflow answers and your teammates' fingers:
+
+```console run
+$ git checkout idea
+Switched to branch 'idea'
+$ git checkout main
+Switched to branch 'main'
+$ git checkout -b travel
+Switched to a new branch 'travel'
+$ git checkout main
+Switched to branch 'main'
+$ git branch -d recipes travel
+Deleted branch recipes (was 0ca15ef).
+Deleted branch travel (was 0ca15ef).
+```
+
+| You want to | New command | Old command |
+| --- | --- | --- |
+| switch to a branch | `git switch idea` | `git checkout idea` |
+| make a branch and switch to it | `git switch -c idea` | `git checkout -b idea` |
+| look at an old commit | `git switch --detach a1b2c3d` | `git checkout a1b2c3d` |
+| throw away changes to a file | `git restore file` | `git checkout -- file` |
+
+`git checkout` does two quite different jobs (switching branches and restoring files), which made it easy to lose work by typing the wrong thing. So Git split it into `git switch` (branches) and `git restore` (files). Both forms work and will keep working; this course uses `switch` and `restore`. `git branch -d` deletes a branch name (not the commits); station 4 is all about it.
+
+## Switching with uncommitted changes
+
+What if you have edited files and not committed yet when you switch? Git's rule is simple: **it will never silently throw away your changes.**
+
+If the files you changed are the same on both branches, Git just carries your changes across. They stay uncommitted and come with you:
+
+```console run
+$ echo "- milk" >> shopping.md
+$ git switch idea
+Switched to branch 'idea'
+M	shopping.md
+$ git status --short
+ M shopping.md
+$ git switch main
+Switched to branch 'main'
+M	shopping.md
+$ git restore shopping.md
+```
+
+The `M	shopping.md` line is Git telling you "I carried this modified file over". Uncommitted changes don't belong to any branch; they belong to your working tree. (At the end, `git restore` threw the change away, since it was only a demonstration.)
+
+But if you changed a file that is *different* on the other branch, switching would have to overwrite your change. Git refuses:
+
+```console run
+$ echo "Written on main." >> README.md
+$ git switch idea
+error: Your local changes to the following files would be overwritten by checkout:
+	README.md
+Please commit your changes or stash them before you switch branches.
+Aborting
+```
+
+Nothing happened: you're still on `main` with your edit intact. You have four ways out:
+
+| Choice | Command | What happens to your change |
+| --- | --- | --- |
+| Keep it here | `git commit -am "..."` on this branch | saved on this branch, then switch |
+| Put it aside | `git stash`, switch, later `git stash pop` | saved in the stash (station 5) |
+| Take it with you | `git switch -m idea` | merged into the other branch's version (may conflict) |
+| Throw it away | `git switch --discard-changes idea` (or `-f`) | **lost** for good |
+
+```console run
+$ git restore README.md
+$ git switch idea
+Switched to branch 'idea'
+$ git switch main
+Switched to branch 'main'
+```
+
+A common happy case: you started editing on `main` and realise it should be on a new branch. Just run `git switch -c new-branch`. The new branch starts at the same commit, so nothing needs overwriting, and your changes come along to be committed there. Challenge 3 practises this.
+
+Untracked files get the same protection. If you have an untracked `ideas.md` on `main` and switch to a branch that has a committed `ideas.md`, Git stops with "The following untracked working tree files would be overwritten by checkout" rather than clobber yours.
+
+## Detached HEAD
+
+Sometimes HEAD points straight at a commit instead of at a branch. This is called **detached HEAD**, and it happens when you check out something that isn't a branch: a commit id, a tag, or something like `HEAD~2`.
+
+```console run
+$ git checkout HEAD~2
+Note: switching to 'HEAD~2'.
+
+You are in 'detached HEAD' state. You can look around, make experimental
+changes and commit them, and you can discard any commits you make in this
+state without impacting any branches by switching back to a branch.
+
+If you want to create a new branch to retain commits you create, you may
+do so (now or later) by using -c with the switch command. Example:
+
+  git switch -c <new-branch-name>
+
+Or undo this operation with:
+
+  git switch -
+
+Turn off this advice by setting config variable advice.detachedHead to false
+
+HEAD is now at 85daf82 Start notes
+$ git status
+HEAD detached at 85daf82
+nothing to commit, working tree clean
+$ cat .git/HEAD
+85daf82b9064d096e7bbe81415d0043a31c4fea7
+```
+
+The message is long but friendly, and it's right: looking around is completely safe. `.git/HEAD` now holds a raw commit id instead of `ref: refs/heads/...`. Your files are as they were in the very first commit. This is how you look at an old version of a project. (`git switch --detach HEAD~2` does the same thing, more explicitly; plain `git switch HEAD~2` refuses, because it only switches to branches.)
+
+The one thing to understand is what happens if you **commit** while detached. The commit is made, and HEAD moves to it, but no branch moves, because HEAD isn't attached to one:
+
+```console run
+$ echo "Notes (new title)" > README.md
+$ git commit -am "Try a new title"
+[detached HEAD d957de3] Try a new title
+ 1 file changed, 1 insertion(+), 2 deletions(-)
+$ git switch main
+Warning: you are leaving 1 commit behind, not connected to
+any of your branches:
+
+  d957de3 Try a new title
+
+If you want to keep it by creating a new branch, this may be a good time
+to do so with:
+
+ git branch <new-branch-name> d957de3
+
+Switched to branch 'main'
+```
+
+<Fig name="b1-detached" caption="While detached, a new commit moves only HEAD. No branch name points at <code>Try a new title</code>, so once HEAD leaves, the commit is easy to lose." />
+
+The commit isn't on any branch, so once you switch away nothing points at it. Git warns you and tells you how to keep it. Do what it says: give the commit a branch name. `HEAD@{1}` means "where HEAD was one move ago", so you don't even need to copy the id:
+
+```console run
+$ git branch new-title HEAD@{1}
+$ git log --oneline --graph --all
+* d957de3 (new-title) Try a new title
+| * 74840f2 (idea) Add ideas file
+| * 0ca15ef (HEAD -> main) Add tea to shopping
+| * c48aba6 Add shopping list
+|/
+* 85daf82 Start notes
+```
+
+The rescued commit now sits on its own branch, `new-title`, growing out of `Start notes`. If you'd rather decide before leaving, run `git switch -c new-title` while still detached: it makes the branch right there.
+
+<Callout kind="warn" title="Commits nobody points at don't last forever">
+A detached commit you never name stays findable through <code>git reflog</code> (line 4, station 4) for a while (by default Git keeps reflog entries for commits no branch can reach for 30 days), and after that Git's clean-up may delete it. If you made something worth keeping while detached, name it with a branch straight away.
+</Callout>
+
+<Callout kind="gh">
+On GitHub, the branch menu at the top left of a repository's Code tab shows every branch; picking one shows its files. Viewing a single commit or a tag there is GitHub's version of a detached HEAD: you're looking at a snapshot, not at a branch you can add to.
+</Callout>
+
+## Try it
+
+This playground starts with Mitu's notes: three commits on `main`. Make branches, switch between them, commit, and watch the labels on the railway map move. Try a detached HEAD with `git checkout HEAD~1` and see what happens to a commit you make there.
+
+<Lab title="Mitu's notes, ready for branching"
+  setup={['git init', 'echo "# My notes" > README.md', 'git add README.md', 'git commit -m "Start notes"', 'echo "- buy rice and lentils" > shopping.md', 'git add shopping.md', 'git commit -m "Add shopping list"', 'echo "- tea" >> shopping.md', 'git commit -am "Add tea to shopping"']}
+  intro="Try: git branch idea, git branch, git switch idea, echo 'plan' > ideas.md, git add ideas.md, git commit -m 'Add ideas', git switch main, ls" />
+
+## Challenges
+
+<Lab id="b1-1" title="An idea of your own"
+  ask="Make a branch called <b>experiment</b>, switch to it, and commit a new file <code>plan.txt</code> (any text) on it. <b>main</b> must not change."
+  setup={['git init', 'echo "# My notes" > README.md', 'git add README.md', 'git commit -m "Start notes"', 'echo "- buy rice" > shopping.md', 'git add shopping.md', 'git commit -m "Add shopping list"']}
+  goal={[
+    ['You are on experiment', 'g.head() === "experiment"'],
+    ['experiment has exactly one commit main does not', 'g.only("experiment", "main") === 1'],
+    ['That commit holds plan.txt', 'g.file("plan.txt", "experiment") !== null'],
+    ['main still has its 2 commits and no plan.txt', 'g.count("main") === 2 && g.file("plan.txt", "main") === null'],
+  ]}
+  hint="git switch -c experiment makes the branch and moves you onto it. Then make the file, git add it and git commit."
+  solution={['git switch -c experiment', 'echo "Try a new layout" > plan.txt', 'git add plan.txt', 'git commit -m "Add plan"']} />
+
+<Lab id="b1-2" title="Rescue a detached commit"
+  ask="Someone checked out an old commit and committed <b>Try a new title</b> there, in detached HEAD. Keep that commit on a branch called <b>rescue</b>, and finish back on <b>main</b>."
+  setup={['git init', 'echo "# My notes" > README.md', 'git add README.md', 'git commit -m "Start notes"', 'echo "- buy rice" > shopping.md', 'git add shopping.md', 'git commit -m "Add shopping list"', 'git checkout HEAD~1', 'echo "# Notes, new title" > README.md', 'git commit -am "Try a new title"']}
+  goal={[
+    ['A branch called rescue exists', 'g.has("rescue")'],
+    ['rescue points at the Try a new title commit', 'g.msg("rescue") === "Try a new title"'],
+    ['You are back on main, not detached', 'g.head() === "main"'],
+    ['main did not change', 'g.msg("main") === "Add shopping list"'],
+  ]}
+  hint="While HEAD is still detached on the commit, git branch rescue names it. Then git switch main. (Or git switch -c rescue, then git switch main.)"
+  solution={['git branch rescue', 'git switch main']} />
+
+<Lab id="b1-3" title="Oops, wrong branch"
+  ask="You started adding a to-do list on <b>main</b> but haven't committed. Move this uncommitted work onto a new branch <b>todo</b> and commit it there with the message <b>Add to-do list</b>. main must stay as it was."
+  setup={['git init', 'echo "# My notes" > README.md', 'git add README.md', 'git commit -m "Start notes"', 'echo "- learn branches" > todo.txt', 'echo "See todo.txt" >> README.md']}
+  goal={[
+    ['You are on todo', 'g.head() === "todo"'],
+    ['todo has one new commit, Add to-do list', 'g.only("todo", "main") === 1 && g.msg("todo") === "Add to-do list"'],
+    ['The commit holds todo.txt and the README change', 'g.file("todo.txt", "todo") === "- learn branches" && g.file("README.md", "todo") === "# My notes\\nSee todo.txt"'],
+    ['main still has only Start notes', 'g.count("main") === 1'],
+    ['Nothing is left uncommitted', 'g.clean()'],
+  ]}
+  hint="Uncommitted changes come with you when you make a new branch where you are. git switch -c todo, then git add . and git commit."
+  solution={['git switch -c todo', 'git add .', 'git commit -m "Add to-do list"']} />
+
+## Mistakes everyone makes
+
+- **Expecting `git branch NAME` to move you.** It only makes the branch. Check with `git branch` (look for the `*`) or `git status` (first line says `On branch ...`), or use `git switch -c` to make and move at once.
+- **Committing on the wrong branch.** Look at the first line of `git commit`'s output: `[main ...]` or `[idea ...]` tells you where it went. If it went to the wrong place, stations 8 (cherry-pick) and line 4 show how to move it.
+- **Panicking at "detached HEAD".** Looking around is safe. Only commits made while detached need care: give them a branch name before you switch away.
+- **Thinking `git switch --discard-changes` or `-f` is a normal switch.** It throws away uncommitted edits with no undo. Commit or stash instead.
+- **Thinking deleting a branch deletes the work.** `git branch -d` removes the name only. Git refuses if the branch's commits aren't merged anywhere (station 4 explains `-d` and `-D`).
+
+## Quiz
+
+<Quiz q={[
+  {q: 'What is a Git branch, as Git stores it?', o: ['A copy of all the project files', 'A list of every commit on the branch', 'A small file holding the id of one commit', 'A folder inside .git/objects'], a: 2, w: 'A branch is just a name pointing at one commit, stored in .git/refs/heads/NAME. The history comes from each commit pointing at its parent.'},
+  {q: 'You are on main and run git branch idea. Which branch does your next commit go on?', o: ['main', 'idea', 'Both', 'Neither: Git asks you to choose'], a: 0, w: 'git branch makes the name but does not switch to it. HEAD still points at main, so main moves. Use git switch -c idea to make and switch at once.'},
+  {q: 'What does .git/HEAD normally contain?', o: ['The id of the newest commit in the repository', 'The name of the current branch, like ref: refs/heads/main', 'A list of all branches', 'The commit message of the last commit'], a: 1, w: 'HEAD normally points at a branch name. Only in detached HEAD does it hold a raw commit id.'},
+  {q: 'You edited README.md, which is different on the branch idea. What happens when you run git switch idea?', o: ['Git switches and throws away your edit', 'Git switches and keeps your edit as a conflict', 'Git commits your edit for you first', 'Git refuses and tells you to commit or stash first'], a: 3, w: 'Git never silently overwrites uncommitted work. Commit it, stash it, or use git switch -m to merge it across.'},
+  {q: 'In detached HEAD you made a commit, then switched to main. How do you keep that commit?', o: ['git branch keep HEAD@{1} (or with the id Git printed)', 'git commit --amend', 'git switch --detach', 'You cannot: it is gone'], a: 0, w: 'The commit still exists; it just has no name. Git prints its id when you leave, and HEAD@{1} points at it right after switching. Give it a branch name.'},
+]} />
+
+## Exercises
+
+<details>
+<summary>1. Count what a branch costs</summary>
+
+Make a branch in any repository and look at the file it creates. How big is it?
+
+Answer:
+
+```console
+$ git branch test
+$ wc -c .git/refs/heads/test
+41 .git/refs/heads/test
+```
+
+40 hexadecimal characters of commit id plus a newline: 41 bytes, whatever the size of the project. (If the file isn't there, Git may have packed your refs into `.git/packed-refs`; `git rev-parse test` still shows the id.) That's why branches are cheap enough to make for every small idea.
+</details>
+
+<details>
+<summary>2. Predict the labels</summary>
+
+On `main` with commits A, B, C, you run: `git switch -c x`, commit D, `git switch main`, commit E, `git branch y`. Where do `main`, `x`, `y` and HEAD point?
+
+Answer: `x` points at D (its parent is C). `main` points at E (its parent is also C). `y` was made while on `main` after E, so it points at E too. HEAD points at `main`, because `git branch y` didn't switch. `git log --oneline --all --graph` shows the fork at C.
+</details>
+
+<details>
+<summary>3. Look at an old version safely</summary>
+
+You want to see what `README.md` said three commits ago, run the project there, then come back. Which commands?
+
+Answer:
+
+```console
+$ git switch --detach HEAD~3
+$ cat README.md
+$ git switch -
+```
+
+`git switch --detach` (or `git checkout HEAD~3`) puts you in detached HEAD at that commit. `git switch -` goes back to the branch you were on. If you only want to read one file, you don't need to move at all: `git show HEAD~3:README.md` prints it.
+</details>
+
+## Build: a feature branch beside an untouched main
+
+On your own computer, in the notes repository from line 1 (or a new one with a couple of commits):
+
+1. Run `git log --oneline` and `git branch`. Note the newest commit on `main`.
+2. Make and switch to a feature branch: `git switch -c feature/ideas`.
+3. Add a file `ideas.md` with two ideas. Stage and commit it: "Add ideas".
+4. Change `README.md` to mention the ideas file. Commit: "Link to ideas".
+5. Run `git log --oneline --graph --all`. `feature/ideas` should be two commits ahead; `main` should still be on the commit you noted in step 1.
+6. `git switch main` and run `ls`. `ideas.md` is gone from the folder. `git switch feature/ideas` brings it back.
+7. Try a detached HEAD: `git switch --detach HEAD~1`, look at the files, then `git switch -`.
+
+Keep the branch: station 2 merges it into `main`.
+
+| Command | What it does |
+| --- | --- |
+| `git branch` | List branches; `*` marks the current one |
+| `git branch NAME [START]` | Make a branch at HEAD (or at START), without switching |
+| `git switch NAME` | Switch to a branch (`-` for the previous one) |
+| `git switch -c NAME [START]` | Make a branch and switch to it |
+| `git checkout NAME` / `-b NAME` | The older way to switch / make and switch |
+| `git switch --detach REV` | Look at any commit in detached HEAD (`git checkout REV` does the same) |
+| `git log --oneline --graph --all` | See every branch and where each name points |
+| `git rev-parse NAME` | Print the commit id a name points at |

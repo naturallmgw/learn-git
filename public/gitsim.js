@@ -51,7 +51,7 @@
   }
 
   // Three-way merge of one file's lines. Returns {lines, conflict}.
-  function merge3lines(base, ours, theirs, labO, labT) {
+  function merge3lines(base, ours, theirs, labO, labT, favour) {
     var mo = {}, mt = {};
     lcs(base, ours).forEach(function (p) { mo[p[0]] = p[1]; });
     lcs(base, theirs).forEach(function (p) { mt[p[0]] = p[1]; });
@@ -62,6 +62,8 @@
       if (eq(O, B)) out.push.apply(out, T);
       else if (eq(T, B)) out.push.apply(out, O);
       else if (eq(O, T)) out.push.apply(out, O);
+      else if (favour === 'ours') out.push.apply(out, O);
+      else if (favour === 'theirs') out.push.apply(out, T);
       else {
         conflict = true;
         out.push('<<<<<<< ' + labO); out.push.apply(out, O); out.push('=======');
@@ -81,7 +83,7 @@
   }
 
   // Three-way merge of whole trees. Returns {tree, conflicts: [files]}
-  function mergeTrees(base, ours, theirs, labO, labT) {
+  function mergeTrees(base, ours, theirs, labO, labT, favour) {
     var tree = {}, conflicts = [];
     union(base, ours, theirs).forEach(function (f) {
       var b = base[f], o = ours[f], t = theirs[f];
@@ -92,7 +94,7 @@
         // modified on one side, deleted on the other
         conflicts.push(f); tree[f] = o !== undefined ? o : t; return;
       }
-      var r = merge3lines(lines(b), lines(o), lines(t), labO, labT);
+      var r = merge3lines(lines(b), lines(o), lines(t), labO, labT, favour);
       tree[f] = unlines(r.lines);
       if (r.conflict) conflicts.push(f);
     });
@@ -970,16 +972,8 @@
     if (dirty) { o.err('error: Your local changes to the following files would be overwritten by merge:\n\t' + r.unstaged().concat(r.staged()).join('\n\t') + '\nPlease commit your changes or stash them before you merge.\nAborting'); return; }
     var base = r.mergeBase(head, theirs);
     var bt = base ? r.C(base).tree : {}, ot = r.C(head).tree, tt = r.C(theirs).tree;
-    var m = mergeTrees(bt, ot, tt, 'HEAD', name);
-    if (strat === 'ours' || strat === 'theirs') {
-      m.conflicts.forEach(function (fl) {
-        var rr = merge3lines(lines(bt[fl]), lines(ot[fl]), lines(tt[fl]), 'HEAD', name);
-        // resolve conflicting hunks in favour of one side
-        var src = strat === 'ours' ? ot[fl] : tt[fl];
-        m.tree[fl] = src; void rr;
-      });
-      m.conflicts = [];
-    }
+    // -X ours / -X theirs settle conflicting hunks in favour of one side; clean hunks still merge
+    var m = mergeTrees(bt, ot, tt, 'HEAD', name, strat === 'ours' || strat === 'theirs' ? strat : null);
     var defMsg = msg || ("Merge " + (r.rb[name] ? "remote-tracking branch '" + name + "'" : "branch '" + name + "'") + (r.head.ref && r.head.ref !== 'main' && r.head.ref !== 'master' ? ' into ' + r.head.ref : ''));
     r.origHead = head;
     var untracked = {}; r.untracked().forEach(function (fl) { untracked[fl] = r.work[fl]; });

@@ -1,0 +1,499 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Install Git and set it up"
+line: a
+module: a2
+meta: "about 35 minutes · real Git sessions · 1 playground · 3 challenges · 5-question quiz · 3 exercises"
+lede: "Get Git onto your computer, whether it runs Windows, macOS or Linux, then spend five minutes telling it who you are, which editor to open, what to call your first branch and how to treat line endings. You do this once per computer, and every repository you make afterwards benefits."
+---
+import Fig from '../../components/Fig.astro';
+import Lab from '../../components/Lab.astro';
+import Quiz from '../../components/Quiz.astro';
+import Callout from '../../components/Callout.astro';
+
+## The picture
+
+<Fig name="a2-levels" caption="Git reads its settings from three places. <code>--system</code> covers everyone on the computer, <code>--global</code> covers you, and <code>--local</code> covers one repository. When the same setting appears in more than one, the closest one wins." />
+
+Three ideas carry this lesson:
+
+1. **Install Git once per computer**, from the source that suits your system: the Git for Windows installer, Apple's tools or Homebrew on a Mac, or your Linux package manager.
+2. **`git config` stores your settings in plain text files** at three levels: system, global (you) and local (one repository). The closest level wins.
+3. **Set a few things before your first commit**: your name and email, the name of the first branch, your editor and how line endings are handled. Each takes one command.
+
+## Install Git
+
+First check whether Git is already there. Open a terminal (on Windows, *Command Prompt* or *PowerShell* for now; station 3 explains terminals) and type:
+
+```console
+$ git --version
+```
+
+If you see something like `git version 2.47.1`, Git is installed and you can skip to [checking the version](#check-the-version). If you see `command not found` or `'git' is not recognized`, install it for your system below.
+
+### Windows: Git for Windows
+
+On Windows you install **Git for Windows**, from the official download page at git-scm.com (choose *Windows*, then the 64-bit installer). It installs three things:
+
+- **Git** itself, the `git` command.
+- **Git Bash**, a terminal that understands the same commands as macOS and Linux (`ls`, `cd`, `cat` and so on). This course's sessions work in Git Bash exactly as shown.
+- **Git Credential Manager**, which remembers your GitHub sign-in so you don't type it on every push.
+
+If you prefer the command line, Windows' own package manager installs the same thing:
+
+```console
+> winget install --id Git.Git -e --source winget
+```
+
+The installer asks a lot of questions. The defaults are sensible, and every choice can be changed later with `git config`. These are the pages that matter, with what we recommend:
+
+| Installer page | What it decides | Pick |
+| --- | --- | --- |
+| Select Components | Extra pieces such as Explorer menu entries | The defaults |
+| Choosing the default editor used by Git | The editor Git opens for messages (Vim unless you change it) | Visual Studio Code, Notepad++ or Nano if you don't know Vim |
+| Adjusting the name of the initial branch | What `git init` calls the first branch | *Override the default branch name* and type `main` |
+| Adjusting your PATH environment | Where you can type `git` | *Git from the command line and also from 3rd-party software* (the recommended one) |
+| Choosing the SSH executable | Which SSH program Git uses | Use bundled OpenSSH |
+| Choosing HTTPS transport backend | How Git checks secure websites | Either is fine; the default is fine |
+| Configuring the line ending conversions | `core.autocrlf` (explained below) | *Checkout Windows-style, commit Unix-style line endings* |
+| Configuring the terminal emulator | The window Git Bash runs in | Use MinTTY |
+| Default behavior of git pull | What `git pull` does when branches differ (line 3) | The default |
+| Choose a credential helper | Whether to remember passwords and tokens | Git Credential Manager |
+
+When it finishes, open **Git Bash** from the Start menu and check `git --version`.
+
+<Callout kind="tip" title="Which terminal on Windows?">
+Use <b>Git Bash</b> while you learn, because everything in this course is shown in a Bash-style terminal. The <code>git</code> commands themselves work the same in PowerShell and Command Prompt, and VS Code's built-in terminal can run Git Bash too. Station 3 lists the few differences.
+</Callout>
+
+### macOS: Apple's tools or Homebrew
+
+On a Mac, typing `git --version` in Terminal for the first time usually opens a window offering to install the **Command Line Developer Tools**. Click *Install*, wait a few minutes, and Git is ready. You can also start that install yourself:
+
+```console
+$ xcode-select --install
+```
+
+Apple's Git is reliable but usually a little behind the newest release. If you use **Homebrew** (a popular package manager for macOS, from brew.sh), you can install the latest Git and keep it up to date:
+
+```console
+$ brew install git
+$ brew upgrade git
+```
+
+Open a new Terminal window afterwards so it finds Homebrew's `git` first, then check `git --version` again.
+
+### Linux: your package manager
+
+Every Linux distribution ships Git. Use its package manager:
+
+```console
+# Debian, Ubuntu, Linux Mint
+$ sudo apt update
+$ sudo apt install git
+
+# Fedora, Red Hat, Rocky, Alma
+$ sudo dnf install git
+
+# Arch, Manjaro
+$ sudo pacman -S git
+```
+
+Ubuntu's version can lag behind. The Git team publishes a package archive with the newest stable Git; add it with `sudo add-apt-repository ppa:git-core/ppa`, then run the `apt` commands again.
+
+### Check the version
+
+Here's the check on the computer that runs this course's sessions:
+
+```console run setup=a2-fresh
+$ git --version
+git version 2.43.0
+```
+
+Anything from 2.40 up works for this course. Newer is better: each release fixes bugs and adds conveniences. When a lesson uses something from a newer release, it says so, for example "Git 2.45 and later".
+
+<Callout kind="note" title="If the version doesn't change after an upgrade">
+You may have two copies of Git, and your terminal finds the old one first. Close every terminal and open a new one. On a Mac, <code>which git</code> shows which copy you're running (<code>/opt/homebrew/bin/git</code> is Homebrew's, <code>/usr/bin/git</code> is Apple's).
+</Callout>
+
+## git config: where settings live
+
+Git's settings are lines in plain text files, and `git config` reads and writes them for you. There are three levels:
+
+| Level | Flag | File | Applies to |
+| --- | --- | --- | --- |
+| System | `--system` | `/etc/gitconfig` (Windows: inside the Git install folder) | Every user of the computer; installers write here, and changing it needs administrator rights |
+| Global | `--global` | `~/.gitconfig` in your home folder | You, in every repository |
+| Local | `--local` | `.git/config` inside one repository | That repository only |
+
+Git reads all three, in that order. If a setting appears more than once, the **last one read wins**, so a local setting beats a global one, and a global one beats a system one. Nearly everything you set yourself goes in `--global`.
+
+The sessions on this page start on a computer where nobody has set anything up yet, as yours will be.
+
+## Tell Git who you are
+
+Every commit records an author name and email. Git refuses to commit until it knows them. On a fresh install, the first `git commit` ends with this message:
+
+```console
+Author identity unknown
+
+*** Please tell me who you are.
+
+Run
+
+  git config --global user.email "you@example.com"
+  git config --global user.name "Your Name"
+
+to set your account's default identity.
+Omit --global to set the identity only in this repository.
+```
+
+So set them once, at the global level:
+
+```console run
+$ git config --global user.name "Mitu Akter"
+$ git config --global user.email "mitu@example.com"
+$ git config --global user.name
+Mitu Akter
+$ cat ~/.gitconfig
+[user]
+	name = Mitu Akter
+	email = mitu@example.com
+```
+
+With a value, `git config` **sets** a setting. Without a value, it **prints** it. And the file is just text: `[user]` is a section, and `name` and `email` are keys in it, so the full setting names are `user.name` and `user.email`.
+
+- **Your name** can be anything; use the name you want people to see on your work.
+- **Your email** should be one that your GitHub account knows (line 3). That's how GitHub links your commits to your profile. If you don't want your real email in public history, GitHub gives you a private address in **Settings > Emails**, of the form `ID+username@users.noreply.github.com`, which you can use here instead.
+
+<Callout kind="warn" title="This is not a login">
+<code>user.name</code> and <code>user.email</code> only label your commits. They are not a username or password, and Git never checks them. Signing in to GitHub is a separate step (line 3, station 1).
+</Callout>
+
+## Name your first branch: init.defaultBranch
+
+When you run `git init`, Git makes a first branch. Older versions of Git called it `master`; GitHub, GitLab and most projects now use `main`. Git 2.43 still defaults to `master` and tells you so, at length:
+
+```console run
+$ git init demo
+hint: Using 'master' as the name for the initial branch. This default branch name
+hint: is subject to change. To configure the initial branch name to use in all
+hint: of your new repositories, which will suppress this warning, call:
+hint:
+hint: 	git config --global init.defaultBranch <name>
+hint:
+hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+hint: 'development'. The just-created branch can be renamed via this command:
+hint:
+hint: 	git branch -m <name>
+Initialized empty Git repository in /home/mitu/demo/.git/
+```
+
+Take its advice:
+
+```console run
+$ git config --global init.defaultBranch main
+$ git init notes
+Initialized empty Git repository in /home/mitu/notes/.git/
+$ cd notes
+$ git status
+On branch main
+
+No commits yet
+
+nothing to commit (create/copy files and use "git add" to track)
+```
+
+No hint, and the first branch is `main`. This setting only affects new repositories. To rename the branch in a repository you already made, use `git branch -m main` inside it (line 2, station 4).
+
+## Choose your editor: core.editor
+
+Sometimes Git opens a text editor: when you run `git commit` without `-m`, during an interactive rebase, or when a merge needs a message. Unless you say otherwise, it opens **Vim**, which confuses almost every beginner. (If you're ever stuck in Vim: press <kbd>Esc</kbd>, type `:wq` and press <kbd>Enter</kbd> to save and quit, or `:q!` to quit without saving.)
+
+Pick an editor you know with `core.editor`:
+
+| Editor | Command |
+| --- | --- |
+| Visual Studio Code | `git config --global core.editor "code --wait"` |
+| Nano (simple, in the terminal) | `git config --global core.editor "nano"` |
+| Notepad++ (Windows) | `git config --global core.editor "'C:/Program Files/Notepad++/notepad++.exe' -multiInst -notabbar -nosession -noPlugin"` |
+| Sublime Text | `git config --global core.editor "subl -n -w"` |
+| Vim (the default) | `git config --global core.editor "vim"` |
+
+The extra flags all do one job: they make the editor open a fresh window and **wait** until you close it. Git waits for the editor to exit before it reads your message, so an editor that returns at once would leave Git with an empty message, and Git would cancel the commit.
+
+For VS Code, the `code` command must work in your terminal. On Windows and Linux the installer adds it; on a Mac, open VS Code, press <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> and run *Shell Command: Install 'code' command in PATH*.
+
+```console run
+$ git config --global core.editor "nano"
+$ git config --global core.editor
+nano
+```
+
+Now `git config --global --edit` opens your whole global settings file in that editor, which is handy for reading or tidying it.
+
+<Callout kind="note">
+Git also respects the <code>GIT_EDITOR</code>, <code>VISUAL</code> and <code>EDITOR</code> environment variables. <code>GIT_EDITOR</code> beats <code>core.editor</code>, which beats the other two. If Git keeps opening an editor you didn't choose, one of those variables is probably set.
+</Callout>
+
+## Line endings: core.autocrlf and .gitattributes
+
+Text files mark the end of each line with invisible characters. Windows uses two, carriage return and line feed (**CRLF**, written `\r\n`). macOS and Linux use one, line feed (**LF**, `\n`). If Mitu on Windows and Sam on a Mac edit the same file, every line can look changed to Git even though nobody changed a word. That makes diffs useless and causes needless conflicts.
+
+<Fig name="a2-eol" caption="With <code>core.autocrlf</code> set, Git stores LF line endings inside the repository and gives Windows users CRLF in their working folder." />
+
+The usual fix is to store **LF inside the repository** and convert only in your working folder where needed. The setting `core.autocrlf` does that per computer:
+
+| Value | On `git add` | On checkout | Use on |
+| --- | --- | --- | --- |
+| `true` | CRLF becomes LF | LF becomes CRLF | Windows (the installer's recommended choice sets this) |
+| `input` | CRLF becomes LF | Nothing changes | macOS and Linux, if you want protection from stray CRLFs |
+| `false` | Nothing | Nothing | When a `.gitattributes` file handles it (below), or you know you want no conversion |
+
+```console run
+$ git config --global core.autocrlf input
+```
+
+A per-computer setting depends on everyone setting it right. A better way travels **with the repository**: a file called `.gitattributes` in the top folder. Its rules override everyone's `core.autocrlf` for the files they match:
+
+```console run
+$ cat > .gitattributes <<'EOF'
+# Let Git decide which files are text, and store them with LF
+* text=auto
+# Shell scripts must keep LF, even on Windows
+*.sh text eol=lf
+# Windows batch files need CRLF
+*.bat text eol=crlf
+# Never touch these: they are not text
+*.png binary
+EOF
+$ printf 'first line\r\nsecond line\r\n' > windows-notes.txt
+$ git add .gitattributes windows-notes.txt
+warning: in the working copy of 'windows-notes.txt', CRLF will be replaced by LF the next time Git touches it
+$ git ls-files --eol
+i/lf    w/lf    attr/text=auto        	.gitattributes
+i/lf    w/crlf  attr/text=auto        	windows-notes.txt
+```
+
+The file `windows-notes.txt` was written with CRLF endings, as a Windows editor would. Git's warning says what it does about that: the staged copy uses LF. `git ls-files --eol` proves it: `i/lf` means the copy in Git's index (what will be committed) has LF, while `w/crlf` means the file in your folder still has CRLF. The last column shows which `.gitattributes` rule applied.
+
+If you add a `.gitattributes` file to a repository that already has commits, run `git add --renormalize .` once and commit, so the files already stored get fixed too.
+
+<Callout kind="tip" title="Seeing CRLF warnings on Windows?">
+The warning <code>LF will be replaced by CRLF the next time Git touches it</code> is normal on Windows with <code>core.autocrlf true</code>. It's telling you about the conversion, not about a problem.
+</Callout>
+
+## The three levels in action
+
+Mitu wants to use a school email address in one repository, the `notes` one, and keep the personal address everywhere else. That's exactly what `--local` is for. Inside a repository, `--local` is also the default when you give no level:
+
+```console run
+$ git config --local user.email "mitu@school.example.edu"
+$ git config user.email
+mitu@school.example.edu
+$ git config --global user.email
+mitu@example.com
+```
+
+Both settings exist, and inside this repository the local one wins. To see every setting Git is using, and which file each came from, add `--show-origin` (and, in Git 2.26 and later, `--show-scope`):
+
+```console run
+$ git config --list --show-origin
+file:/home/mitu/.gitconfig	user.name=Mitu Akter
+file:/home/mitu/.gitconfig	user.email=mitu@example.com
+file:/home/mitu/.gitconfig	init.defaultbranch=main
+file:/home/mitu/.gitconfig	core.editor=nano
+file:/home/mitu/.gitconfig	core.autocrlf=input
+file:.git/config	core.repositoryformatversion=0
+file:.git/config	core.filemode=true
+file:.git/config	core.bare=false
+file:.git/config	core.logallrefupdates=true
+file:.git/config	user.email=mitu@school.example.edu
+$ git config --show-origin --show-scope user.email
+local	file:.git/config	mitu@school.example.edu
+```
+
+Global lines come first, then local ones; when Git looks up `user.email` it keeps the last value it read, the local one. The `core.*` lines in `.git/config` were written by `git init` and describe the repository itself; leave them alone. Notice that Git prints setting names in lower case (`init.defaultbranch`): names are not case-sensitive, but values are.
+
+There's no system-level line here because nobody has set any on this computer. On Windows, `git config --list --show-origin` usually starts with lines from the system file that the installer wrote, such as `credential.helper=manager` (Git Credential Manager). Changing the system file needs administrator rights, for example `sudo git config --system ...` on Linux.
+
+To remove a setting, use `--unset`:
+
+```console run
+$ git config --local --unset user.email
+$ git config user.email
+mitu@example.com
+```
+
+With the local value gone, the global one shows through again.
+
+## Getting help
+
+Git has built-in help for every command. Three ways to ask:
+
+| Command | Shows |
+| --- | --- |
+| `git <command> -h` | A short summary of the command's options, right in the terminal |
+| `git help <command>` | The full manual page (on Windows it opens in your browser) |
+| `git help -g` | A list of Git's guides, such as `everyday`, `glossary` and `tutorial` |
+
+```console run show=6
+$ git add -h
+usage: git add [<options>] [--] <pathspec>...
+
+    -n, --[no-]dry-run    dry run
+    -v, --[no-]verbose    be verbose
+
+    -i, --[no-]interactive
+...
+$ git help -g
+The Git concept guides are:
+   core-tutorial    A Git core tutorial for developers
+   credentials      Providing usernames and passwords to Git
+   cvs-migration    Git for CVS users
+   diffcore         Tweaking diff output
+   everyday         A useful minimum set of commands for Everyday Git
+...
+```
+
+`git help config` opens the manual for `git config`, which lists every setting Git understands. In a manual page in the terminal, press <kbd>Space</kbd> for the next page, <kbd>/</kbd> to search and <kbd>q</kbd> to quit. The same manuals are online at git-scm.com/docs, and the free book *Pro Git* is there too.
+
+## Your global settings so far
+
+```console run
+$ cat ~/.gitconfig
+[user]
+	name = Mitu Akter
+	email = mitu@example.com
+[init]
+	defaultBranch = main
+[core]
+	editor = nano
+	autocrlf = input
+```
+
+That short file is a complete, sensible setup. Copy it to a new computer and you're ready to work.
+
+## Try it
+
+The playground models `git config` with a single set of settings: it accepts `--global` and `--local` but doesn't keep them apart. Use it to practise the commands and see how settings change what happens.
+
+<Lab title="A fresh computer"
+  setup={['mkdir projects']}
+  intro="Nothing is set up yet. Try: git config --global user.name 'Your Name', git config user.name, git config --global init.defaultBranch trunk, then cd projects, git init, git status." />
+
+## Challenges
+
+<Lab id="a2-1" title="Tell Git who you are"
+  ask="Set your name to <b>Mitu Akter</b> and your email to <b>mitu@example.com</b> at the global level. Then make the folder <code>diary</code> a repository and commit a file in it, so the commit carries your name."
+  setup={['mkdir diary']}
+  goal={[
+    ['user.name is Mitu Akter', 'g.config("user.name") === "Mitu Akter"'],
+    ['user.email is mitu@example.com', 'g.config("user.email") === "mitu@example.com"'],
+    ['diary has a commit', 'g.inited() && g.count("main") === 1'],
+    ['The commit\'s author is Mitu Akter', 'g.id("main") !== null && g.world.commits[g.id("main")].author === "Mitu Akter"'],
+  ]}
+  hint="git config --global user.name 'Mitu Akter' and the same for user.email. Then cd diary, git init, make a file with echo, git add it and git commit -m."
+  solution={['git config --global user.name "Mitu Akter"', 'git config --global user.email "mitu@example.com"', 'cd diary', 'git init', 'echo "Dear diary" > day1.txt', 'git add day1.txt', 'git commit -m "First entry"']} />
+
+<Lab id="a2-2" title="Choose the first branch's name"
+  ask="Your team calls its first branch <b>trunk</b>. Set that as the default for new repositories, then make the folder <code>shop</code> a repository and commit a <code>README.md</code> in it. The commit should be on <b>trunk</b>."
+  setup={['mkdir shop']}
+  goal={[
+    ['init.defaultBranch is trunk', 'g.config("init.defaultBranch") === "trunk"'],
+    ['shop is a repository', 'g.inited()'],
+    ['You are on a branch called trunk', 'g.head() === "trunk"'],
+    ['trunk has a commit with README.md', 'g.file("README.md", "trunk") !== null'],
+  ]}
+  hint="The setting must come before git init: git config --global init.defaultBranch trunk. Then cd shop, git init, and commit a README.md."
+  solution={['git config --global init.defaultBranch trunk', 'cd shop', 'git init', 'echo "# Shop" > README.md', 'git add README.md', 'git commit -m "Start shop"']} />
+
+<Lab id="a2-3" title="A different email for one repository"
+  ask="This repository is Mitu's school project. Your global email is personal. Set this repository's own <code>user.email</code> to <b>mitu@school.example.edu</b> (use <code>--local</code>), then commit the change to <code>essay.md</code> with the message <b>Add conclusion</b>."
+  setup={['git config --global user.name "Mitu Akter"', 'git config --global user.email "mitu@example.com"', 'git init', 'echo "# Essay" > essay.md', 'git add essay.md', 'git commit -m "Start essay"', 'echo "In conclusion, Git is useful." >> essay.md']}
+  goal={[
+    ['user.email is mitu@school.example.edu here', 'g.config("user.email") === "mitu@school.example.edu"'],
+    ['main has 2 commits', 'g.count("main") === 2'],
+    ['The new commit is Add conclusion', 'g.msg("main") === "Add conclusion"'],
+    ['Nothing is left uncommitted', 'g.clean()'],
+  ]}
+  hint="git config --local user.email 'mitu@school.example.edu', then git commit -am 'Add conclusion'."
+  solution={['git config --local user.email "mitu@school.example.edu"', 'git commit -am "Add conclusion"']} />
+
+## When things go wrong
+
+- **`git: command not found` (or `'git' is not recognized`)**: Git isn't installed, or your terminal was open before you installed it. Open a new terminal. On Windows, make sure you chose the PATH option that lets you use Git from the command line, or use Git Bash.
+- **Your commits show the wrong name or email**: check with `git config user.email` *inside* the repository; a local setting may be overriding your global one. `git config --show-origin user.email` tells you which file it came from. To fix the last commit's author, see line 4, station 2 (`git commit --amend --reset-author`).
+- **GitHub doesn't link your commits to your profile**: the email in your commits isn't one of the addresses in your GitHub account's **Settings > Emails**. Add it there, or change `user.email`.
+- **A commit opens an editor and nothing happens**: Git is waiting for you to close the editor. With VS Code, close the message tab. If no window appears, `core.editor` may be missing `--wait`, or the editor's command isn't on your PATH.
+- **Every line of a file shows as changed**: line endings. Check `git config core.autocrlf` and add a `.gitattributes` with `* text=auto`.
+
+## Quiz
+
+<Quiz q={[
+  {q: 'You set user.email with --global, and later run git config user.email "x@school.edu" inside one repository. Which email do commits in that repository use?', o: ['The global one, because global always wins', 'Both, one per line', 'x@school.edu, because the local setting is read last and wins', 'Neither: Git asks every time'], a: 2, w: 'Inside a repository, git config with no level writes to --local, and the closest level wins.'},
+  {q: 'What does git config --global init.defaultBranch main change?', o: ['The name of the first branch in repositories you create from now on', 'Every existing repository\'s branch name', 'The branch on GitHub', 'Nothing until you restart'], a: 0, w: 'It only affects new repositories. Rename an existing branch with git branch -m main.'},
+  {q: 'Why does VS Code need code --wait as its core.editor?', o: ['To start faster', 'So that Git waits until you close the message before it reads it', 'To open in dark mode', 'Because VS Code cannot edit text files otherwise'], a: 1, w: 'Git reads the message when the editor exits. Without --wait, VS Code returns at once and Git sees an empty message.'},
+  {q: 'Which file contains your global settings?', o: ['.git/config', '/etc/gitconfig', '.gitattributes', '~/.gitconfig in your home folder'], a: 3, w: '.git/config is local (one repository), /etc/gitconfig is system-wide, and .gitattributes holds rules for files, not your settings.'},
+  {q: 'What is the most reliable way to stop line-ending noise for everyone on a project?', o: ['Ask everyone to use the same editor', 'Commit a .gitattributes file with * text=auto', 'Set core.autocrlf false on your own computer', 'Only use Windows'], a: 1, w: '.gitattributes travels with the repository and overrides each person\'s core.autocrlf for the files it matches.'},
+]} />
+
+## Exercises
+
+<details>
+<summary>1. Read your own settings</summary>
+
+On your computer, run `git config --list --show-origin`. Find the lines for `user.name`, `user.email` and `init.defaultbranch`, and say which file each comes from. Are there any lines from a system file?
+
+Answer: after this lesson's setup, all three come from your global file (`~/.gitconfig`, or `C:/Users/you/.gitconfig` on Windows). On Windows you'll usually also see system lines from the installer, such as `credential.helper=manager`, `core.autocrlf=true` and `init.defaultbranch=main` if you chose those pages' options. On macOS with Apple's Git you may see a system line `credential.helper=osxkeychain`.
+</details>
+
+<details>
+<summary>2. Predict the winner</summary>
+
+Your system file says `core.editor=vim`, your global file says `core.editor=nano`, and the repository you're in has no `core.editor`. Which editor opens for `git commit`? And what if the environment variable `GIT_EDITOR` is set to `code --wait`?
+
+Answer: without the variable, **nano**: the global file is read after the system file, so it wins. With `GIT_EDITOR` set, **VS Code**: the environment variable beats every config file.
+</details>
+
+<details>
+<summary>3. Fix a file with Windows line endings</summary>
+
+A repository with no `.gitattributes` has a file `notes.txt` committed with CRLF endings, and Sam on a Mac sees `^M` at the end of every line. Write the commands that make the repository store LF from now on.
+
+Answer:
+
+```console
+$ echo "* text=auto" > .gitattributes
+$ git add .gitattributes
+$ git add --renormalize .
+$ git commit -m "Normalise line endings"
+```
+
+`--renormalize` re-stages every tracked file through the new rules, so `notes.txt` is stored with LF in the new commit.
+</details>
+
+## Build: a Git installation set up with sensible defaults
+
+Do this on your own computer:
+
+1. Install Git for your system (Git for Windows, the Command Line Developer Tools or Homebrew on macOS, or your Linux package manager).
+2. Open a terminal (Git Bash on Windows) and check `git --version`.
+3. Set your identity: `git config --global user.name "Your Name"` and `git config --global user.email "you@example.com"` (use an email your GitHub account knows, or its private no-reply address).
+4. Set the first branch's name: `git config --global init.defaultBranch main`.
+5. Choose your editor, for example `git config --global core.editor "code --wait"`, and test it with `git config --global --edit`: your settings file should open, and the terminal should wait until you close it.
+6. Set line endings: `git config --global core.autocrlf true` on Windows, or `input` on macOS and Linux.
+7. Run `git config --list --show-origin` and check that every setting you made comes from your global file.
+8. Make a test repository (`git init test`), commit a file in it, and run `git log` to see your name and email on the commit. Then delete the `test` folder.
+
+| Command | What it does |
+| --- | --- |
+| `git --version` | Show which Git you have |
+| `git config --global <key> "<value>"` | Set a setting for you, in every repository |
+| `git config --local <key> "<value>"` | Set a setting for this repository only |
+| `git config <key>` | Print the value Git will use here |
+| `git config --list --show-origin` | Every setting, and the file it came from |
+| `git config --unset <key>` | Remove a setting (add a level, like `--local`) |
+| `git config --global --edit` | Open your global settings file in your editor |
+| `git ls-files --eol` | Show each file's line endings in Git and in your folder |
+| `git <command> -h` / `git help <command>` | Short usage / the full manual |
