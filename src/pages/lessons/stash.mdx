@@ -1,0 +1,622 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Stash: putting work aside"
+line: b
+module: b5
+meta: "about 40 minutes · real Git sessions · 1 playground · 4 challenges · 5-question quiz · 3 exercises"
+lede: "You're half-way through something and an urgent job turns up. git stash takes your unfinished changes off the working tree, keeps them safe, and gives them back when you're ready. Learn to push, list, show, apply and pop stashes, handle a stash that conflicts, and know when a plain commit is the better tool."
+---
+import Fig from '../../components/Fig.astro';
+import Lab from '../../components/Lab.astro';
+import Quiz from '../../components/Quiz.astro';
+import Callout from '../../components/Callout.astro';
+
+## The picture
+
+<Fig name="b5-stash" caption="1: <code>git stash push -u</code> saves your changes as a special commit hanging off the current commit, and cleans the folder. 2: you can switch branches and commit freely; the stash waits. 3: <code>git stash pop</code> puts the changes back in the folder and removes the stash entry." />
+
+Three ideas carry this lesson:
+
+1. **A stash is a shelf for unfinished changes.** It takes what you haven't committed out of your working tree (and staging area), stores it inside the repository, and leaves the folder clean, as if you had just checked out your last commit.
+2. **Stashes are a stack.** The newest is `stash@{0}`, the one before is `stash@{1}`, and so on. You can keep several, look inside each, and bring back any of them, onto any branch.
+3. **Stash is for minutes, not weeks.** A stash has no branch, isn't pushed to GitHub and is easy to forget. For anything longer, a work-in-progress commit on a branch is safer.
+
+## Why stash exists
+
+Mitu's timetable app has a branch, `feature/friday`. Thursday is committed; Friday is half-written, and there's a new stylesheet that isn't finished either. Then Sam messages: *the timetable on `main` says Monday is Maths, but it's Biology now. Can you fix it before class?*
+
+```console run setup=b5-timetable
+$ git status
+On branch feature/friday
+Changes not staged for commit:
+  (use "git add <file>..." to update what will be committed)
+  (use "git restore <file>..." to discard changes in working directory)
+	modified:   week.txt
+
+Untracked files:
+  (use "git add <file>..." to include in what will be committed)
+	colours.css
+
+no changes added to commit (use "git add" and/or "git commit -a")
+$ git switch main
+error: Your local changes to the following files would be overwritten by checkout:
+	week.txt
+Please commit your changes or stash them before you switch branches.
+Aborting
+```
+
+Git refuses to switch. `main` has a different `week.txt`, and switching would overwrite Mitu's unsaved Friday line (station 1 explained this check). Git even suggests the two ways out: **commit** the half-done work, or **stash** it. The work isn't ready to be a commit, so: stash.
+
+## git stash: put it aside
+
+```console run
+$ git stash
+Saved working directory and index state WIP on feature/friday: c4436e4 Add Thursday
+$ git status
+On branch feature/friday
+Untracked files:
+  (use "git add <file>..." to include in what will be committed)
+	colours.css
+
+nothing added to commit but untracked files present (use "git add" to track)
+```
+
+`git stash` (short for `git stash push`) saved two things, the **working directory** (your edits to tracked files) and the **index** (anything staged), then reset both to match the last commit, `Add Thursday`. `WIP on feature/friday` is the stash's automatic description: work in progress, on that branch, at that commit.
+
+But look: `colours.css` is still there. **By default, stash leaves untracked files alone.** Git never touches a file it doesn't track unless you ask. Here that's mostly harmless, since the new file wouldn't block switching, but it's a trap: the file would come with you to `main`, and you might commit it there by accident.
+
+Put the changes back and stash again properly:
+
+```console run
+$ git stash pop
+On branch feature/friday
+Changes not staged for commit:
+  (use "git add <file>..." to update what will be committed)
+  (use "git restore <file>..." to discard changes in working directory)
+	modified:   week.txt
+
+Untracked files:
+  (use "git add <file>..." to include in what will be committed)
+	colours.css
+
+no changes added to commit (use "git add" and/or "git commit -a")
+Dropped refs/stash@{0} (c10dd81951d2fd027e5d6a4321a5189b6f6e50f6)
+$ git stash push -u -m "Friday half done"
+Saved working directory and index state On feature/friday: Friday half done
+$ git status
+On branch feature/friday
+nothing to commit, working tree clean
+```
+
+Two options make a much better stash:
+
+| Option | Long form | What it does |
+| --- | --- | --- |
+| `-u` | `--include-untracked` | Also stash untracked files (and remove them from the folder) |
+| `-m "..."` | `--message` | Describe the stash, so you can tell stashes apart later |
+| `-a` | `--all` | Also stash *ignored* files (rarely wanted: build output, `node_modules`...) |
+
+`nothing to commit, working tree clean`. Now Mitu can go anywhere.
+
+<Callout kind="tip" title="git stash save is the old spelling">
+You'll see <code>git stash save "message"</code> in older guides. It still works but is deprecated: use <code>git stash push -m "message"</code>, which can also stash just some files (later in this lesson).
+</Callout>
+
+## Do the urgent job, then come back
+
+```console run
+$ git switch main
+Switched to branch 'main'
+$ sed -i 's/Monday: Maths/Monday: Biology/' week.txt
+$ git commit -am "Fix Monday's first lesson"
+[main c8bf3b6] Fix Monday's first lesson
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+$ git switch feature/friday
+Switched to branch 'feature/friday'
+$ git stash list
+stash@{0}: On feature/friday: Friday half done
+```
+
+The fix is on `main`. Back on `feature/friday`, the stash is waiting. Before bringing it back, you can look inside.
+
+## See what's in a stash: list and show
+
+`git stash list` shows every stash, newest first. `git stash show` shows which files a stash changed, and `-p` (patch) shows the changes themselves:
+
+```console run
+$ git stash show
+ week.txt | 1 +
+ 1 file changed, 1 insertion(+)
+$ git stash show -p
+diff --git a/week.txt b/week.txt
+index 034cce4..806a580 100644
+--- a/week.txt
++++ b/week.txt
+@@ -2,3 +2,4 @@ Monday: Maths
+ Tuesday: Physics
+ Wednesday: English
+ Thursday: Art
++Friday: Music
+$ git stash show -u --stat
+ colours.css | 1 +
+ week.txt    | 1 +
+ 2 files changed, 2 insertions(+)
+```
+
+`git stash show` leaves out the untracked files by default; `-u` includes them (Git 2.32 and later). Without a name, these commands look at the newest stash, `stash@{0}`. Give a name to look at another: `git stash show -p stash@{1}`.
+
+## Bring it back: pop
+
+```console run
+$ git stash pop
+On branch feature/friday
+Changes not staged for commit:
+  (use "git add <file>..." to update what will be committed)
+  (use "git restore <file>..." to discard changes in working directory)
+	modified:   week.txt
+
+Untracked files:
+  (use "git add <file>..." to include in what will be committed)
+	colours.css
+
+no changes added to commit (use "git add" and/or "git commit -a")
+Dropped refs/stash@{0} (ed7e276fdc6c398c061a4fb34275e850e2f224b3)
+```
+
+`pop` did two things: it **applied** the stash (put the changes back) and then **dropped** it (deleted the stash entry). Everything is exactly as it was before the bug report, and the job is done. Mitu finishes Friday and commits:
+
+```console run
+$ git add week.txt colours.css
+$ git commit -m "Add Friday and a colour scheme"
+[feature/friday 9ca9730] Add Friday and a colour scheme
+ 2 files changed, 2 insertions(+)
+ create mode 100644 colours.css
+```
+
+<Callout kind="core">
+A stash really is a commit, or a few. <code>git stash</code> makes a commit for the working tree, whose parents are the commit you were on and another commit holding the staging area (and, with <code>-u</code>, a third for the untracked files). It's kept under the special name <code>refs/stash</code>, and the stash list is that name's reflog. That's why <code>Dropped</code> prints a full commit id: until Git cleans up, you could still get a dropped stash back with <code>git stash apply</code> and that id.
+</Callout>
+
+## apply vs pop, drop and clear
+
+`git stash apply` puts the changes back but **keeps** the stash entry. That's useful when you want the same changes in two places, or when you're not sure the changes will apply cleanly and want to keep a safe copy until you've checked.
+
+Mitu tries two colour schemes, stashing each:
+
+```console run
+$ echo "body { color: crimson; }" > colours.css
+$ git stash push -m "Red theme"
+Saved working directory and index state On feature/friday: Red theme
+$ echo "body { color: seagreen; }" > colours.css
+$ git stash push -m "Green theme"
+Saved working directory and index state On feature/friday: Green theme
+$ git stash list
+stash@{0}: On feature/friday: Green theme
+stash@{1}: On feature/friday: Red theme
+```
+
+The newest stash is always `stash@{0}`; older ones move down one each time you stash. Apply the red one, look, and check the list:
+
+```console run
+$ git stash apply stash@{1}
+On branch feature/friday
+Changes not staged for commit:
+  (use "git add <file>..." to update what will be committed)
+  (use "git restore <file>..." to discard changes in working directory)
+	modified:   colours.css
+
+no changes added to commit (use "git add" and/or "git commit -a")
+$ cat colours.css
+body { color: crimson; }
+$ git stash list
+stash@{0}: On feature/friday: Green theme
+stash@{1}: On feature/friday: Red theme
+```
+
+Both stashes are still there. Red is too loud. Mitu throws the applied change away, deletes the red stash with `drop`, and pops the green one:
+
+```console run
+$ git restore colours.css
+$ git stash drop stash@{1}
+Dropped stash@{1} (66bde1e584a8f99e19995cfe2236a3db8fc75728)
+$ git stash pop
+On branch feature/friday
+Changes not staged for commit:
+  (use "git add <file>..." to update what will be committed)
+  (use "git restore <file>..." to discard changes in working directory)
+	modified:   colours.css
+
+no changes added to commit (use "git add" and/or "git commit -a")
+Dropped refs/stash@{0} (ad264b12538f318b638ef16283a105d10e86bd55)
+$ git commit -am "Use a green colour scheme"
+[feature/friday 02920bd] Use a green colour scheme
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+$ git stash list
+```
+
+The list is empty. Here's the whole family:
+
+| Command | Puts changes back | Removes the entry |
+| --- | --- | --- |
+| `git stash pop [stash@{n}]` | yes | yes, if it applied without conflicts |
+| `git stash apply [stash@{n}]` | yes | no |
+| `git stash drop [stash@{n}]` | no | yes |
+| `git stash clear` | no | **all** of them, with no undo |
+
+<Callout kind="warn" title="Careful with clear and drop">
+<code>git stash clear</code> deletes every stash at once and doesn't ask. Dropped stashes aren't in any reflog, so getting one back means hunting for its commit id (<code>git fsck --unreachable</code> can list lost commits; line 4, station 4 shows the reflog and other rescue tools). Look with <code>git stash list</code> and <code>git stash show -p</code> before you drop.
+</Callout>
+
+## Staged changes: --index
+
+A stash remembers what was staged and what wasn't. But `pop` and `apply` don't restore that difference unless you ask: by default everything comes back **unstaged**. `--index` brings the staged part back staged:
+
+```console run
+$ echo "Updated every term." >> README.md
+$ git add README.md
+$ echo "Saturday: football" >> week.txt
+$ git status -s
+M  README.md
+ M week.txt
+$ git stash
+Saved working directory and index state WIP on feature/friday: 02920bd Use a green colour scheme
+$ git stash pop --index
+On branch feature/friday
+Changes to be committed:
+  (use "git restore --staged <file>..." to unstage)
+	modified:   README.md
+
+Changes not staged for commit:
+  (use "git add <file>..." to update what will be committed)
+  (use "git restore <file>..." to discard changes in working directory)
+	modified:   week.txt
+
+Dropped refs/stash@{0} (21dacc80cc44c5dbac4e33147c8b38a55ec14e5c)
+$ git status -s
+M  README.md
+ M week.txt
+```
+
+`M ` in the first column is staged; ` M` in the second is not. Without `--index`, both would have come back as ` M`. If you had carefully staged part of your work (station 5 of line 1), use `--index` to keep that work.
+
+## Stash only some files
+
+`git stash push` takes file names after `--`, and stashes only those, leaving everything else as it is:
+
+```console run
+$ git stash push -m "README wording" -- README.md
+Saved working directory and index state On feature/friday: README wording
+$ git status -s
+ M week.txt
+$ git stash list
+stash@{0}: On feature/friday: README wording
+```
+
+Only the README change went to the stash; the Saturday line is still in the folder. To choose individual changes inside files, `git stash push -p` (patch) asks about each piece in turn, like `git add -p` (line 1, station 5): answer `y` to stash a piece or `n` to keep it.
+
+A related option, `git stash push --keep-index` (`-k`), stashes everything but leaves what's staged in the folder too. It's handy for testing exactly what you're about to commit: stage the part you want, stash the rest with `-k`, run your tests, commit, then pop.
+
+Put the README stash back and commit both, so the next section starts clean:
+
+```console run
+$ git stash pop
+On branch feature/friday
+Changes not staged for commit:
+  (use "git add <file>..." to update what will be committed)
+  (use "git restore <file>..." to discard changes in working directory)
+	modified:   README.md
+	modified:   week.txt
+
+no changes added to commit (use "git add" and/or "git commit -a")
+Dropped refs/stash@{0} (41bbd1ee59456a7cc3a2fad23fc36f86c52cff3d)
+$ git commit -qam "Add Saturday and a note in the README"
+```
+
+## When a stash conflicts
+
+A stash remembers changes against the commit it was made on. If you pop it somewhere else, or the branch has moved since, Git has to merge the stashed changes into the files as they are now. Usually that just works. If the same lines changed in both, you get a **conflict**, exactly like a merge conflict (station 3).
+
+Mitu starts changing Tuesday to a lab session and stashes it. Meanwhile, `main` moves Physics to Wednesday, and Mitu merges `main` into the branch to stay up to date:
+
+```console run
+$ sed -i 's/Tuesday: Physics/Tuesday: Physics lab/' week.txt
+$ git stash push -m "Physics lab"
+Saved working directory and index state On feature/friday: Physics lab
+$ git switch main
+Switched to branch 'main'
+$ sed -i 's/Tuesday: Physics/Tuesday: Chemistry/' week.txt
+$ git commit -qam "Move Physics off Tuesday"
+$ git switch feature/friday
+Switched to branch 'feature/friday'
+$ git merge main -m "Merge main into feature/friday"
+Auto-merging week.txt
+Merge made by the 'ort' strategy.
+ week.txt | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+$ git stash pop
+Auto-merging week.txt
+CONFLICT (content): Merge conflict in week.txt
+On branch feature/friday
+Unmerged paths:
+  (use "git restore --staged <file>..." to unstage)
+  (use "git add <file>..." to mark resolution)
+	both modified:   week.txt
+
+no changes added to commit (use "git add" and/or "git commit -a")
+The stash entry is kept in case you need it again.
+```
+
+Two things to notice. Git marked the conflict in the file. And **the stash wasn't dropped**: `The stash entry is kept in case you need it again.` A `pop` only drops the stash when it applies cleanly, so nothing is lost even if you make a mess of the fix. Look at the file:
+
+```console run
+$ cat week.txt
+<<<<<<< Updated upstream
+Monday: Biology
+Tuesday: Chemistry
+=======
+Monday: Maths
+Tuesday: Physics lab
+>>>>>>> Stashed changes
+Wednesday: English
+Thursday: Art
+Friday: Music
+Saturday: football
+```
+
+`Updated upstream` is the file as it is on your branch now; `Stashed changes` is the stash's version. The conflict covers Monday too: the merge changed Monday (Sam's Biology fix came in from `main`) and the stash changed Tuesday, and Git treats changes to neighbouring lines as one place. Physics moved, so the lab makes no sense on Tuesday any more. Mitu keeps the branch's two lines, edits the file to remove the markers, marks it resolved, and drops the stash by hand:
+
+```console run
+$ sed -i '/^<<<<<<<\|^=======\|^>>>>>>>\|Monday: Maths\|Physics lab/d' week.txt
+$ cat week.txt
+Monday: Biology
+Tuesday: Chemistry
+Wednesday: English
+Thursday: Art
+Friday: Music
+Saturday: football
+$ git add week.txt
+$ git stash list
+stash@{0}: On feature/friday: Physics lab
+$ git stash drop
+Dropped refs/stash@{0} (895acc3a7e387cf957248949916bd436faebc012)
+$ git status
+On branch feature/friday
+nothing to commit, working tree clean
+```
+
+(The `sed` deletes the three marker lines and the stash's two lines; in real life you'd do this in your editor.) The file now matches the last commit again, so there's nothing left to commit. After a stash conflict:
+
+1. Fix the file and remove the markers.
+2. `git add` it, to mark it resolved. There's no `--continue`: a stash conflict isn't an operation in progress.
+3. `git stash drop` once you're happy, because `pop` kept the entry.
+
+If you'd rather give up and try again later, put the file back as it was before the pop with `git restore --staged --worktree week.txt` (or `git reset --hard`, if nothing else is uncommitted). The stash is still in the list.
+
+<Callout kind="tip" title="Avoid stash conflicts with stash branch">
+If a stash conflicts because the branch has moved on a lot, there's a cleaner way: give the stash its own branch, starting from the exact commit it was made on. Then it always applies cleanly. That's the next section.
+</Callout>
+
+## git stash branch: turn a stash into a branch
+
+`git stash branch NAME [stash]` makes a new branch at the commit where the stash was made, switches to it, applies the stash there, and drops it if that worked. Because the branch starts where the stash started, there can be no conflict.
+
+Mitu stashes an idea for a Sunday line, forgets about it, and comes back days later after `main` has changed a lot:
+
+```console run
+$ echo "Sunday: family lunch" >> week.txt
+$ git stash push -m "Sunday idea"
+Saved working directory and index state On feature/friday: Sunday idea
+$ git commit -q --allow-empty -m "Plan the next term"
+$ git stash branch feature/sunday
+Switched to a new branch 'feature/sunday'
+On branch feature/sunday
+Changes not staged for commit:
+  (use "git add <file>..." to update what will be committed)
+  (use "git restore <file>..." to discard changes in working directory)
+	modified:   week.txt
+
+no changes added to commit (use "git add" and/or "git commit -a")
+Dropped refs/stash@{0} (10ffae76ab8b32d323fb9768df34f1c62856f236)
+$ git log --oneline -2
+ad11186 (HEAD -> feature/sunday) Merge main into feature/friday
+d93338e (main) Move Physics off Tuesday
+```
+
+The new branch starts at the merge commit, where the stash was made, not at `Plan the next term`. The Sunday line is back in the folder, ready to commit on a branch of its own. That turns a forgotten stash into proper work with a name. (Mitu commits it there with `git commit -am "Add Sunday"`.)
+
+## When a commit is better than a stash
+
+Stash is quick, but it has weaknesses:
+
+- **It's easy to forget.** A stash doesn't appear in `git log` or on any branch. Months later, `git stash list` is full of `WIP on main` entries nobody understands.
+- **It's only on this computer.** Stashes are never pushed. If your laptop dies, they die with it.
+- **It isn't tied to a branch.** `pop` applies to whatever branch you're on, which may not be the one you meant.
+
+A **work-in-progress commit** has none of those problems. Commit the half-done work on your branch, with a message that says so:
+
+```console run
+$ git commit -qam "Add Sunday"
+$ git switch feature/friday
+Switched to branch 'feature/friday'
+$ echo "Friday: Music, then Drama" > friday.txt
+$ git add friday.txt
+$ git commit -m "WIP: Friday afternoon"
+[feature/friday 0bb5720] WIP: Friday afternoon
+ 1 file changed, 1 insertion(+)
+ create mode 100644 friday.txt
+```
+
+Now you can switch away, and even `git push` the branch to GitHub as a backup. When you come back, either keep working and fix the commit up with `git commit --amend` (line 4, station 2), or undo the commit but keep its changes in the folder:
+
+```console run
+$ git reset --soft HEAD~1
+$ git status -s
+A  friday.txt
+```
+
+`git reset --soft HEAD~1` moves the branch back one commit and leaves the changes staged, as if you'd never committed. (If you already pushed the WIP commit, prefer amending and `git push --force-with-lease` on your own branch, or squash it later with interactive rebase, station 7.)
+
+| Use stash when... | Use a WIP commit when... |
+| --- | --- |
+| The interruption takes minutes | You'll be away for hours or days |
+| You'll come back to the same branch soon | You want a backup on GitHub |
+| You want to move changes to another branch (stash, switch, pop) | Someone else might need to see the work |
+| You're testing something on a clean tree | The work belongs to a feature branch anyway |
+
+<Callout kind="gh">
+GitHub never sees your stashes: <code>git push</code> sends branches and tags, and the stash is neither. If you open a pull request as a draft (line 7, station 2), WIP commits on its branch are fine: you'll tidy them before the merge.
+</Callout>
+
+## Try it
+
+The timetable, on `feature/friday`, with a half-written Friday line and an untracked stylesheet, just as in the lesson. Stash with and without `-u`, switch to `main`, make a commit, come back, and try `list`, `show`, `apply`, `pop` and `drop`. The stash shows up in the file panel, not on the map.
+
+<Lab title="Half-done work on a feature branch"
+  setup={['git init', 'echo "Monday: Maths" > week.txt', 'echo "Tuesday: Physics" >> week.txt', 'git add week.txt', 'git commit -m "Start timetable"', 'git switch -c feature/friday', 'echo "Thursday: Art" >> week.txt', 'git commit -am "Add Thursday"', 'echo "Friday: Music" >> week.txt', 'echo "body { color: navy; }" > colours.css']}
+  intro="Try: git switch main (refused), git stash, git status (colours.css is still there), git stash pop, git stash push -u -m 'Friday half done', git stash list, git switch main ... then come back and git stash pop." />
+
+## Challenges
+
+<Lab id="b5-1" title="The urgent fix"
+  ask="You're on <b>feature/friday</b> with unfinished changes, and Git won't let you switch. Put them aside, switch to <b>main</b>, change <b>Maths</b> to <b>Biology</b> in <code>week.txt</code> and commit it with the message <b>Fix Monday</b>. Then go back to feature/friday and get your unfinished work back. Leave no stash behind."
+  setup={['git init', 'echo "Monday: Maths" > week.txt', 'echo "Tuesday: Physics" >> week.txt', 'git add week.txt', 'git commit -m "Start timetable"', 'git switch -c feature/friday', 'echo "Thursday: Art" >> week.txt', 'git commit -am "Add Thursday"', 'echo "Friday: Music" >> week.txt']}
+  goal={[
+    ['main has the fix, with the message Fix Monday', 'g.msg("main") === "Fix Monday" && g.file("week.txt", "main") === "Monday: Biology\\nTuesday: Physics"'],
+    ['You are back on feature/friday', 'g.head() === "feature/friday"'],
+    ['Your Friday line is back in week.txt, uncommitted', 'g.file("week.txt") === "Monday: Maths\\nTuesday: Physics\\nThursday: Art\\nFriday: Music" && g.msg("feature/friday") === "Add Thursday"'],
+    ['No stash is left', 'g.stashes() === 0'],
+  ]}
+  hint="git stash, git switch main, sed -i 's/Maths/Biology/' week.txt, git commit -am 'Fix Monday', git switch feature/friday, git stash pop."
+  solution={['git stash', 'git switch main', 'sed -i "s/Maths/Biology/" week.txt', 'git commit -am "Fix Monday"', 'git switch feature/friday', 'git stash pop']} />
+
+<Lab id="b5-2" title="Leave nothing behind"
+  ask="You have a changed <code>week.txt</code> and a brand-new, untracked <code>colours.css</code>. Stash <b>both</b> in one stash, so the folder is completely clean (no untracked files either)."
+  setup={['git init', 'echo "Monday: Maths" > week.txt', 'git add week.txt', 'git commit -m "Start timetable"', 'echo "Tuesday: Physics" >> week.txt', 'echo "body { color: navy; }" > colours.css']}
+  goal={[
+    ['The working tree is completely clean', 'g.clean()'],
+    ['colours.css is gone from the folder', 'g.file("colours.css") === null'],
+    ['There is exactly one stash', 'g.stashes() === 1'],
+  ]}
+  hint="Plain git stash leaves untracked files. Add -u (and a message with -m if you like)."
+  solution={['git stash push -u -m "Tuesday and colours"']} />
+
+<Lab id="b5-3" title="A stash that clashes"
+  ask="You stashed a change to Monday, then committed a different change to the same line. Pop the stash, resolve the conflict so that <code>week.txt</code> reads <code>Monday: Biology, Art</code> then <code>Tuesday: Physics</code>, mark it resolved, and make sure no stash is left."
+  setup={['git init', 'echo "Monday: Maths" > week.txt', 'echo "Tuesday: Physics" >> week.txt', 'git add week.txt', 'git commit -m "Start timetable"', 'sed -i "s/Maths/Maths, Art/" week.txt', 'git stash push -m "Add Art to Monday"', 'sed -i "s/Maths/Biology/" week.txt', 'git commit -am "Swap Maths for Biology"']}
+  goal={[
+    ['No conflicts are left', 'g.conflicts().length === 0'],
+    ['week.txt has the combined line', 'g.file("week.txt") === "Monday: Biology, Art\\nTuesday: Physics"'],
+    ['The stash entry is gone', 'g.stashes() === 0'],
+    ['The commit on main is unchanged', 'g.msg("main") === "Swap Maths for Biology"'],
+  ]}
+  hint="git stash pop stops with a conflict and keeps the stash. cat week.txt to see the markers, write the file you want (echo 'Monday: Biology, Art' > week.txt, then echo 'Tuesday: Physics' >> week.txt), git add week.txt, then git stash drop. (Show solution takes a shortcut that never stops at the conflict: it reads the stash with git stash show -p, writes the combined file straight away and drops the stash.)"
+  solution={['git stash show -p', 'echo "Monday: Biology, Art" > week.txt', 'echo "Tuesday: Physics" >> week.txt', 'git stash drop']} />
+
+<Lab id="b5-4" title="Give the stash a branch"
+  ask="An old stash holds an idea for an Art lesson. main has moved on since. Turn the stash into a new branch called <b>feature/art</b>, so the change is applied exactly where it was made, and the stash is used up."
+  setup={['git init', 'echo "Monday: Maths" > week.txt', 'echo "Tuesday: Physics" >> week.txt', 'git add week.txt', 'git commit -m "Start timetable"', 'sed -i "s/Maths/Maths, Art/" week.txt', 'git stash push -m "Add Art to Monday"', 'sed -i "s/Maths/Biology/" week.txt', 'git commit -am "Swap Maths for Biology"']}
+  goal={[
+    ['You are on feature/art', 'g.head() === "feature/art"'],
+    ['feature/art starts at the commit the stash was made on', 'g.msg("feature/art") === "Start timetable"'],
+    ['The stashed change is in the folder', 'g.file("week.txt") === "Monday: Maths, Art\\nTuesday: Physics"'],
+    ['The stash is used up', 'g.stashes() === 0'],
+  ]}
+  hint="git stash branch feature/art"
+  solution={['git stash branch feature/art']} />
+
+## When things go wrong
+
+- **"I stashed and my new file came with me to the other branch."** Plain `git stash` ignores untracked files. Use `git stash push -u`.
+- **"I popped on the wrong branch."** If it applied cleanly, stash again (`git stash push -u`), switch to the right branch, and pop there.
+- **"git stash pop gave a conflict."** Nothing is lost; the stash is still in the list. Resolve, `git add`, then `git stash drop`. Or undo the attempt with `git restore --staged --worktree FILE` and try `git stash branch` instead.
+- **"My staged changes came back unstaged."** Use `git stash pop --index` (or `apply --index`) to keep the staging.
+- **"I dropped the wrong stash."** `Dropped ... (FULL-ID)` printed the stash's commit id. `git stash apply FULL-ID` brings it back, as long as Git hasn't cleaned it up yet.
+- **"I have twelve stashes called WIP on main."** Look at each with `git stash show -p stash@{n}`, turn the ones worth keeping into branches with `git stash branch`, and drop the rest. Next time use `-m`.
+- **`No local changes to save`.** There was nothing to stash: your working tree already matched the last commit (and untracked files need `-u`).
+
+## Quiz
+
+<Quiz q={[
+  {q: 'You run git stash with a modified tracked file and a new untracked file. What is left in your folder?', o: ['Nothing: both are stashed', 'Both files, unchanged', 'The untracked file; the tracked file is back to its last committed version', 'The modified file; the untracked file is deleted'], a: 2, w: 'Plain git stash only takes changes to tracked files (and the staging area). Add -u to include untracked files.'},
+  {q: 'What is the difference between git stash pop and git stash apply?', o: ['pop applies the stash and then removes it from the list; apply keeps it', 'apply only works on the newest stash', 'pop includes untracked files, apply does not', 'There is none'], a: 0, w: 'apply leaves the entry so you can use it again or drop it later; pop drops it once it applied cleanly.'},
+  {q: 'git stash pop stops with a conflict. What happened to the stash entry?', o: ['It was dropped', 'It was turned into a branch', 'It was pushed to GitHub', 'It is kept, so you can drop it yourself after resolving'], a: 3, w: 'pop only drops the stash when it applies cleanly. After resolving and git add, run git stash drop.'},
+  {q: 'You have three stashes. Which name refers to the one you made first?', o: ['stash@{0}', 'stash@{2}', 'stash@{3}', 'stash@{first}'], a: 1, w: 'The newest is stash@{0}; each older one is one higher. With three, the oldest is stash@{2}.'},
+  {q: 'You will be away from a half-finished feature for a week and want a backup on GitHub. What should you do?', o: ['git stash push -m "feature"', 'git stash clear', 'Commit it on the feature branch (a WIP commit) and push the branch', 'Nothing: Git backs up the working tree automatically'], a: 2, w: 'Stashes are local only and easy to forget. A WIP commit on a branch can be pushed and tidied later.'},
+]} />
+
+## Exercises
+
+<details>
+<summary>1. Predict the list</summary>
+
+In a clean repository you run, in order: edit `a.txt`, `git stash push -m "one"`, edit `b.txt`, `git stash push -m "two"`, `git stash pop`, edit `c.txt`, `git stash push -m "three"`. What does `git stash list` show, and which changes are in your folder?
+
+Answer:
+
+```console
+stash@{0}: On main: three
+stash@{1}: On main: one
+```
+
+`pop` took `two` (the newest at that moment) and put the `b.txt` change back in the folder. Then `three` stashed both the `b.txt` and `c.txt` changes, because a stash takes everything that's changed. So the folder is clean, `three` holds the changes to `b.txt` and `c.txt`, and `one` holds `a.txt`.
+</details>
+
+<details>
+<summary>2. Move work to the right branch</summary>
+
+You've been editing for twenty minutes and realise you're on `main`, not on `feature/login`. Nothing is committed. How do you move the changes to `feature/login` (which already exists)?
+
+Answer:
+
+```console
+$ git stash push -u -m "login work"
+$ git switch feature/login
+$ git stash pop
+```
+
+If the branch doesn't exist yet, it's even simpler: `git switch -c feature/login` carries uncommitted changes with you (station 1), no stash needed.
+</details>
+
+<details>
+<summary>3. Test only what's staged</summary>
+
+You've staged half of your changes and want to run the tests on exactly that half before committing, then get the other half back. Which commands?
+
+Answer:
+
+```console
+$ git stash push --keep-index -m "the other half"
+$ # run your tests: the folder now has only the staged changes
+$ git commit -m "..."
+$ git stash pop
+```
+
+`--keep-index` stashes everything but leaves the staged changes in the folder (and still staged). After committing, `pop` brings back the rest. If the pop conflicts, it's because the stash also contains the staged half; resolve by keeping the committed version plus your other changes.
+</details>
+
+## Build: an urgent fix while work waits in the stash
+
+On your own computer, in any repository with a `main` branch (the timetable from the lesson, or your notes):
+
+1. Make a branch, `git switch -c feature/stash-practice`, and commit one change to a file that also exists on `main`.
+2. Without committing, change that file again and create a new file. Check with `git status`.
+3. Try `git switch main` and read Git's refusal.
+4. `git stash push -u -m "half-done practice"`. Check `git status` is clean and `git stash list` shows your message.
+5. `git switch main`, make a small fix, and commit it: this is the urgent job.
+6. `git switch feature/stash-practice`. Look inside with `git stash show -p -u` (Git 2.32 and later; without `-u` on older versions).
+7. `git stash pop`. Check both files are back with `git status`.
+8. Practise a conflict: stash a change to one line, commit a different change to the same line, `git stash pop`, resolve in your editor, `git add`, `git stash drop`.
+9. Finally, practise the alternative: commit half-done work as `WIP: ...`, switch away and back, then `git reset --soft HEAD~1` to carry on.
+
+| Command | What it does |
+| --- | --- |
+| `git stash` / `git stash push` | Stash changes to tracked files and the staging area |
+| `git stash push -u -m "msg"` | Also stash untracked files, with a description |
+| `git stash push -- FILE...` | Stash only these files |
+| `git stash list` | List stashes, newest (`stash@{0}`) first |
+| `git stash show [-p] [-u] [stash@{n}]` | Files changed (or the full diff) in a stash |
+| `git stash pop [--index] [stash@{n}]` | Apply a stash and drop it if it applied cleanly |
+| `git stash apply [--index] [stash@{n}]` | Apply a stash and keep it |
+| `git stash drop [stash@{n}]` | Delete one stash |
+| `git stash clear` | Delete all stashes (no undo) |
+| `git stash branch NAME [stash@{n}]` | Make a branch where the stash was made, apply it there, drop it |

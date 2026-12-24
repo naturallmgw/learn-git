@@ -1,0 +1,544 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Tags and releases"
+line: r
+module: r6
+meta: "about 45 minutes · real Git sessions · 1 playground · 4 challenges · 5-question quiz · 3 exercises"
+lede: "A tag is a name for one commit that never moves, like v1.0.0. Learn lightweight and annotated tags, how to push them, how to number versions so people know what changed, how git describe names any commit, and how to turn a tag into a GitHub Release with notes written for you. And why you should never move a tag once people have it."
+---
+import Fig from '../../components/Fig.astro';
+import Lab from '../../components/Lab.astro';
+import Quiz from '../../components/Quiz.astro';
+import Callout from '../../components/Callout.astro';
+
+## The picture
+
+<Fig name="r6-tags" caption="Mitu's game with three version tags. <code>main</code> has moved on two commits past <code>v1.0.0</code>, and a fix for 1.0 lives on its own branch, tagged <code>v1.0.1</code>. Tags stay where they were put; <code>git describe</code> names any commit by the nearest tag behind it." />
+
+Three ideas carry this lesson:
+
+1. **A tag is a fixed name for a commit.** A branch name moves forward with every commit; a tag stays put. That makes tags the right way to mark versions: `v1.0.0` means the same snapshot today and in five years.
+2. **Use annotated tags for releases.** A lightweight tag is just a name. An annotated tag (`git tag -a`) is a small object with its own author, date and message, and tools like `git describe` and `git push --follow-tags` treat it as a real release.
+3. **Tags are pushed on purpose, and never moved once published.** `git push` doesn't send tags; push them by name or with `--follow-tags`. If a tagged version is wrong, release a new version instead of moving the tag.
+
+## Lightweight and annotated tags
+
+Mitu's game, Star Dodger, has five commits on `main`, all pushed to `mitu/game`. Time to mark them.
+
+### Lightweight tags
+
+`git tag NAME` puts a **lightweight** tag on the current commit. It's nothing more than a name that points at a commit, like a branch that never moves:
+
+```console run setup=r6-game
+$ git log --oneline
+925161d Add start menu
+3a4118f Add score
+17d9486 Add enemies
+e0160fa Add the ship
+edd6d83 Start the game
+$ git tag try-menu
+$ git tag
+try-menu
+$ git show --no-patch try-menu
+commit 925161de1c0669c333a65f26545973cd49725f38
+Author: Mitu Akter <mitu@example.com>
+Date:   Thu Jan 1 09:11:00 2026 +0600
+
+    Add start menu
+```
+
+`git tag` with no name lists tags. `git show` on a lightweight tag shows just the commit: the tag has no information of its own. Lightweight tags are fine for private bookmarks ("the version I showed my teacher"), but not for releases.
+
+### Annotated tags
+
+`git tag -a NAME -m "message"` makes an **annotated** tag. Git stores a *tag object* with the name of whoever made it (the **tagger**), the date and a message, and the tag points at that object, which points at the commit:
+
+```console run
+$ git tag -a v1.0.0 -m "Version 1.0.0: the first full game"
+$ git show --no-patch v1.0.0
+tag v1.0.0
+Tagger: Mitu Akter <mitu@example.com>
+Date:   Thu Jan 1 09:19:00 2026 +0600
+
+Version 1.0.0: the first full game
+
+commit 925161de1c0669c333a65f26545973cd49725f38
+Author: Mitu Akter <mitu@example.com>
+Date:   Thu Jan 1 09:11:00 2026 +0600
+
+    Add start menu
+$ git cat-file -t try-menu
+commit
+$ git cat-file -t v1.0.0
+tag
+```
+
+`git show` now prints the tag first (tagger, date, message), then the commit. `git cat-file -t` asks Git what kind of object a name points at: a lightweight tag names a `commit` directly, an annotated tag names a `tag` object. Without `-m`, `git tag -a` opens your editor for the message, like `git commit`.
+
+| | Lightweight: `git tag NAME` | Annotated: `git tag -a NAME -m "msg"` |
+| --- | --- | --- |
+| What's stored | Only the name, pointing at a commit | A tag object: tagger, date, message |
+| `git show` shows | The commit | The tag's details, then the commit |
+| `git describe` uses it | Only with `--tags` | Yes |
+| `git push --follow-tags` sends it | No | Yes |
+| Use it for | Private, temporary bookmarks | Releases and anything you share |
+
+<Callout kind="core">
+A tag lives in <code>.git/refs/tags/</code>, next to the branches in <code>.git/refs/heads/</code>. The difference: Git moves a branch every time you commit on it, and never moves a tag unless you force it to. An annotated tag's object is stored with the commits, so it has its own id, which is why <code>git ls-remote</code> below shows two ids for it. Line 6 opens the object database.
+</Callout>
+
+<Callout kind="tip" title="Signed tags">
+<code>git tag -s v1.0.0 -m "..."</code> makes an annotated tag signed with your GPG or SSH key, so others can check that you really made it (<code>git tag -v v1.0.0</code>), and GitHub shows it as Verified. Line 9 sets up signing.
+</Callout>
+
+### Tagging an older commit, and listing tags
+
+Name a commit after the tag name to tag something in the past. Mitu shared a beta with friends back when the game had enemies but no score:
+
+```console run
+$ git tag -a v0.9.0 HEAD~2 -m "Version 0.9.0: beta for friends"
+$ git tag -n
+try-menu        Add start menu
+v0.9.0          Version 0.9.0: beta for friends
+v1.0.0          Version 1.0.0: the first full game
+$ git log --oneline --decorate
+925161d (HEAD -> main, tag: v1.0.0, tag: try-menu, origin/main) Add start menu
+3a4118f Add score
+17d9486 (tag: v0.9.0) Add enemies
+e0160fa Add the ship
+edd6d83 Start the game
+$ git tag -l "v*"
+v0.9.0
+v1.0.0
+```
+
+- `git tag -n` lists tags with the first line of their message (or, for a lightweight tag, of the commit's message).
+- `git log --decorate` shows `tag: ...` next to the commits.
+- `git tag -l "PATTERN"` (or `--list`) lists only matching tags; quote the pattern so your shell doesn't expand the `*`.
+
+A tag name can't contain spaces and can't be the same as another tag. Most projects use version numbers with a `v` in front, explained next.
+
+## Version numbers: semantic versioning
+
+<Fig name="r6-semver" caption="Each part of a semantic version answers one question for the people who use your project: will this break my code (MAJOR), is there something new (MINOR), or is it just a fix (PATCH)?" />
+
+**Semantic versioning** (semver) is the most common way to number releases. A version is three numbers, `MAJOR.MINOR.PATCH`, and which one you raise tells users what kind of change it is:
+
+| Change since the last release | Raise | From 2.4.1 to |
+| --- | --- | --- |
+| Bug fixes only, nothing else changes | PATCH | 2.4.2 |
+| New features, and everything that worked still works | MINOR (PATCH back to 0) | 2.5.0 |
+| Something that worked no longer does (a breaking change) | MAJOR (MINOR and PATCH back to 0) | 3.0.0 |
+
+A few more rules from the semver specification:
+
+- **0.y.z is for early development.** Before 1.0.0 anything may change at any time. Releasing 1.0.0 says "this is stable, and breaking changes will now raise the MAJOR number".
+- **Pre-releases** add a hyphen: `1.1.0-beta.1`, `2.0.0-rc.1`. They come *before* the plain version: `1.1.0-beta.1` is older than `1.1.0`.
+- **Build information** after a plus, as in `1.0.0+build.42`, is ignored when comparing versions.
+- **The `v`** in `v1.0.0` isn't part of semver; it's a naming habit for tags, and GitHub, package managers and most tools understand it.
+
+Numbers compare as numbers, so `v1.10.0` comes after `v1.9.0`. Plain `git tag` sorts names as text, which gets that wrong; ask for version order with `--sort=v:refname` (or `-v:refname` for newest first):
+
+```console run
+$ cd ~ && mkdir sorting && cd sorting && git init -q
+$ git commit -q --allow-empty -m "Demo"
+$ git tag v1.2.0 && git tag v1.10.0 && git tag v1.9.0
+$ git tag
+v1.10.0
+v1.2.0
+v1.9.0
+$ git tag --sort=v:refname
+v1.2.0
+v1.9.0
+v1.10.0
+$ cd ~/game
+```
+
+`git config --global tag.sort v:refname` makes version order the default for `git tag`.
+
+## Pushing tags
+
+Tags don't travel with a plain `git push`. Look at GitHub's tags with `git ls-remote --tags origin`, which asks GitHub directly:
+
+```console run
+$ git push
+Everything up-to-date
+$ git ls-remote --tags origin
+$ git push origin v1.0.0
+To https://github.com/mitu/game.git
+ * [new tag]         v1.0.0 -> v1.0.0
+$ git push --follow-tags
+To https://github.com/mitu/game.git
+ * [new tag]         v0.9.0 -> v0.9.0
+$ git ls-remote --tags origin
+9a346809ab7f654dc69e749da873c13e92e57509	refs/tags/v0.9.0
+17d94864e4ce1fdad5071002f39de7002aa9c54f	refs/tags/v0.9.0^{}
+61a24fcd4de5ff6d47d664e0a48db23aaa0b778f	refs/tags/v1.0.0
+925161de1c0669c333a65f26545973cd49725f38	refs/tags/v1.0.0^{}
+```
+
+- `git push` said everything was up to date, and GitHub had no tags at all: the branch was pushed, the tags weren't.
+- `git push origin v1.0.0` pushes one tag by name. `[new tag]` confirms it.
+- `git push --follow-tags` pushes the current branch as usual **plus every annotated tag that points at a commit being pushed or already there**. It sent `v0.9.0`, and left the lightweight `try-menu` alone, which is what you want.
+- Each annotated tag shows up twice in `ls-remote`: the tag object's id, and, with `^{}`, the commit it points at.
+
+`git push --tags` pushes **every** tag, lightweight ones included, and that's how private bookmarks leak out:
+
+```console run
+$ git push --tags
+To https://github.com/mitu/game.git
+ * [new tag]         try-menu -> try-menu
+```
+
+Oops: `try-menu` is now on GitHub. Deleting it comes later in this lesson. To make `--follow-tags` the default for every push, set it once:
+
+```console
+$ git config --global push.followTags true
+```
+
+<Callout kind="note" title="Getting tags from others">
+<code>git fetch</code> and <code>git pull</code> bring tags automatically when they point at commits being fetched. <code>git fetch --tags</code> fetches every tag on the remote. And <code>git clone</code> gets all tags. So once a tag is pushed, everyone who fetches has it.
+</Callout>
+
+## git describe: a name for any commit
+
+Mitu keeps working on `main` after the release. What version is the game now? `git describe` answers with the nearest annotated tag behind the current commit:
+
+```console run
+$ echo "lives: 3" > lives.txt
+$ git add lives.txt
+$ git commit -m "Add lives"
+[main a571211] Add lives
+ 1 file changed, 1 insertion(+)
+ create mode 100644 lives.txt
+$ echo "speed: faster each level" >> enemies.txt
+$ git commit -am "Speed up enemies"
+[main 4ff1537] Speed up enemies
+ 1 file changed, 1 insertion(+)
+$ git describe
+v1.0.0-2-g4ff1537
+$ git describe HEAD~1
+v1.0.0-1-ga571211
+$ git describe --abbrev=0
+v1.0.0
+```
+
+Read `v1.0.0-2-g4ff1537` in three parts: the nearest tag (`v1.0.0`), the number of commits since it (`2`), and `g` (for Git) followed by the short id of the commit (`4ff1537`). On a tagged commit itself, `git describe` prints just the tag. Handy options:
+
+| Command | Prints |
+| --- | --- |
+| `git describe` | Nearest annotated tag, commits since, short id |
+| `git describe --tags` | The same, but lightweight tags count too |
+| `git describe --abbrev=0` | Only the tag's name: "the last release" |
+| `git describe --dirty` | Adds `-dirty` if you have uncommitted changes |
+| `git describe --always` | Falls back to the short id if there are no tags |
+
+```console run
+$ echo "debug" >> menu.txt
+$ git describe --dirty
+v1.0.0-2-g4ff1537-dirty
+$ git restore menu.txt
+```
+
+Build scripts use this to stamp a version into a program, so a crash report can say exactly which code it came from: `v1.0.0-2-g4ff1537-dirty` means "two commits after 1.0.0, plus changes that were never committed".
+
+## Checking out a tag
+
+To look at, build or test an old version, check out its tag. A tag isn't a branch, so you can't commit "on" it: `git switch` needs `--detach`, and you land in **detached HEAD** (station 2·1):
+
+```console run
+$ git switch v1.0.0
+fatal: a branch is expected, got tag 'v1.0.0'
+hint: If you want to detach HEAD at the commit, try again with the --detach option.
+$ git switch --detach v1.0.0
+HEAD is now at 925161d Add start menu
+$ git status
+HEAD detached at v1.0.0
+nothing to commit, working tree clean
+$ ls
+README.md
+enemies.txt
+menu.txt
+score.txt
+ship.txt
+```
+
+The files are exactly as they were in 1.0.0: no `lives.txt`. (`git checkout v1.0.0` does the same in one step.) Looking around is safe. If you want to *change* the old version, for example to fix a bug for people still on 1.0, make a branch here first, so your commits have a home. Then tag the fix as a PATCH release:
+
+```console run
+$ git switch -c fix-1.0
+Switched to a new branch 'fix-1.0'
+$ sed -i 's/+1 per dodge/+1 per dodge, never negative/' score.txt
+$ git commit -am "Stop the score going negative"
+[fix-1.0 d4fa413] Stop the score going negative
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+$ git tag -a v1.0.1 -m "Version 1.0.1: score fix"
+$ git push -u origin fix-1.0 --follow-tags
+To https://github.com/mitu/game.git
+ * [new branch]      fix-1.0 -> fix-1.0
+ * [new tag]         v1.0.1 -> v1.0.1
+branch 'fix-1.0' set up to track 'origin/fix-1.0'.
+$ git switch main
+Switched to branch 'main'
+Your branch is ahead of 'origin/main' by 2 commits.
+  (use "git push" to publish your local commits)
+$ git push
+To https://github.com/mitu/game.git
+   925161d..4ff1537  main -> main
+$ git log --oneline --graph --all --decorate -7
+* d4fa413 (tag: v1.0.1, origin/fix-1.0, fix-1.0) Stop the score going negative
+| * 4ff1537 (HEAD -> main, origin/main) Speed up enemies
+| * a571211 Add lives
+|/
+* 925161d (tag: v1.0.0, tag: try-menu) Add start menu
+* 3a4118f Add score
+* 17d9486 (tag: v0.9.0) Add enemies
+* e0160fa Add the ship
+```
+
+`git switch -c fix-1.0` turned the detached HEAD into a branch, and `--follow-tags` sent the branch and its new annotated tag in one push. The graph matches the picture at the top of this lesson, which leaves out the `try-menu` bookmark. Station 2·8 shows how to copy the same fix onto `main` with `git cherry-pick`.
+
+## GitHub Releases
+
+A tag marks a version for Git. A **GitHub Release** turns it into a page for people: a title, notes about what changed, and files to download. Every repository has a **Releases** section (on the right of its main page) and a **Tags** list.
+
+To make a release on github.com:
+
+1. Open **Releases**, then **Draft a new release**.
+2. **Choose a tag.** Pick an existing tag such as `v1.0.0`, or type a new name: GitHub then offers to create that tag when you publish, on the branch or commit you choose as **Target**.
+3. Give it a **title** (often just the version, or "1.0.0: the first full game").
+4. Write the **description** in Markdown, or press **Generate release notes** (below).
+5. **Attach binaries**: drag in files people can download, such as a zipped build of the game. GitHub always adds **Source code (zip)** and **Source code (tar.gz)** of the tagged commit by itself.
+6. Tick **Set as a pre-release** for versions like `v1.1.0-beta.1`; leave **Set as the latest release** for normal ones.
+7. **Publish release**, or **Save draft** to finish later (drafts are only visible to people with write access).
+
+<Callout kind="gh" title="Generated release notes">
+<b>Generate release notes</b> fills the description from the pull requests merged since the previous release: a <b>What's Changed</b> list with each pull request's title, author and number, a <b>New Contributors</b> list for first-timers, and a <b>Full Changelog</b> link comparing the two tags. Edit the result before publishing. Good pull request titles make good release notes, one more reason to write them well (line 7).
+</Callout>
+
+To group the generated notes by kind of change, add a file `.github/release.yml` to the repository. It sorts pull requests into sections by their labels:
+
+```yaml
+changelog:
+  exclude:
+    labels:
+      - skip-release-notes
+  categories:
+    - title: New features
+      labels:
+        - enhancement
+    - title: Bug fixes
+      labels:
+        - bug
+    - title: Other changes
+      labels:
+        - "*"
+```
+
+From a terminal, the GitHub CLI makes a release from a tag (it creates the tag on GitHub if it doesn't exist yet), with generated notes and files attached:
+
+```console
+$ gh release create v1.0.0 --title "1.0.0: the first full game" --generate-notes star-dodger.zip
+$ gh release list
+```
+
+Each release has its own page, and **Releases** shows the newest with a **Latest** label. Deleting a release on GitHub doesn't delete its tag; delete the tag too if you want it gone. Line 8 shows how to build and publish releases automatically with GitHub Actions.
+
+## Deleting tags
+
+Delete a tag locally with `git tag -d`; that doesn't touch GitHub. Delete it on GitHub with `git push origin --delete NAME`. Here Mitu tidies away the bookmark that `--tags` leaked:
+
+```console run
+$ git tag -d try-menu
+Deleted tag 'try-menu' (was 925161d)
+$ git push origin --delete try-menu
+To https://github.com/mitu/game.git
+ - [deleted]         try-menu
+$ git ls-remote --tags origin
+9a346809ab7f654dc69e749da873c13e92e57509	refs/tags/v0.9.0
+17d94864e4ce1fdad5071002f39de7002aa9c54f	refs/tags/v0.9.0^{}
+61a24fcd4de5ff6d47d664e0a48db23aaa0b778f	refs/tags/v1.0.0
+925161de1c0669c333a65f26545973cd49725f38	refs/tags/v1.0.0^{}
+4e781854868a0f84e0bece60be61121fe9420c39	refs/tags/v1.0.1
+d4fa413c11ef92b9c106c43c34fe2933f83f7fc1	refs/tags/v1.0.1^{}
+```
+
+If a branch and a tag share a name, say which you mean: `git push origin --delete refs/tags/NAME`. Anyone who fetched the tag before you deleted it still has it until they delete it themselves (`git fetch --prune --prune-tags` removes local tags that are gone from the remote).
+
+## Moving a tag, and why you shouldn't
+
+`git tag -f NAME COMMIT` moves a tag (`-f` for force), and `git push --force origin NAME` moves it on GitHub. Git makes both deliberately awkward, because a published tag is a promise: "v1.0.1 is *this* code". People have downloaded it, package managers have cached it, and build scripts depend on it.
+
+Here's why it goes wrong. Sam fetched `v1.0.1` yesterday. Today Sam adds one more fix to `fix-1.0`, moves `v1.0.1` onto it and force-pushes the tag. Mitu fetches as usual:
+
+```console run before=r6-sam-moves-tag
+$ git fetch
+From https://github.com/mitu/game
+   d4fa413..397f28d  fix-1.0    -> origin/fix-1.0
+$ git rev-parse --short v1.0.1^{commit}
+d4fa413
+$ git fetch --tags
+From https://github.com/mitu/game
+ ! [rejected]        v1.0.1     -> v1.0.1  (would clobber existing tag)
+$ git fetch --tags --force
+From https://github.com/mitu/game
+ t [tag update]      v1.0.1     -> v1.0.1
+$ git rev-parse --short v1.0.1^{commit}
+397f28d
+```
+
+- A plain `git fetch` brought the new commit but **kept the old `v1.0.1`**, silently. Git never changes a tag you already have during a normal fetch.
+- `git fetch --tags` noticed and refused: `would clobber existing tag`.
+- Only `git fetch --tags --force` replaced it. (`v1.0.1^{commit}` means "the commit this tag points at".)
+
+So after a moved tag, everyone who fetched before has a different "1.0.1" from everyone after, and nothing warns them. Bug reports about 1.0.1 could be about either. That's why the rule is: **never move a published tag; release a new version instead.** If 1.0.1 was broken, tag the fix as 1.0.2. Moving a tag is only fine when nobody else can have fetched it yet (you tagged locally, or pushed seconds ago to a private repository).
+
+<Callout kind="gh" title="Protect your release tags">
+A <b>tag ruleset</b> stops tags from being moved or deleted on GitHub. In <b>Settings &gt; Rules &gt; Rulesets</b>, choose <b>New tag ruleset</b>, target a pattern such as <code>v*</code>, and turn on the rules that restrict updates and deletions. Line 7 covers rulesets.
+</Callout>
+
+## Try it
+
+The pretend GitHub has `you/game` with one commit, already cloned, and the playground adds a few commits. Make lightweight and annotated tags, list them with `git tag -n`, try `git describe` as you commit, push with `--follow-tags` and `--tags`, and see the tags under GitHub's graph. `git switch --detach v1.0.0` visits a tag.
+
+<Lab title="A small game to tag"
+  setup={['github create game --readme', 'git clone https://github.com/you/game.git', 'cd game', 'echo "ship: left and right" > ship.txt', 'git add ship.txt', 'git commit -m "Add the ship"', 'echo "enemies: fall" > enemies.txt', 'git add enemies.txt', 'git commit -m "Add enemies"', 'git push']}
+  intro="You're in ~/game. Try: git tag try-this, git tag -a v1.0.0 -m 'First release', git tag -n, git show v1.0.0, echo 3 > lives.txt, git add lives.txt, git commit -m 'Add lives', git describe, git push --follow-tags, git push --tags, git switch --detach v1.0.0, git switch main." />
+
+## Challenges
+
+<Lab id="r6-1" title="Tag and publish version 1.0.0"
+  ask="The game is ready. Put an <b>annotated</b> tag <b>v1.0.0</b> (with any message) on the newest commit of <code>main</code>, and push the tag to GitHub."
+  setup={['github create game --readme', 'git clone https://github.com/you/game.git', 'cd game', 'echo "ship" > ship.txt', 'git add ship.txt', 'git commit -m "Add the ship"', 'echo "enemies" > enemies.txt', 'git add enemies.txt', 'git commit -m "Add enemies"', 'echo "score" > score.txt', 'git add score.txt', 'git commit -m "Add score"', 'git push']}
+  goal={[
+    ['v1.0.0 is on the newest commit of main', 'g.tag("v1.0.0") === g.id("main")'],
+    ['v1.0.0 is annotated (it has a message)', 'g.tagMsg("v1.0.0") !== null'],
+    ['GitHub has v1.0.0', 'g.ghTag("v1.0.0") === g.id("main")'],
+  ]}
+  hint="git tag -a v1.0.0 -m 'First release', then push it by name: git push origin v1.0.0 (a plain git push does not send tags)."
+  solution={['git tag -a v1.0.0 -m "First release"', 'git push origin v1.0.0']} />
+
+<Lab id="r6-2" title="Tag the past"
+  ask="You forgot to tag the beta. Put an annotated tag <b>v0.9.0</b> on the commit <b>Add enemies</b> (one before the newest), without moving any branch."
+  setup={['github create game --readme', 'git clone https://github.com/you/game.git', 'cd game', 'echo "ship" > ship.txt', 'git add ship.txt', 'git commit -m "Add the ship"', 'echo "enemies" > enemies.txt', 'git add enemies.txt', 'git commit -m "Add enemies"', 'echo "score" > score.txt', 'git add score.txt', 'git commit -m "Add score"']}
+  goal={[
+    ['v0.9.0 is on Add enemies', 'g.tag("v0.9.0") !== null && g.msg("v0.9.0") === "Add enemies"'],
+    ['v0.9.0 is annotated', 'g.tagMsg("v0.9.0") !== null'],
+    ['main still ends with Add score', 'g.msg("main") === "Add score" && g.head() === "main"'],
+  ]}
+  hint="git tag takes a commit after the name: git tag -a v0.9.0 HEAD~1 -m 'Beta'. git log --oneline shows the commits."
+  solution={['git log --oneline', 'git tag -a v0.9.0 HEAD~1 -m "Beta for friends"']} />
+
+<Lab id="r6-3" title="Push the release, not the bookmark"
+  ask="You have an unpushed commit, an annotated tag <b>v1.1.0</b> on it, and a private lightweight tag <b>wip</b>. Push <code>main</code> and <b>v1.1.0</b> to GitHub in one command, without pushing <b>wip</b>."
+  setup={['github create game --readme', 'git clone https://github.com/you/game.git', 'cd game', 'echo "ship" > ship.txt', 'git add ship.txt', 'git commit -m "Add the ship"', 'git push', 'git tag wip', 'echo "3" > lives.txt', 'git add lives.txt', 'git commit -m "Add lives"', 'git tag -a v1.1.0 -m "Version 1.1.0: lives"']}
+  goal={[
+    ['GitHub\'s main is your main', 'g.pushed("main")'],
+    ['GitHub has v1.1.0 on it', 'g.ghTag("v1.1.0") === g.id("main")'],
+    ['GitHub does not have wip', 'g.ghTag("wip") === null'],
+  ]}
+  hint="git push --tags would send wip too. One option of git push sends the branch plus the annotated tags only."
+  solution={['git push --follow-tags']} />
+
+<Lab id="r6-4" title="A patch release for an old version"
+  ask="<code>main</code> has moved on past <b>v1.0.0</b> with an unfinished feature. Fix the score for 1.0 users: make a branch <b>fix-1.0</b> starting at <b>v1.0.0</b>, change <code>score.txt</code> to <code>score: +1, never negative</code> and commit, tag that commit as annotated <b>v1.0.1</b>, and push both the branch and the tag."
+  setup={['github create game --readme', 'git clone https://github.com/you/game.git', 'cd game', 'echo "score: +1" > score.txt', 'git add score.txt', 'git commit -m "Add score"', 'git tag -a v1.0.0 -m "Version 1.0.0"', 'echo "lives" > lives.txt', 'git add lives.txt', 'git commit -m "Add lives (unfinished)"', 'git push --follow-tags']}
+  goal={[
+    ['fix-1.0 starts at v1.0.0 and lacks the unfinished work', 'g.has("fix-1.0") && g.ancestor("v1.0.0", "fix-1.0") && !g.ancestor("main", "fix-1.0")'],
+    ['score.txt is fixed on fix-1.0', 'g.file("score.txt", "fix-1.0") === "score: +1, never negative"'],
+    ['v1.0.1 is an annotated tag on the fix', 'g.tag("v1.0.1") === g.id("fix-1.0") && g.tagMsg("v1.0.1") !== null'],
+    ['GitHub has the branch and the tag', 'g.pushed("fix-1.0") && g.ghTag("v1.0.1") === g.id("fix-1.0")'],
+  ]}
+  hint="git switch -c fix-1.0 v1.0.0 makes the branch at the tag. After committing and tagging, git push -u origin fix-1.0 --follow-tags sends both."
+  solution={['git switch -c fix-1.0 v1.0.0', 'echo "score: +1, never negative" > score.txt', 'git commit -am "Stop the score going negative"', 'git tag -a v1.0.1 -m "Version 1.0.1: score fix"', 'git push -u origin fix-1.0 --follow-tags']} />
+
+## When things go wrong
+
+- **You pushed, but GitHub shows no tags.** `git push` doesn't send tags. `git push origin TAG`, or `git push --follow-tags` (set `push.followTags true` to make it the default).
+- **`fatal: tag 'v1.0.0' already exists`.** Tag names are unique. If the existing tag is unpublished and wrong, delete it (`git tag -d v1.0.0`) and tag again. If it's published, make a new version.
+- **`! [rejected] v1.0.0 -> v1.0.0 (already exists)` when pushing.** GitHub has a different `v1.0.0`. Someone tagged first, or you moved yours. Find out which is right before you even think about `--force`.
+- **`! [rejected] ... (would clobber existing tag)` when fetching.** Someone moved a tag on the remote. Ask why. If the remote's version is right, `git fetch --tags --force`.
+- **`fatal: No names found, cannot describe anything.`** There are no annotated tags behind this commit. Use `git describe --tags` for lightweight ones, or `--always` to fall back to an id.
+- **`fatal: a branch is expected, got tag`.** `git switch` only goes to branches. `git switch --detach TAG` to look, `git switch -c NEWBRANCH TAG` to work.
+- **You committed in detached HEAD after checking out a tag.** Give the commits a branch before switching away: `git switch -c my-fix`. If you already switched away, the reflog has them (station 4·4).
+- **A private tag went to GitHub with `--tags`.** `git push origin --delete TAG` and `git tag -d TAG`.
+
+## Quiz
+
+<Quiz q={[
+  {q: 'What is the difference between a lightweight tag and an annotated tag?', o: ['Lightweight tags can be pushed, annotated tags cannot', 'An annotated tag is a stored object with tagger, date and message; a lightweight tag is only a name for a commit', 'Annotated tags move with the branch', 'There is no difference apart from the name'], a: 1, w: 'Use annotated tags (git tag -a) for releases: they record who made the release, when, and why, and describe and --follow-tags use them.'},
+  {q: 'You run git commit, git tag -a v2.0.0 -m "...", then git push. What does GitHub have?', o: ['The commit and the tag', 'Only the tag', 'Nothing new', 'The commit, but not the tag'], a: 3, w: 'A plain git push sends branches, not tags. Push the tag by name, or use git push --follow-tags.'},
+  {q: 'Your project is at 3.2.5. You add a new feature and fix two bugs, and nothing that worked before breaks. What is the next version under semantic versioning?', o: ['3.2.6', '4.0.0', '3.3.0', '3.2.7'], a: 2, w: 'A new feature with no breaking change raises MINOR and resets PATCH to 0. The fixes ride along.'},
+  {q: 'git describe prints v1.4.0-7-g3e1a2b9. What does it mean?', o: ['The current commit is 3e1a2b9, seven commits after the tag v1.4.0', 'Version 1.4.7', 'Tag v1.4.0 was moved seven times', 'There are seven tags, the newest is v1.4.0'], a: 0, w: 'Nearest annotated tag, number of commits since it, then g and the short commit id.'},
+  {q: 'You published v2.1.0 yesterday and just found a bad bug in it. What should you do?', o: ['Move v2.1.0 to the fixed commit and force-push it', 'Delete the release and pretend it never happened', 'Fix it, then tag and release v2.1.1', 'Rename the tag to v2.1.0-broken'], a: 2, w: 'Never move a published tag: people who already fetched keep the old one, silently. A new PATCH release is clear to everyone.'},
+]} />
+
+## Exercises
+
+<details>
+<summary>1. Pick the version number</summary>
+
+The timetable app is at `v1.3.2`. What is the next version after each change, on its own? (a) A typo fix in the help screen. (b) A new "export to calendar" button. (c) The saved-file format changes, so old files can't be opened. (d) A first test build of (c) for volunteers.
+
+Answer: (a) `v1.3.3`, a PATCH. (b) `v1.4.0`, a MINOR. (c) `v2.0.0`, a MAJOR, because something that worked stops working. (d) `v2.0.0-beta.1`, a pre-release, which sorts before `v2.0.0`.
+</details>
+
+<details>
+<summary>2. Find what changed between two releases</summary>
+
+Write commands that list the commits between `v1.0.0` and `v1.1.0`, and show which files changed.
+
+Answer:
+
+```console
+$ git log --oneline v1.0.0..v1.1.0
+$ git diff --stat v1.0.0 v1.1.0
+```
+
+Tags work anywhere Git wants a commit, so ranges and diffs between versions are easy. On GitHub, the same comparison is at `/compare/v1.0.0...v1.1.0` in the repository's address, and it's what the Full Changelog link in generated release notes opens.
+</details>
+
+<details>
+<summary>3. Clean up a messy tag list</summary>
+
+`git tag` on your laptop shows `test`, `v1.0`, `v1.0.0` and `old-ui`. Only `v1.0.0` should exist, on your laptop and on GitHub, where all four were pushed. Write the commands.
+
+Answer:
+
+```console
+$ git tag -d test v1.0 old-ui
+$ git push origin --delete test v1.0 old-ui
+$ git ls-remote --tags origin
+```
+
+`git tag -d` and `git push --delete` both take several names. Teammates who fetched the old tags still have them until they run `git fetch --prune --prune-tags` or delete them by hand.
+</details>
+
+## Build: version 1.0.0, tagged and published as a GitHub Release
+
+On your own computer, with any project of yours on GitHub (the notes or game from earlier stations work):
+
+1. Decide what 1.0.0 is: the newest commit on `main`, pushed. Check with `git status` and `git log --oneline -3`.
+2. Make an annotated tag: `git tag -a v1.0.0 -m "Version 1.0.0: what it does in one line"`. Check it with `git show --no-patch v1.0.0` and `git describe`.
+3. Push it: `git push origin v1.0.0`. Confirm with `git ls-remote --tags origin`, and on GitHub under **Tags**.
+4. On GitHub, open **Releases**, then **Draft a new release**. Choose the tag `v1.0.0`, give it a title, press **Generate release notes**, edit them, and attach a file if your project builds one (a zip of the game, say). **Publish release**.
+5. Set `git config --global push.followTags true`. Make a small fix, commit, tag `v1.0.1` with `-a`, and run a plain `git push`: the tag goes with it.
+6. Make a second release for `v1.0.1`, this time from the terminal if you have the GitHub CLI: `gh release create v1.0.1 --generate-notes`. Its notes list only what changed since 1.0.0.
+7. Try `git switch --detach v1.0.0`, look at the files, and `git switch main` to come back.
+8. Optional: protect your version tags with a tag ruleset for `v*` (**Settings &gt; Rules &gt; Rulesets**).
+
+| Command | What it does |
+| --- | --- |
+| `git tag` / `git tag -n` / `git tag -l "v*"` | List tags / with messages / matching a pattern |
+| `git tag NAME [COMMIT]` | Lightweight tag (a private bookmark) |
+| `git tag -a NAME -m "msg" [COMMIT]` | Annotated tag (for releases) |
+| `git show NAME` | Show a tag and its commit |
+| `git push origin NAME` | Push one tag |
+| `git push --follow-tags` | Push the branch plus annotated tags on its commits |
+| `git push --tags` | Push every tag (lightweight ones too) |
+| `git describe [--tags] [--dirty] [--abbrev=0]` | Name a commit by the nearest tag |
+| `git switch --detach NAME` | Look at a tagged version (detached HEAD) |
+| `git switch -c BRANCH NAME` | Start a branch at a tag, for a patch release |
+| `git tag -d NAME` / `git push origin --delete NAME` | Delete a tag locally / on GitHub |
+| `git fetch --tags --force` | Accept tags that were moved on the remote |
+| `gh release create NAME --generate-notes [files]` | Make a GitHub Release from a tag |

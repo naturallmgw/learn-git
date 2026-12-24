@@ -1,0 +1,461 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Good commits and good messages"
+line: a
+module: a8
+meta: "about 40 minutes · real Git sessions · 1 playground · 3 challenges · 5-question quiz · 3 exercises"
+lede: "A commit is a note to the future: to your teammates, to reviewers and to yourself in six months. Learn to make each commit one clear change, to write a subject and body that explain why, to follow the conventions other tools understand, to link commits to issues, and to turn a messy afternoon's work into a history that tells a story."
+---
+import Fig from '../../components/Fig.astro';
+import Lab from '../../components/Lab.astro';
+import Quiz from '../../components/Quiz.astro';
+import Callout from '../../components/Callout.astro';
+
+## The picture
+
+<Fig name="a8-split" caption="The same afternoon's work, committed two ways. One big commit with a vague message hides what happened; three small commits, each with a clear subject, tell the story and can be reviewed or undone one at a time." />
+
+Three ideas carry this lesson:
+
+1. **One change per commit.** A commit should do one thing you can describe in one sentence: fix one bug, add one feature, rename one thing. Then it's easy to review, easy to find later and easy to undo.
+2. **A message has a subject and a body.** The subject (about 50 characters, in the imperative: "Fix", not "Fixed") says *what* the commit does. The body, after a blank line, says *why*.
+3. **Your history is something people read.** Good commits, in a sensible order, tell the story of how the project got here, and tools on GitHub (issue links, changelogs, release notes) can read it too.
+
+## Why it matters
+
+Bad history looks like this, and nearly every project has some:
+
+```text
+a1b2c3d update
+e4f5a6b fix
+c7d8e9f more changes
+0a1b2c3 WIP
+3d4e5f6 asdf
+```
+
+None of these say what changed or why. Now imagine the bus timetable app starts showing the wrong times. Someone has to find the commit that broke it, understand what it was trying to do, and undo or fix it. With the history above, they open every commit and read every line. With good history, they read the list.
+
+Good commits pay off every day:
+
+- **Review.** A teammate can read a small, focused commit in a minute. A commit that mixes a bug fix, a new feature and a reformatted file takes an hour and hides mistakes.
+- **Undo.** `git revert` (line 4) undoes a whole commit. If the bug fix and the feature are in one commit, you can't undo one without the other.
+- **Searching.** `git log --grep`, `git log -- file` and `git blame` (station 6) are only as useful as the messages they find.
+- **Finding bugs.** `git bisect` (line 5) finds the commit that introduced a bug by testing commits one at a time. It works best when every commit is small and leaves the project working.
+
+## One change per commit
+
+A good commit is **atomic**: it holds one complete change, and nothing else. Some tests for whether a set of changes belongs in one commit:
+
+- **Can you describe it in one sentence without "and"?** "Fix evening times on route 5" is one change. "Fix evening times and add CSV export" is two.
+- **Would you ever want to undo part of it on its own?** If yes, it's more than one commit.
+- **Does the project still work after it?** A commit shouldn't leave the project broken for the next commit to fix. "Rename function" and "Update the callers" belong together, or the code doesn't run in between.
+
+Keep separate:
+
+| Usually its own commit | Because |
+| --- | --- |
+| A bug fix | You might need to undo it, or copy it to another branch (`git cherry-pick`, line 2) |
+| A new feature | It's what reviewers want to read |
+| Reformatting, renaming, moving files | It touches many lines without changing behaviour; mixed with real changes, it hides them |
+| Updating a dependency | It can break things in ways that have nothing to do with your code |
+| Typo and wording fixes | Trivial to review on their own; noise inside anything else |
+
+Small doesn't mean tiny. "Add CSV export" can touch three files and a hundred lines and still be one change: the feature, its documentation and its tests belong together.
+
+## Splitting a messy change
+
+In real life you don't always work one change at a time. Mitu spent the afternoon on the timetable app and now has three unrelated changes in the working tree:
+
+```console run setup=a8-timetable
+$ git status --short
+ M README.md
+ M times.py
+?? export.py
+$ git diff --stat
+ README.md | 5 ++++-
+ times.py  | 2 +-
+ 2 files changed, 5 insertions(+), 2 deletions(-)
+```
+
+- `times.py`: a fix. Evening buses showed as `9:00` instead of `21:00` (issue #12 on GitHub).
+- `export.py`: a new feature, saving the timetable as a CSV file.
+- `README.md`: two changes in one file. A typo fix in the title, and a new section that documents the export feature.
+
+The staging area from station 5 is the tool for this. Stage one change, check it, commit it, and repeat.
+
+### Commit 1: the bug fix, with a body
+
+```console run
+$ git add times.py
+$ git diff --staged
+diff --git a/times.py b/times.py
+index 9daf8c5..75b252d 100644
+--- a/times.py
++++ b/times.py
+@@ -1,4 +1,4 @@
+ def show(h, m):
+-    return f"{h % 12}:{m:02d}"
++    return f"{h:02d}:{m:02d}"
+
+ print(show(21, 0))
+$ git commit -m "Fix evening times showing in 12-hour form" -m "show() used h % 12, so the 21:00 bus appeared as 9:00 with no AM or PM, and riders read it as a morning bus. Print the hour in 24-hour form." -m "Fixes #12"
+[main 0e94b51] Fix evening times showing in 12-hour form
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+```
+
+Each `-m` adds a paragraph, and Git puts a blank line between them. The first is the subject, the second the body, and the third a **trailer** that links issue #12 (more on that below). Here's how it reads in the log:
+
+```console run
+$ git log -n 1
+commit 0e94b51fb8437030d8872af01a4dfdaf9825934d
+Author: Mitu Akter <mitu@example.com>
+Date:   Thu Jan 1 09:08:00 2026 +0600
+
+    Fix evening times showing in 12-hour form
+
+    show() used h % 12, so the 21:00 bus appeared as 9:00 with no AM or PM, and riders read it as a morning bus. Print the hour in 24-hour form.
+
+    Fixes #12
+```
+
+The body is one long line because `-m` doesn't wrap text. That's fine for a quick body, but for anything longer, write the message in your editor, as shown [further down](#writing-in-your-editor).
+
+### Commit 2: the feature, with part of a file
+
+The feature is `export.py` plus the new README section. The typo fix in the README's title is a different change, so Mitu stages only the export section with `git add -p README.md` (station 5), answering `n` for the title hunk and `y` for the section hunk. Then the new file:
+
+```console run before=a8-partial
+$ git add export.py
+$ git status --short
+MM README.md
+A  export.py
+$ git diff --staged --stat
+ README.md | 3 +++
+ export.py | 5 +++++
+ 2 files changed, 8 insertions(+)
+$ git commit -m "Add CSV export of the timetable"
+[main ed403df] Add CSV export of the timetable
+ 2 files changed, 8 insertions(+)
+ create mode 100644 export.py
+```
+
+`MM` shows that `README.md` has a staged part (the export section) and an unstaged part (the typo fix). No body this time: the subject says everything a reader needs.
+
+### Commit 3: the typo
+
+```console run
+$ git commit -am "Fix typo in README title"
+[main bffff81] Fix typo in README title
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+$ git log --oneline
+bffff81 Fix typo in README title
+ed403df Add CSV export of the timetable
+0e94b51 Fix evening times showing in 12-hour form
+19e9349 Start the timetable app
+```
+
+Only the typo was left, so `git commit -a` was safe here. Compare that log with "update stuff": anyone can now see what happened, review each change on its own, and undo the feature without losing the fix.
+
+<Callout kind="tip" title="Commit as you go">
+Splitting afterwards works, but it's easier not to need it. When you finish one small step, commit it before starting the next. If you're interrupted halfway, line 2's <code>git stash</code> puts unfinished work aside. And if you do end up with messy commits on your own branch, line 2, station 7 shows how to tidy them with an interactive rebase before anyone else sees them.
+</Callout>
+
+## Writing a useful message
+
+<Fig name="a8-message" caption="A commit message: a short subject, a blank line, a body that explains why, and optional trailers at the end." />
+
+### The subject line
+
+The subject is the first line, and it's what you see in `git log --oneline`, on GitHub's commit list and in most tools. Make it count:
+
+- **Say what the commit does, specifically.** "Fix evening times on route 5", not "Fix bug". "Add CSV export of the timetable", not "Export".
+- **Use the imperative mood**: write it as a command. "Add", "Fix", "Remove", "Rename", not "Added", "Fixes" or "Adding". A handy test: the subject should complete the sentence *"If applied, this commit will ..."*. "If applied, this commit will *fix evening times on route 5*." Git itself writes messages this way: "Merge branch 'search'", "Revert ...".
+- **Keep it to about 50 characters.** That's a guideline, not a law. Up to 72 is fine; past that, GitHub cuts the subject off with an ellipsis in commit lists and tools wrap it badly. If you can't fit it, the commit may be doing more than one thing.
+- **Start with a capital letter and don't end with a full stop.** It's a title, not a sentence (unless your team uses Conventional Commits, below, which uses lower case after the type).
+
+| Instead of | Write |
+| --- | --- |
+| `fixed stuff` | `Fix crash when the routes file is empty` |
+| `Updated README.md` | `Explain how to run the export in the README` |
+| `changes` | `Rename show() to format_time()` |
+| `Adding the new route 7 which starts in February.` | `Add route 7 to the timetable` |
+| `WIP` | Finish the step and describe it, or stash it instead of committing |
+
+### The body
+
+Many commits need only a subject. Add a body when a reader would ask **"why?"**:
+
+- **What was wrong**, or what need this meets, in a sentence or two.
+- **Why this way**, if there was a choice. "Store times as 24-hour rather than adding AM and PM, because the council's data is already 24-hour."
+- **Anything surprising**: side effects, things deliberately left out, follow-up work.
+
+Don't describe *how* line by line; the diff already shows that. Leave a **blank line** between the subject and body (Git and every tool use it to tell them apart), and **wrap the body at about 72 characters**, so it reads well in a terminal, where `git log` indents it by four spaces.
+
+### Writing in your editor
+
+`git commit` with no `-m` opens your editor (station 2 set it) with an empty message and some comment lines. Write the subject on the first line, leave the second blank, write the body, then save and close the editor. Git drops every line starting with `#` (so don't start a line with an issue number like `#12`), and if the message is empty it cancels the commit. Here, the editor has been told to write a message with a body and a trailer:
+
+```console run edit=a8-msg
+$ printf '7,07:30,22:15\n' >> routes.csv
+$ git add routes.csv
+$ git commit
+[main 20a6cda] Add route 7 to the timetable
+ 1 file changed, 1 insertion(+)
+$ git log -n 1 --format=%B
+Add route 7 to the timetable
+
+Route 7 starts running on 1 February. Its first and last
+buses come from the council's new timetable, which also
+moves route 5's last bus; that change will follow
+separately once the council confirms it.
+
+Closes #15
+```
+
+`--format=%B` prints just the raw message. Notice the body says *why* (a new route, from the council's timetable) and what was deliberately left out (route 5's change), which no diff could tell you.
+
+<Callout kind="tip" title="A template for your messages">
+<code>git config --global commit.template ~/.gitmessage</code> makes Git start every message in the editor from the text in that file. Fill it with comment lines (starting with <code>#</code>) that remind you of the rules: subject under 50, blank line, why. Editors help too: Vim, for example, colours the part of a subject that runs past 50 characters, and VS Code can warn you when a line in its commit box gets long.
+</Callout>
+
+### Fixing a message you just wrote
+
+Mitu notices that the route 7 request is really issue #16, not #15. The commit hasn't been pushed yet, so `git commit --amend` can fix it: it opens the editor with the last commit's message, ready to edit, and replaces the commit with the corrected one. (Here the editor has been told to change `#15` to `#16`.)
+
+```console run edit=a8-fixmsg
+$ git commit --amend
+[main f04ed94] Add route 7 to the timetable
+ Date: Thu Jan 1 09:18:00 2026 +0600
+ 1 file changed, 1 insertion(+)
+$ git log -n 1 --format=%B
+Add route 7 to the timetable
+
+Route 7 starts running on 1 February. Its first and last
+buses come from the council's new timetable, which also
+moves route 5's last bus; that change will follow
+separately once the council confirms it.
+
+Closes #16
+```
+
+Add `-m "New message"` instead to replace the whole message without opening the editor. Amending makes a new commit with a new id that replaces the old one, so only do it to commits you haven't shared. Line 4, station 2 explains amending properly.
+
+## Linking commits to issues
+
+On GitHub, an **issue** is a numbered task or bug report (line 7 covers them). Mention its number in a commit message and GitHub links the two:
+
+- **`#12`** anywhere in the message makes a link: the commit appears in issue #12's timeline.
+- **A closing keyword before it** (`Fixes #12`, `Closes #15`, `Resolves #12`) also **closes the issue** when the commit reaches the repository's default branch, usually `main`. The keywords are `close`, `closes`, `closed`, `fix`, `fixes`, `fixed`, `resolve`, `resolves` and `resolved`, in any case.
+- **Another repository's issue**: `Fixes owner/repo#12`.
+- **Several issues**: repeat the keyword for each, `Fixes #12, fixes #13`.
+
+The usual place for these is the last lines of the message, as **trailers**. Another common trailer credits someone who worked on the commit with you; GitHub then shows both people as authors:
+
+```text
+Fix evening times showing in 12-hour form
+
+show() used h % 12, so the 21:00 bus appeared as 9:00.
+
+Fixes #12
+Co-authored-by: Sam <sam@example.com>
+```
+
+<Callout kind="gh">
+Closing keywords work in a pull request's description too, and that's where most teams put them: when the pull request is merged into the default branch, the linked issues close, and the issue page shows which pull request fixed it. A keyword in a commit on another branch does nothing until that commit reaches the default branch.
+</Callout>
+
+## Conventional Commits
+
+Many projects follow **Conventional Commits**, a convention (from conventionalcommits.org) for subject lines that both people and tools can read. A subject starts with a **type**, an optional **scope** in brackets, a colon and a short description in lower case:
+
+```text
+fix: show evening times in 24-hour form
+feat(export): save the timetable as a CSV file
+docs: explain how to run the export
+refactor: rename show() to format_time()
+test: cover times after midnight
+chore: update the CSV library
+feat!: drop support for the old routes format
+```
+
+| Type | For |
+| --- | --- |
+| `feat` | A new feature for users |
+| `fix` | A bug fix |
+| `docs` | Documentation only |
+| `style` | Formatting, whitespace; no change in behaviour |
+| `refactor` | Restructuring code without changing what it does |
+| `perf` | A speed or memory improvement |
+| `test` | Adding or fixing tests |
+| `build`, `ci` | The build system, dependencies, or CI settings (line 8) |
+| `chore` | Other upkeep that doesn't touch the product |
+
+A `!` after the type (or a `BREAKING CHANGE:` trailer) marks a change that breaks things for people who use your project. The point of all this is automation: release tools read the types to work out the next version number (a `fix` bumps 1.4.2 to 1.4.3, a `feat` to 1.5.0, a breaking change to 2.0.0) and to write the changelog. Line 8 shows that in action.
+
+```console run
+$ printf 'Times are shown in 24-hour form.\n' >> README.md
+$ git commit -am "docs: say that times are 24-hour"
+[main 5fd1555] docs: say that times are 24-hour
+ 1 file changed, 1 insertion(+)
+$ git log --oneline -n 3
+5fd1555 docs: say that times are 24-hour
+f04ed94 Add route 7 to the timetable
+bffff81 Fix typo in README title
+```
+
+Use Conventional Commits if your project does (look at its `git log` or its CONTRIBUTING file); otherwise, plain imperative subjects are just as good. The one rule that matters is to **match the project you're in**.
+
+## Commits that tell a story
+
+When a piece of work takes several commits, put them in an order a reader can follow, as if you were explaining it:
+
+1. **Prepare**: tidy or restructure what's there, without changing behaviour. ("Move time formatting into its own function")
+2. **Change**: the real work, building on that. ("Show times in 24-hour form")
+3. **Finish**: tests, documentation, clean-up. ("Document the time format in the README")
+
+Each step should leave the project working. A reviewer reading these in order sees *why* each step was needed, and each one is small enough to check. That's what people mean by history that "tells a story". On a branch nobody else has seen yet, you can reorder, combine and reword commits until the story reads well; line 2, station 7 shows interactive rebase, the tool for that.
+
+<Callout kind="gh">
+How a team merges pull requests affects the story that ends up on <code>main</code>. A <b>squash merge</b> turns a whole pull request into one commit, and GitHub usually offers the pull request's title as that commit's subject (a repository setting decides), so the title matters as much as any commit message. Line 7 compares the merge options.
+</Callout>
+
+## Try it
+
+This playground has a timetable repository with three unrelated changes waiting in the working tree, like Mitu's afternoon. Split them into separate commits with good messages, using `git add` with file names, `git diff --staged` to check, and `git commit -m` (several `-m` for a body). `git log` shows your story. The playground can't split a single file with `git add -p`, so each change here is in its own file.
+
+<Lab title="A messy afternoon to tidy up"
+  setup={['git init', 'echo "Route 5: 9:00" > times.md', 'echo "# Timetabel" > README.md', 'git add .', 'git commit -m "Start the timetable app"', 'sed -i "s/9:00/21:00/" times.md', 'sed -i "s/Timetabel/Timetable/" README.md', 'echo "route,first,last" > export.csv']}
+  intro="Three changes are waiting: a fix in times.md, a typo in README.md and a new export.csv. Try: git status -s, git diff, git add times.md, git diff --staged, git commit -m 'Fix route 5 time' -m 'Explain why here', git log" />
+
+## Challenges
+
+<Lab id="a8-1" title="Split a messy change"
+  ask="Three unrelated changes are waiting: a fix in <code>times.md</code>, a typo fix in <code>README.md</code> and a new file <code>export.csv</code>. Make <b>three commits, one file each</b>, in any order. Each subject must start with a capital letter, be 50 characters or fewer and not end with a full stop. Leave nothing uncommitted."
+  setup={['git init', 'echo "Route 5: 9:00" > times.md', 'echo "# Timetabel" > README.md', 'git add .', 'git commit -m "Start the timetable app"', 'sed -i "s/9:00/21:00/" times.md', 'sed -i "s/Timetabel/Timetable/" README.md', 'echo "route,first,last" > export.csv']}
+  goal={[
+    ['main has 4 commits', 'g.count("main") === 4'],
+    ['Each new commit changes exactly one file', 'g.count("main") >= 4 && [["main", "main~1"], ["main~1", "main~2"], ["main~2", "main~3"]].every(function (p) { var a = g.world.commits[g.id(p[0])].tree, b = g.world.commits[g.id(p[1])].tree; return Object.keys(Object.assign({}, a, b)).filter(function (f) { return a[f] !== b[f]; }).length === 1; })'],
+    ['Every new subject starts with a capital, is at most 50 characters, and has no full stop', 'g.count("main") >= 4 && g.msgs("main").slice(0, 3).every(function (s) { return /^[A-Z]/.test(s) && s.length <= 50 && !/\\.$/.test(s); })'],
+    ['Nothing is left uncommitted', 'g.clean()'],
+  ]}
+  hint="Stage one file at a time: git add times.md, then git commit -m 'Fix route 5 evening time'. Repeat for README.md and export.csv (a new file needs git add too)."
+  solution={['git add times.md', 'git commit -m "Fix route 5 evening time"', 'git add export.csv', 'git commit -m "Add CSV export header"', 'git add README.md', 'git commit -m "Fix typo in README title"']} />
+
+<Lab id="a8-2" title="A message with a body and an issue link"
+  ask="The fix for issue 12 is staged. Commit it with a message that has a <b>subject</b>, a <b>body</b> explaining why, and a last line <code>Fixes #12</code>, each separated by a blank line. Keep the subject to 50 characters or fewer."
+  setup={['git init', 'echo "Route 5: 9:00" > times.md', 'git add times.md', 'git commit -m "Start the timetable app"', 'sed -i "s/9:00/21:00/" times.md', 'git add times.md']}
+  goal={[
+    ['main has 2 commits', 'g.count("main") === 2'],
+    ['The message has a subject, a body and a last paragraph, with blank lines between', 'g.msg("main").split("\\n\\n").length >= 3'],
+    ['The subject is at most 50 characters', 'g.msg("main").split("\\n")[0].length <= 50'],
+    ['The last line is Fixes #12', 'g.msg("main").trim().split("\\n").pop() === "Fixes #12"'],
+  ]}
+  hint="Give git commit one -m per paragraph: -m 'subject' -m 'body' -m 'Fixes #12'. Git puts a blank line between them."
+  solution={['git commit -m "Show route 5 evening time in 24-hour form" -m "The timetable said 9:00, which riders read as a morning bus." -m "Fixes #12"']} />
+
+<Lab id="a8-3" title="Conventional Commits"
+  ask="This project uses Conventional Commits. Commit the bug fix in <code>times.md</code> with a <code>fix:</code> subject, then the new <code>export.csv</code> with a <code>feat:</code> subject (for example <code>feat: add CSV export</code>). One file per commit."
+  setup={['git init', 'echo "Route 5: 9:00" > times.md', 'git add times.md', 'git commit -m "chore: start the timetable app"', 'sed -i "s/9:00/21:00/" times.md', 'echo "route,first,last" > export.csv']}
+  goal={[
+    ['main has 3 commits', 'g.count("main") === 3'],
+    ['The older new commit is a fix: that holds the times change, and no export file', '/^fix(\\([a-z-]+\\))?: \\S/.test(g.msgs("main")[1]) && g.file("times.md", "main~1") === "Route 5: 21:00" && g.file("export.csv", "main~1") === null'],
+    ['The newest commit is a feat: that adds export.csv', '/^feat(\\([a-z-]+\\))?: \\S/.test(g.msgs("main")[0]) && g.file("export.csv", "main") === "route,first,last"'],
+    ['Nothing is left uncommitted', 'g.clean()'],
+  ]}
+  hint="git add times.md and git commit -m 'fix: show route 5 time in 24-hour form'; then git add export.csv and git commit -m 'feat: add CSV export'."
+  solution={['git add times.md', 'git commit -m "fix: show route 5 time in 24-hour form"', 'git add export.csv', 'git commit -m "feat: add CSV export"']} />
+
+## Mistakes everyone makes
+
+- **"Fix bug", "update", "changes".** Name the bug or the change. If you can't, look at `git diff --staged` until you can.
+- **Describing the past or the process.** "Fixed", "I changed", "Trying to make it work". Describe what the commit does, in the imperative.
+- **One commit for the whole day.** Commit each step as you finish it, or split with `git add` and `git add -p` before committing.
+- **Commits that break the project.** "Half of the rename" and "the other half" should be one commit. Run the project (or its tests) before you commit.
+- **Mixing formatting with real changes.** Your editor reformatted the whole file and you fixed one line: commit the reformatting on its own first, then the fix, so the fix is visible.
+- **Rewriting shared history to fix a message.** `git commit --amend` on a pushed commit causes trouble for everyone who pulled it. A slightly awkward message is better than a rewritten shared branch.
+
+## Quiz
+
+<Quiz q={[
+  {q: 'Which subject line follows the usual guidelines best?', o: ['Fixed the bug in times.py.', 'fix stuff', 'Fix evening times shown in 12-hour form', 'I have changed the way times are printed so that they use 24-hour format everywhere'], a: 2, w: 'It is specific, imperative, under 50 characters, capitalised, and has no full stop.'},
+  {q: 'What goes in the body of a commit message?', o: ['Why the change was made, and anything surprising about it', 'A line-by-line list of what changed', 'The names of every file', 'Nothing; bodies are not allowed'], a: 0, w: 'The diff shows how; the body explains why, which the code cannot.'},
+  {q: 'A commit on a feature branch says Fixes #12. When does GitHub close issue 12?', o: ['As soon as you push the branch', 'When you open a pull request', 'Never; the keyword only works in issues', 'When the commit reaches the default branch, for example when the pull request is merged'], a: 3, w: 'Closing keywords take effect when the commit lands on the default branch.'},
+  {q: 'In Conventional Commits, which type marks a new feature?', o: ['fix', 'feat', 'new', 'chore'], a: 1, w: 'feat is for features and fix for bug fixes; release tools use them to choose the next version number.'},
+  {q: 'You fixed a bug and also reformatted the whole file. What is best?', o: ['One commit with both, so nothing is forgotten', 'Commit only the reformatting and throw away the fix', 'Two commits: the reformatting on its own, then the fix', 'Do not commit the reformatting ever'], a: 2, w: 'Separating them keeps the fix visible and easy to review or revert. Formatting-only commits are fine on their own.'},
+]} />
+
+## Exercises
+
+<details>
+<summary>1. Rewrite these messages</summary>
+
+Rewrite each as a good subject line (invent reasonable details):
+
+1. `updated the css`
+2. `Fixes the login problem that Sam reported yesterday where the button did nothing on phones.`
+3. `wip`
+4. `Added tests`
+
+Answer (one good version each):
+
+1. `Make the header readable on small screens`
+2. `Fix login button doing nothing on phones`, with "Reported by Sam" or the issue number in the body, such as `Fixes #31`.
+3. Not a message at all: finish the step and describe it, or use `git stash` instead of committing half-done work.
+4. `Add tests for times after midnight`
+</details>
+
+<details>
+<summary>2. How many commits?</summary>
+
+You've spent a morning on a game and `git status` shows changes to: `player.py` (fixed a jumping bug), `enemy.py` and `level2.py` (a new enemy that appears in level 2), `README.md` (documented the new enemy) and every file in `src/` (your editor changed tabs to spaces). How would you commit this?
+
+Answer: three commits, in this order:
+
+1. `Convert tabs to spaces` (every file in `src/`, formatting only). Do it first, so the later diffs show only real changes. If it touches files you've also changed for real, stage the formatting hunks with `git add -p`.
+2. `Fix double jump when holding the jump key` (`player.py`).
+3. `Add the bat enemy to level 2` (`enemy.py`, `level2.py` and `README.md` together, because the documentation belongs with the feature).
+</details>
+
+<details>
+<summary>3. Write a full message</summary>
+
+Write a complete commit message for this change: the recipe site's search was case-sensitive, so searching "dal" didn't find "Dal"; you made it ignore case; it closes issue 8; Sam paired with you on it.
+
+Answer:
+
+```text
+Make recipe search ignore upper and lower case
+
+Searching for "dal" found nothing because recipe names start
+with a capital letter. Compare names and the search text in
+lower case. Accents are still compared exactly; that's issue 9.
+
+Fixes #8
+Co-authored-by: Sam <sam@example.com>
+```
+
+The subject is imperative and under 50 characters, the body explains the why and what's left out, the body is wrapped near 60 to 72 characters, and the trailers are at the end.
+</details>
+
+## Build: a messy change split into clear commits
+
+On your own computer, in your notes repository or any project:
+
+1. Make sure `git status` is clean. Then, without committing, make **three unrelated changes**: fix something small, add something new (a new file plus a mention of it in an existing file), and correct a typo in that same existing file, far from the other change.
+2. Run `git status --short` and `git diff` and name each change in one sentence. Those sentences are your subjects.
+3. Commit the fix on its own: `git add` its file, check with `git diff --staged`, and commit with a subject and a body (`-m` twice, or no `-m` to use your editor). If you have an issue tracker, add `Fixes #N` as the last paragraph.
+4. Commit the new feature: `git add` the new file, and `git add -p` for the existing file, answering `y` only for the feature's hunk. Check `git diff --staged`, then commit.
+5. Commit the typo fix.
+6. Run `git log --oneline` and read it as a stranger would. Does each subject say what happened? Run `git log` to see the bodies.
+7. Optional: set up a message template with `git config --global commit.template ~/.gitmessage`, and try writing your next message in the editor.
+
+| Command | What it does |
+| --- | --- |
+| `git commit -m "Subject" -m "Body"` | Commit with a subject and a body (each `-m` is a paragraph) |
+| `git commit` | Write the message in your editor; lines starting with `#` are dropped |
+| `git commit --amend` | Rewrite the last commit's message (only before you've pushed it) |
+| `git add -p` | Stage part of a file, to split changes into commits |
+| `git diff --staged` | Check exactly what the next commit holds |
+| `git log --format=%B -n 1` | Print the last commit's full message |
+| `git config --global commit.template file` | Start every message from a template |
+| `Fixes #12`, `Co-authored-by:` | Trailers: close an issue on GitHub, credit a co-author |

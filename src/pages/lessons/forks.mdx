@@ -1,0 +1,438 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Forks and the fork workflow"
+line: r
+module: r5
+meta: "about 45 minutes · real Git sessions · 1 playground · 3 challenges · 5-question quiz · 3 exercises"
+lede: "You can't push to someone else's project, but you can fork it: make your own copy on GitHub, change it, and offer the change back as a pull request. Learn the two remotes every fork needs, origin and upstream, how to keep your fork in step with the original, and when a fork is the right tool and a branch is better."
+---
+import Fig from '../../components/Fig.astro';
+import Lab from '../../components/Lab.astro';
+import Quiz from '../../components/Quiz.astro';
+import Callout from '../../components/Callout.astro';
+
+## The picture
+
+<Fig name="r5-fork" caption="Forking copies <code>nadia/timetable</code> into your account as <code>mitu/timetable</code>. Your computer talks to both: <code>origin</code> is your fork, where you push; <code>upstream</code> is the original, which you only fetch from. A pull request asks the original to take a branch from your fork." />
+
+Three ideas carry this lesson:
+
+1. **A fork is a full copy of a repository, in your own account on GitHub.** You can push to it freely. The original stays untouched, and GitHub remembers which repository your fork came from.
+2. **Your clone has two remotes.** `origin` is your fork: you push your branches there. `upstream` is the original: you fetch from it to stay up to date. You never push to it.
+3. **Changes travel back by pull request.** You push a branch to your fork and open a pull request into the original. The project's maintainers review it and decide whether to merge it.
+
+## What a fork is
+
+Nadia maintains an open source timetable app, `nadia/timetable`, on GitHub. Mitu uses it and wants to add a day that's missing. Mitu isn't a collaborator on Nadia's repository, so a push would be refused: on real GitHub, with a `403` error.
+
+```console
+$ git push
+remote: Permission to nadia/timetable.git denied to mitu.
+fatal: unable to access 'https://github.com/nadia/timetable.git/': The requested URL returned error: 403
+```
+
+A **fork** solves this. Forking makes a copy of the repository, with its whole history and (if you choose) all its branches, in *your* account: `mitu/timetable`. It's a normal GitHub repository that you own, so you can push to it. On its page GitHub shows a line under the name, "forked from nadia/timetable", and that link is what lets you open pull requests back to the original later.
+
+| | The original (`nadia/timetable`) | Your fork (`mitu/timetable`) |
+| --- | --- | --- |
+| Who owns it | Nadia | You |
+| Who can push | Nadia and her collaborators | You (and anyone you invite) |
+| How it changes | Nadia merges pull requests | You push |
+| Stays in step with the other by itself | No | No: you sync it |
+
+<Callout kind="core">
+To Git, a fork is nothing special: it's just another repository with the same history, and the same commit ids. "Fork" is GitHub's word. On GitHub's side, the original and all its forks form a <b>fork network</b> that shares storage, which is why forking even a huge project takes seconds.
+</Callout>
+
+## Forking on GitHub
+
+On the original repository's page, press **Fork** (top right). GitHub shows a **Create a new fork** page:
+
+- **Owner** and **Repository name**: where the copy goes. Your account and the same name are the usual choice.
+- **Copy the `main` branch only**: ticked by default. Untick it if you need the original's other branches too. You can always fetch them from `upstream` later.
+- **Create fork**: a few seconds later you're on your fork's page.
+
+The GitHub CLI does the same from a terminal (station 3·1 shows how to sign in). `gh repo fork` forks, and with `--clone` it also clones your fork and adds the original as a remote called `upstream`:
+
+```console
+$ gh repo fork nadia/timetable --clone
+```
+
+The rest of this lesson does those steps by hand, so you see each one.
+
+## Clone your fork, and add upstream
+
+Clone your **fork**, not the original. The remote that `git clone` makes, `origin`, then points at the repository you can push to:
+
+```console run setup=r5-nadia
+$ git clone https://github.com/mitu/timetable.git
+Cloning into 'timetable'...
+done.
+$ cd timetable
+$ git remote -v
+origin	https://github.com/mitu/timetable.git (fetch)
+origin	https://github.com/mitu/timetable.git (push)
+```
+
+Your clone knows nothing about Nadia's repository yet. Add it as a second remote. By convention it's called **upstream**, because it's where the project's changes come from (a different meaning from a branch's upstream in station 3·3; the context tells you which):
+
+```console run
+$ git remote add upstream https://github.com/nadia/timetable.git
+$ git remote -v
+origin	https://github.com/mitu/timetable.git (fetch)
+origin	https://github.com/mitu/timetable.git (push)
+upstream	https://github.com/nadia/timetable.git (fetch)
+upstream	https://github.com/nadia/timetable.git (push)
+$ git fetch upstream
+From https://github.com/nadia/timetable
+ * [new branch]      main       -> upstream/main
+$ git branch -a
+* main
+  remotes/origin/HEAD -> origin/main
+  remotes/origin/main
+  remotes/upstream/main
+```
+
+Now there are two sets of bookmarks: `origin/main` (your fork's `main`) and `upstream/main` (Nadia's `main`). Right after forking they point at the same commit.
+
+| Remote | Points at | You | Bookmarks |
+| --- | --- | --- | --- |
+| `origin` | Your fork, `mitu/timetable` | fetch and push | `origin/main`, `origin/add-wednesday`, ... |
+| `upstream` | The original, `nadia/timetable` | fetch only | `upstream/main`, ... |
+
+<Callout kind="tip" title="Make pushing to upstream impossible">
+You don't have permission anyway, but if you'd like Git itself to refuse, give <code>upstream</code> a push address that doesn't work: <code>git remote set-url --push upstream no-pushing</code>. Fetching still uses the real address; <code>git remote -v</code> shows the two lines differ.
+</Callout>
+
+## Work on a branch, push to your fork
+
+Make every change on its own branch, and leave your fork's `main` as a clean copy of Nadia's `main`. That keeps syncing simple (below) and lets you work on several changes at once, one pull request each.
+
+```console run
+$ git switch -c add-wednesday
+Switched to a new branch 'add-wednesday'
+$ echo "Wednesday" >> days.txt
+$ git commit -am "Add Wednesday"
+[add-wednesday c00976c] Add Wednesday
+ 1 file changed, 1 insertion(+)
+$ git push -u origin add-wednesday
+To https://github.com/mitu/timetable.git
+ * [new branch]      add-wednesday -> add-wednesday
+branch 'add-wednesday' set up to track 'origin/add-wednesday'.
+```
+
+The branch went to `origin`, your fork. Nadia's repository hasn't changed: she doesn't even know the branch exists until you open a pull request.
+
+## A pull request from a fork
+
+A **pull request** (line 7 covers them in full) is a request on GitHub: "please merge this branch into yours". From a fork, it crosses repositories:
+
+1. Open your fork's page. After a push GitHub shows a banner for the new branch with **Compare &amp; pull request**. (The **Contribute** button on the fork's page also offers **Open pull request**.)
+2. Check the four boxes at the top. They read like a sentence: **base repository** `nadia/timetable`, **base** `main`, takes changes from **head repository** `mitu/timetable`, **compare** `add-wednesday`.
+3. Write a title and a description: what you changed and why. If the project has a `CONTRIBUTING.md`, read it first; many projects ask you to open an issue before a big change.
+4. Leave the box that lets maintainers edit your branch ticked: then Nadia can push a small fix to your branch herself instead of asking you.
+5. Press **Create pull request**. The pull request lives in **Nadia's** repository, under her **Pull requests** tab.
+
+```console
+$ gh pr create --repo nadia/timetable --base main --head mitu:add-wednesday
+```
+
+That's the same from the GitHub CLI. Run inside your clone, plain `gh pr create` usually works out the base and head by itself.
+
+While the pull request is open, **it follows your branch**: every commit you push to `add-wednesday` on your fork appears in it. So if Nadia asks for a change, commit it on the branch and `git push`. There's no need to open a new pull request.
+
+<Callout kind="gh" title="Pull requests from forks and GitHub Actions">
+Workflows that run on a pull request from a fork don't get the original repository's secrets, and a first-time contributor's workflows wait until a maintainer approves them to run. That protects the project from code it hasn't reviewed. Line 8 explains Actions.
+</Callout>
+
+## Keeping your fork in sync
+
+While Mitu worked, Nadia merged other people's work: a dark mode setting and a README fix. Mitu's fork doesn't change by itself. Look at what `git status` says on `main`:
+
+```console run before=r5-nadia-darkmode
+$ git switch main
+Switched to branch 'main'
+Your branch is up to date with 'origin/main'.
+$ git fetch upstream
+From https://github.com/nadia/timetable
+   47ceb6f..1e3f74c  main       -> upstream/main
+$ git status
+On branch main
+Your branch is up to date with 'origin/main'.
+
+nothing to commit, working tree clean
+```
+
+"Up to date" is true but not useful: `main` tracks `origin/main`, your **fork**, which is just as old as you are. The fetch tells the real story: Nadia's `main` moved on. List what's new, then bring it in and update your fork:
+
+```console run
+$ git log --oneline main..upstream/main
+1e3f74c Explain how to run it
+03dc0ba Add dark mode setting
+$ git merge upstream/main
+Updating 47ceb6f..1e3f74c
+Fast-forward
+ README.md    | 1 +
+ settings.txt | 1 +
+ 2 files changed, 2 insertions(+)
+ create mode 100644 settings.txt
+$ git push origin main
+To https://github.com/mitu/timetable.git
+   47ceb6f..1e3f74c  main -> main
+$ git branch -vv
+  add-wednesday c00976c [origin/add-wednesday] Add Wednesday
+* main          1e3f74c [origin/main] Explain how to run it
+```
+
+That's the whole sync, three commands: **fetch upstream, merge `upstream/main`, push to origin.** Because Mitu never commits on `main`, the merge is always a fast-forward: no merge commits, no conflicts, and your fork's `main` ends up identical to Nadia's.
+
+<Callout kind="gh" title="The Sync fork button">
+Your fork's page on GitHub shows how its branch compares with the original, such as "This branch is 2 commits behind nadia/timetable:main". The <b>Sync fork</b> button next to it opens a box with <b>Update branch</b>, which does the fetch, merge and push for you, on GitHub. Your computer still needs a <code>git pull</code> afterwards. If your fork's branch has commits the original doesn't, GitHub offers other choices instead, such as opening a pull request or discarding your commits; that's one more reason to keep <code>main</code> clean. From a terminal, <code>gh repo sync mitu/timetable</code> syncs a fork from its parent too.
+</Callout>
+
+### Bringing your branch up to date
+
+Your pull request branch was started before the dark mode arrived. Often that doesn't matter: GitHub can merge it anyway. But if the project asks you to bring it up to date, or the pull request shows a conflict, update the branch from `upstream/main`. Rebase it (or merge `upstream/main` into it, if the project prefers merges):
+
+```console run
+$ git switch add-wednesday
+Switched to branch 'add-wednesday'
+Your branch is up to date with 'origin/add-wednesday'.
+```
+
+```console
+$ git rebase upstream/main
+Successfully rebased and updated refs/heads/add-wednesday.
+```
+
+```console run before=r5-rebase
+$ git log --oneline --graph -5
+* 9afe498 Add Wednesday
+* 1e3f74c Explain how to run it
+* 03dc0ba Add dark mode setting
+* 47ceb6f Add Monday and Tuesday
+* d6845c8 Start timetable app
+$ git push
+To https://github.com/mitu/timetable.git
+ ! [rejected]        add-wednesday -> add-wednesday (non-fast-forward)
+error: failed to push some refs to 'https://github.com/mitu/timetable.git'
+hint: Updates were rejected because the tip of your current branch is behind
+hint: its remote counterpart. If you want to integrate the remote changes,
+hint: use 'git pull' before pushing again.
+hint: See the 'Note about fast-forwards' in 'git push --help' for details.
+$ git push --force-with-lease
+To https://github.com/mitu/timetable.git
+ + c00976c...9afe498 add-wednesday -> add-wednesday (forced update)
+```
+
+"Add Wednesday" now sits on top of Nadia's newest commit. Rebasing rewrote it, so the plain push is rejected and a forced push is needed (station 3·4). `--force-with-lease` is the safe kind, and this is your own branch in your own fork, the textbook case for it. The pull request updates itself.
+
+## After the merge: tidy up
+
+Nadia likes the change and merges the pull request on GitHub. Your fork's `main` doesn't have the merge yet, so sync again. This time pull straight from `upstream` in one go, then delete the finished branch, locally and on your fork:
+
+```console run before=r5-nadia-merge-pr
+$ git switch main
+Switched to branch 'main'
+Your branch is up to date with 'origin/main'.
+$ git pull upstream main
+From https://github.com/nadia/timetable
+ * branch            main       -> FETCH_HEAD
+   1e3f74c..47037a4  main       -> upstream/main
+Updating 1e3f74c..47037a4
+Fast-forward
+ days.txt | 1 +
+ 1 file changed, 1 insertion(+)
+$ git push origin main
+To https://github.com/mitu/timetable.git
+   1e3f74c..47037a4  main -> main
+$ git branch -d add-wednesday
+Deleted branch add-wednesday (was 9afe498).
+$ git push origin --delete add-wednesday
+To https://github.com/mitu/timetable.git
+ - [deleted]         add-wednesday
+$ git log --oneline --graph -5
+*   47037a4 Merge pull request #3 from mitu/add-wednesday
+|\
+| * 9afe498 Add Wednesday
+|/
+* 1e3f74c Explain how to run it
+* 03dc0ba Add dark mode setting
+* 47ceb6f Add Monday and Tuesday
+```
+
+`git pull upstream main` names the remote and branch, so it fetches Nadia's `main` and merges it into the current branch, whatever that branch tracks. Mitu's own commit is now part of the original project, with Nadia's merge commit on top. `git branch -d` agrees to delete `add-wednesday` because its commit is merged into `main`.
+
+### Let main follow upstream
+
+If you sync often, make `main` track `upstream/main` instead of `origin/main`. Then plain `git pull` and `git status` compare with Nadia's repository, which is the one that matters. One more setting sends plain pushes to your fork:
+
+```console run before=r5-nadia-more
+$ git branch -u upstream/main
+branch 'main' set up to track 'upstream/main'.
+$ git config remote.pushDefault origin
+$ git pull
+From https://github.com/nadia/timetable
+   47037a4..128e623  main       -> upstream/main
+Updating 47037a4..128e623
+Fast-forward
+ days.txt | 1 +
+ 1 file changed, 1 insertion(+)
+$ git status
+On branch main
+Your branch is up to date with 'upstream/main'.
+
+nothing to commit, working tree clean
+$ git push
+To https://github.com/mitu/timetable.git
+   47037a4..128e623  main -> main
+$ git branch -vv
+* main 128e623 [upstream/main] Add Thursday
+```
+
+`remote.pushDefault origin` says "when I don't name a remote, push to `origin`". So `main` now pulls from the original and pushes to your fork: a sync is just `git pull` then `git push`. This is sometimes called a **triangular** workflow: changes come in from one place and go out to another.
+
+## Fork or branch?
+
+Forks and branches both let you work without disturbing `main`. Which to use depends on whether you can push to the repository.
+
+| | A branch in the same repository | A fork |
+| --- | --- | --- |
+| You need push access | Yes | No |
+| Typical for | Your own projects, a team, a company | Open source projects, outside contributors |
+| Remotes in your clone | `origin` only | `origin` (fork) and `upstream` (original) |
+| Keeping up to date | `git pull` | Fetch `upstream`, merge, push to `origin` |
+| Pull request | From a branch into `main` of the same repository | From a branch on your fork into the original |
+| Where your unfinished work is visible | In the team's repository | In your fork, under your name |
+
+Rule of thumb: **if you can push, branch; if you can't, fork.** A team that works in one repository doesn't need forks, and a fork for every teammate just adds syncing work. Forks are also handy when you want your own long-lived variant of a project, or a copy to experiment with that can't disturb anyone.
+
+<Callout kind="note" title="Reviewing a pull request from a fork">
+As a maintainer you sometimes want to run a contributor's branch. Every pull request on GitHub has a read-only branch-like name, <code>pull/NUMBER/head</code>, in the original repository, so you don't need to add the contributor's fork as a remote: <code>git fetch origin pull/3/head:pr-3</code> makes a local branch <code>pr-3</code>, and <code>gh pr checkout 3</code> does the same in one command.
+</Callout>
+
+## Try it
+
+The pretend GitHub here has Nadia's `nadia/timetable` and your fork of it, `you/timetable` (the playground's `github fork` made it). Clone your fork, add `upstream`, and fetch from both. To make Nadia change her repository, switch the GitHub side to it with `github use nadia/timetable`, then `github commit main "Message" file=text`, then `github use you/timetable` to switch back. The graph under yours shows whichever GitHub repository is current.
+
+<Lab title="Nadia's project and your fork of it"
+  setup={['github repo nadia/timetable --readme', 'github commit main "Add Monday" days.txt=Monday', 'github fork']}
+  intro="Start with: git clone https://github.com/you/timetable.git, cd timetable, git remote add upstream https://github.com/nadia/timetable.git, git fetch upstream, git branch -a. Then: github use nadia/timetable, github commit main 'Add Tuesday' tue.txt=Tuesday, github use you/timetable, git fetch upstream, git merge upstream/main, git push origin main." />
+
+## Challenges
+
+<Lab id="r5-1" title="Connect your clone to the original"
+  ask="You've cloned your fork. Add a remote called <b>upstream</b> for <code>https://github.com/nadia/timetable.git</code> and fetch from it, so that <code>upstream/main</code> exists. Leave <code>origin</code> pointing at your fork."
+  setup={['github repo nadia/timetable --readme', 'github commit main "Add Monday" days.txt=Monday', 'github fork', 'git clone https://github.com/you/timetable.git', 'cd timetable']}
+  goal={[
+    ['upstream is Nadia\'s repository', 'g.remote("upstream") === "https://github.com/nadia/timetable.git"'],
+    ['upstream/main has been fetched', 'g.rb("upstream/main") !== null'],
+    ['origin is still your fork', 'g.remote("origin") === "https://github.com/you/timetable.git"'],
+  ]}
+  hint="git remote add takes a name and an address. Then git fetch upstream."
+  solution={['git remote add upstream https://github.com/nadia/timetable.git', 'git fetch upstream', 'git branch -a']} />
+
+<Lab id="r5-2" title="Sync your fork"
+  ask="Nadia has pushed two new commits to her <code>main</code>. Bring them into your <code>main</code> and update your fork's <code>main</code> on GitHub, so all three match. Don't make a merge commit."
+  setup={['github repo nadia/timetable --readme', 'github commit main "Add Monday" days.txt=Monday', 'github fork', 'git clone https://github.com/you/timetable.git', 'cd timetable', 'git remote add upstream https://github.com/nadia/timetable.git', 'github use nadia/timetable', 'github commit main "Add Tuesday" days.txt="Monday\\nTuesday"', 'github commit main "Add dark mode" settings.txt=dark', 'github use you/timetable']}
+  goal={[
+    ['Your main has Nadia\'s newest commit', 'g.msg("main") === "Add dark mode"'],
+    ['Your main is exactly upstream/main', 'g.rb("upstream/main") === g.id("main")'],
+    ['No merge commits', 'g.merges("main") === 0'],
+    ['Your fork\'s main on GitHub matches', 'g.pushed("main") && g.ghCount("main") === 4'],
+  ]}
+  hint="Fetch upstream, merge upstream/main (a fast-forward), then git push origin main."
+  solution={['git fetch upstream', 'git merge upstream/main', 'git push origin main']} />
+
+<Lab id="r5-3" title="Update a pull request branch"
+  ask="Your pull request branch <b>add-friday</b> is on your fork. Since you started it, Nadia added <b>Add Tuesday</b> to her <code>main</code>. Replay <b>add-friday</b> on top of Nadia's newest <code>main</code> and update it on your fork, so the pull request is up to date."
+  setup={['github repo nadia/timetable --readme', 'github commit main "Add Monday" days.txt=Monday', 'github fork', 'git clone https://github.com/you/timetable.git', 'cd timetable', 'git remote add upstream https://github.com/nadia/timetable.git', 'git switch -c add-friday', 'echo "Friday" > friday.txt', 'git add friday.txt', 'git commit -m "Add Friday"', 'git push -u origin add-friday', 'github use nadia/timetable', 'github commit main "Add Tuesday" days.txt="Monday\\nTuesday"', 'github use you/timetable']}
+  goal={[
+    ['upstream/main is Nadia\'s newest main', 'g.rb("upstream/main") !== null && g.rb("upstream/main") === g.world.remotes["https://github.com/nadia/timetable.git"].branches.main'],
+    ['add-friday is built on it', 'g.ancestor("upstream/main", "add-friday")'],
+    ['add-friday is a straight line of 4 commits', 'g.linear("add-friday") && g.count("add-friday") === 4'],
+    ['Your fork has the new add-friday', 'g.pushed("add-friday")'],
+  ]}
+  hint="git fetch upstream, then git rebase upstream/main on add-friday. The rebase rewrote the branch, so push with --force-with-lease."
+  solution={['git fetch upstream', 'git rebase upstream/main', 'git push --force-with-lease']} />
+
+## When things go wrong
+
+- **`remote: Permission to nadia/timetable.git denied to mitu.` (403).** You're pushing to the original, or you cloned the original instead of your fork. Check `git remote -v`. Fix it with `git remote rename origin upstream` and `git remote add origin <your fork's address>`, then push to `origin`.
+- **`fatal: 'upstream' does not appear to be a git repository`.** You haven't added it yet: `git remote add upstream <original's address>`.
+- **"Up to date" but you know the project moved.** `main` tracks your fork, not the original. `git fetch upstream` and compare with `upstream/main`, or make `main` track it with `git branch -u upstream/main`.
+- **Syncing makes merge commits or conflicts.** You committed on your fork's `main`. Move that work to a branch (`git branch my-work`), then reset `main` to the original: `git reset --hard upstream/main` and `git push --force-with-lease origin main`.
+- **Your pull request shows commits that aren't yours.** You started the branch from an old or messy `main`. Rebase it onto `upstream/main` (`git rebase --onto upstream/main <old base> <branch>` if it started from the wrong place, station 2·6), then push with `--force-with-lease`.
+- **The pull request says "This branch has conflicts".** Update your branch from `upstream/main` (rebase or merge), fix the conflicts on your computer, and push.
+
+## Quiz
+
+<Quiz q={[
+  {q: 'What is a fork on GitHub?', o: ['A branch inside someone else\'s repository', 'A copy of a repository in your own account, linked to the original', 'A read-only mirror that updates itself', 'A pull request that has not been merged'], a: 1, w: 'A fork is a full repository you own. GitHub remembers where it came from, which is what lets you open pull requests back to the original.'},
+  {q: 'In a clone of your fork, what do origin and upstream usually point at?', o: ['origin: the original; upstream: your fork', 'Both at your fork', 'origin: your fork; upstream: the original project', 'origin: your computer; upstream: GitHub'], a: 2, w: 'You clone your fork, so it becomes origin. You add the original yourself, by convention as upstream, and only fetch from it.'},
+  {q: 'Which commands sync your fork\'s main with the original?', o: ['git fetch upstream, git merge upstream/main, git push origin main', 'git pull origin main', 'git push upstream main', 'git fetch origin, git merge origin/main'], a: 0, w: 'Fetch the original, bring its main into yours (a fast-forward if you never commit on main), then update your fork. The Sync fork button on GitHub does the same on the fork, and you then pull locally.'},
+  {q: 'You push two more commits to the branch of your open pull request on your fork. What happens to the pull request?', o: ['Nothing: you must open a new one', 'It is closed automatically', 'GitHub asks the maintainer to approve the push', 'It shows the new commits, because it follows your branch'], a: 3, w: 'A pull request follows its head branch. Pushing to it, even with --force-with-lease after a rebase, updates the pull request.'},
+  {q: 'You and three teammates can all push to the team\'s repository. Should each of you fork it?', o: ['Yes, always fork before changing anything', 'No: work on branches in the shared repository', 'Only if the repository is public', 'Only the team leader should fork'], a: 1, w: 'If you can push, branch; if you can\'t, fork. Forks add syncing work that a team with push access doesn\'t need.'},
+]} />
+
+## Exercises
+
+<details>
+<summary>1. Fix a clone of the wrong repository</summary>
+
+Rafi cloned `https://github.com/nadia/timetable.git` (the original), made a commit on a branch `fix-typo`, and got a 403 when pushing. He has forked it to `rafi/timetable`. Fix his clone so he can push, without cloning again.
+
+Answer:
+
+```console
+$ git remote rename origin upstream
+$ git remote add origin https://github.com/rafi/timetable.git
+$ git fetch origin
+$ git push -u origin fix-typo
+```
+
+Renaming keeps the original as `upstream` (with its bookmarks renamed to `upstream/...`), and the fork becomes `origin`. `main` now tracks `upstream/main`, which is just what syncing wants.
+</details>
+
+<details>
+<summary>2. Sync without a clone</summary>
+
+Your fork is 5 commits behind the original, and you're on a computer without your clone. How do you sync it, and what do you run later on your own computer?
+
+Answer: on your fork's page, press **Sync fork**, then **Update branch** (or run `gh repo sync your-name/project` anywhere the GitHub CLI is signed in). GitHub updates the fork's `main`. Later, in your clone, `git switch main` and `git pull` (from `origin`, which is now up to date), or sync from `upstream` as usual: both end in the same place.
+</details>
+
+<details>
+<summary>3. Fork or branch?</summary>
+
+For each, fork or branch? (a) You want to fix a typo in a library you use, run by strangers. (b) You're adding a feature to your team's app, where you have write access. (c) You want your own version of a game engine with changes the authors will never accept. (d) Your class project, where your teacher added everyone as collaborators.
+
+Answer: (a) fork, then a pull request. (b) branch. (c) fork, and you might never open a pull request; sync from `upstream` when you want their updates. (d) branch: you can push, so a fork only adds work.
+</details>
+
+## Build: a fork kept up to date with the project it came from
+
+You need a GitHub account (station 3·1). Pick a small public repository that changes now and then, or ask a friend to make one and add commits while you work.
+
+1. Fork it on GitHub (**Fork**, then **Create fork**). Check the "forked from" line under your fork's name.
+2. Clone **your fork**: `git clone <your fork's address>` and `cd` into it.
+3. Add the original: `git remote add upstream <original's address>`, then `git fetch upstream`. Check `git remote -v` shows four lines and `git branch -a` shows `upstream/main`.
+4. Make a branch, commit a small change, and `git push -u origin <branch>`. On GitHub, see the **Compare &amp; pull request** banner. (Open the pull request only if the change is real and welcome; otherwise just look at the form.)
+5. When the original has new commits (or your friend adds some): `git switch main`, `git fetch upstream`, `git log --oneline main..upstream/main`, `git merge upstream/main`, `git push origin main`. Your fork's page should no longer say it's behind.
+6. Bring your branch up to date: `git switch <branch>`, `git rebase upstream/main`, `git push --force-with-lease`.
+7. Try the button too: wait until the original moves again, press **Sync fork** then **Update branch** on your fork's page, and `git pull` in your clone.
+8. Optional: `git branch -u upstream/main` and `git config remote.pushDefault origin` on `main`, so syncing is `git pull` then `git push`.
+
+| Command | What it does |
+| --- | --- |
+| `gh repo fork owner/name --clone` | Fork, clone your fork and add `upstream`, in one go |
+| `git clone <your fork>` | Clone your fork; it becomes `origin` |
+| `git remote add upstream <original>` | Add the original project as `upstream` |
+| `git fetch upstream` | Download the original's new commits into `upstream/...` |
+| `git merge upstream/main` | Bring them into your current branch |
+| `git push origin main` | Update your fork's `main` |
+| `git pull upstream main` | Fetch and merge the original's `main` in one go |
+| `git rebase upstream/main` then `git push --force-with-lease` | Update a pull request branch |
+| `git branch -u upstream/main` | Make `main` follow the original |
+| `git config remote.pushDefault origin` | Send plain pushes to your fork |
+| `gh repo sync owner/fork` | Sync a fork on GitHub from its parent |

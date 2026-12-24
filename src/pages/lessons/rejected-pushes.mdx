@@ -1,0 +1,654 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "When pushes are rejected: working on a shared branch"
+line: r
+module: r4
+meta: "about 50 minutes · real Git sessions · 1 playground · 4 challenges · 5-question quiz · 3 exercises"
+lede: "Sooner or later git push answers with rejected. It is not an error in your work: it is GitHub protecting someone else's. Learn why pushes are refused, the three calm ways to bring the other work in, why git push --force is dangerous, how --force-with-lease makes rewriting safe, and how to get commits back after a force push goes wrong."
+---
+import Fig from '../../components/Fig.astro';
+import Lab from '../../components/Lab.astro';
+import Quiz from '../../components/Quiz.astro';
+import Callout from '../../components/Callout.astro';
+
+## The picture
+
+<Fig name="r4-fast-forward" caption="A push may only move a branch forward. If GitHub's <code>main</code> has a commit yours doesn't (S), moving it to your commit would drop S, so the push is rejected. Bring S in first (merge or rebase) and the push becomes a fast-forward. <code>git push --force</code> moves the branch anyway, and S falls off GitHub." />
+
+Three ideas carry this lesson:
+
+1. **A push must be a fast-forward.** GitHub only moves its branch to your commit if its current commit is already in your history. Otherwise your push would throw commits away, so it is **rejected**.
+2. **Fetch, then integrate, then push.** Bring the other commits into your branch, by merging or by rebasing, and push again. Nothing is lost and nobody is overwritten.
+3. **Force only what you have seen.** Rewriting a branch you already pushed needs a forced push. Use `--force-with-lease`, which refuses if the branch moved since you last looked; never use plain `--force` on a branch other people push to.
+
+## Why a push is rejected
+
+Mitu and Sam both work on a recipe site, `mitu/recipes`, and both push to `main` (Sam is a collaborator, so GitHub lets him). Mitu adds a recipe and pushes. Meanwhile, Sam pushed a lentil soup a few minutes earlier:
+
+```console run setup=r4-recipes before=r4-sam-soup
+$ echo "Chicken biryani" > biryani.md
+$ git add biryani.md
+$ git commit -m "Add biryani"
+[main 3043c5d] Add biryani
+ 1 file changed, 1 insertion(+)
+ create mode 100644 biryani.md
+$ git push
+To https://github.com/mitu/recipes.git
+ ! [rejected]        main -> main (fetch first)
+error: failed to push some refs to 'https://github.com/mitu/recipes.git'
+hint: Updates were rejected because the remote contains work that you do not
+hint: have locally. This is usually caused by another repository pushing to
+hint: the same ref. If you want to integrate the remote changes, use
+hint: 'git pull' before pushing again.
+hint: See the 'Note about fast-forwards' in 'git push --help' for details.
+```
+
+Read the line with `!`: `! [rejected] main -> main (fetch first)`. Git sent nothing to GitHub's `main`. The reason in brackets matters:
+
+- **`(fetch first)`**: GitHub's `main` points at a commit your repository has never seen. Someone pushed since you last fetched. Git can't even check how the histories relate, so it tells you to fetch.
+- **`(non-fast-forward)`**: you *do* have GitHub's commit (in `origin/main`), and it isn't part of your branch. Pushing would move GitHub's `main` backwards or sideways, dropping commits.
+
+Fetch, and the same push gives the second reason:
+
+```console run
+$ git fetch
+From https://github.com/mitu/recipes
+   9d856aa..bbcabe2  main       -> origin/main
+$ git status
+On branch main
+Your branch and 'origin/main' have diverged,
+and have 1 and 1 different commits each, respectively.
+  (use "git pull" if you want to integrate the remote branch with yours)
+
+nothing to commit, working tree clean
+$ git push
+To https://github.com/mitu/recipes.git
+ ! [rejected]        main -> main (non-fast-forward)
+error: failed to push some refs to 'https://github.com/mitu/recipes.git'
+hint: Updates were rejected because the tip of your current branch is behind
+hint: its remote counterpart. If you want to integrate the remote changes,
+hint: use 'git pull' before pushing again.
+hint: See the 'Note about fast-forwards' in 'git push --help' for details.
+```
+
+Now Git knows the whole story: the branches have **diverged** (station 3·3), one commit each. Your "Add biryani" and Sam's "Add lentil soup" both sit on top of "Add recipe list".
+
+<Callout kind="core" title="The fast-forward rule">
+A push asks the remote to move a branch from its old commit to your new one. The remote agrees only if the old commit is an <em>ancestor</em> of the new one, so the move simply adds commits. That's a <b>fast-forward</b>, the same idea as a fast-forward merge (station 2·2). Anything else would leave commits behind with no branch pointing at them, so Git refuses unless you force it.
+</Callout>
+
+<Callout kind="note" title="A rejection is good news">
+Nothing went wrong in your repository, and nothing was changed on GitHub. The rejection is Git protecting Sam's commit from being overwritten. Your job is simply to bring Sam's work into your branch, then push again.
+</Callout>
+
+## Fetch, then integrate: three ways
+
+Every fix has the same shape: get the other commits (fetch), join them with yours (merge or rebase), push. The three ways below differ only in how much Git does for you.
+
+### Way 1: pull with a merge
+
+First, a plain `git pull`. It fetches (nothing new here, the fetch above already ran), then stops:
+
+```console run show=1
+$ git pull
+hint: You have divergent branches and need to specify how to reconcile them.
+...
+```
+
+This is the **divergent branches** message from station 3·3: since Git 2.33, `git pull` won't choose between merging and rebasing for you. The rest of the hint lists the settings `pull.rebase false`, `pull.rebase true` and `pull.ff only`, and it ends with `fatal: Need to specify how to reconcile divergent branches.` Nothing changed. Choose for this one pull with a flag:
+
+```console run
+$ git pull --no-rebase
+Merge made by the 'ort' strategy.
+ soup.md | 1 +
+ 1 file changed, 1 insertion(+)
+ create mode 100644 soup.md
+$ git log --oneline --graph -5
+*   4d03158 Merge branch 'main' of https://github.com/mitu/recipes
+|\
+| * bbcabe2 Add lentil soup
+* | 3043c5d Add biryani
+|/
+* 9d856aa Add recipe list
+* fdca184 Start recipe site
+$ git push
+To https://github.com/mitu/recipes.git
+   bbcabe2..4d03158  main -> main
+```
+
+`--no-rebase` means "merge". Git made a merge commit whose two parents are your biryani and Sam's soup. GitHub's `main` (Sam's soup) is now an ancestor of your `main`, so the push is a fast-forward and goes through: `bbcabe2..4d03158` with no `!`. Nothing was rewritten, so this is always safe.
+
+### Way 2: pull with a rebase
+
+Later the same thing happens: Sam pushes a fish curry while Mitu commits a pudding.
+
+```console run before=r4-sam-fish
+$ echo "Rice pudding" > kheer.md
+$ git add kheer.md
+$ git commit -m "Add kheer"
+[main 416b3cf] Add kheer
+ 1 file changed, 1 insertion(+)
+ create mode 100644 kheer.md
+$ git push
+To https://github.com/mitu/recipes.git
+ ! [rejected]        main -> main (fetch first)
+error: failed to push some refs to 'https://github.com/mitu/recipes.git'
+hint: Updates were rejected because the remote contains work that you do not
+hint: have locally. This is usually caused by another repository pushing to
+hint: the same ref. If you want to integrate the remote changes, use
+hint: 'git pull' before pushing again.
+hint: See the 'Note about fast-forwards' in 'git push --help' for details.
+```
+
+This time Mitu pulls with a rebase. Git fetches, sets "Add kheer" aside, moves `main` to Sam's fish curry, and replays "Add kheer" on top (station 2·6). In a terminal it ends with:
+
+```console
+$ git pull --rebase
+Successfully rebased and updated refs/heads/main.
+```
+
+```console run before=r4-pull-rebase
+$ git log --oneline --graph -6
+* b4c6d91 Add kheer
+* 4b371c9 Add fish curry
+*   4d03158 Merge branch 'main' of https://github.com/mitu/recipes
+|\
+| * bbcabe2 Add lentil soup
+* | 3043c5d Add biryani
+|/
+* 9d856aa Add recipe list
+$ git push
+To https://github.com/mitu/recipes.git
+   4b371c9..b4c6d91  main -> main
+```
+
+No merge commit: "Add kheer" now sits after "Add fish curry" in a straight line. Its id changed (`416b3cf` became `b4c6d91`), because a rebased commit is a new commit with a new parent. That's fine: it had never been pushed, so nobody else had the old one.
+
+### Way 3: fetch, look, then merge (or rebase) by hand
+
+`git pull` is fetch plus merge (or rebase) in one go. Doing the two steps yourself lets you look before anything changes. This matters most when the work might clash. Here both Mitu and Sam changed the first line of `index.md`:
+
+```console run before=r4-sam-dal
+$ sed -i 's/^Dal$/Masoor dal/' index.md
+$ git commit -am "Use the Bangla name for dal"
+[main 2cddd25] Use the Bangla name for dal
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+$ git push
+To https://github.com/mitu/recipes.git
+ ! [rejected]        main -> main (fetch first)
+error: failed to push some refs to 'https://github.com/mitu/recipes.git'
+hint: Updates were rejected because the remote contains work that you do not
+hint: have locally. This is usually caused by another repository pushing to
+hint: the same ref. If you want to integrate the remote changes, use
+hint: 'git pull' before pushing again.
+hint: See the 'Note about fast-forwards' in 'git push --help' for details.
+$ git fetch
+From https://github.com/mitu/recipes
+   b4c6d91..7be94d7  main       -> origin/main
+$ git log --oneline main..origin/main
+7be94d7 Say which lentils
+$ git diff main origin/main
+diff --git a/index.md b/index.md
+index cec4bfa..d7670ef 100644
+--- a/index.md
++++ b/index.md
+@@ -1,2 +1,2 @@
+-Masoor dal
++Dal (red lentils)
+ Rice
+```
+
+`git log main..origin/main` lists what Sam pushed that you don't have; `git diff main origin/main` shows how GitHub's version differs from yours. Same line, two different edits: a conflict is coming. Merge, and fix it calmly (station 2·3):
+
+```console run
+$ git merge origin/main
+Auto-merging index.md
+CONFLICT (content): Merge conflict in index.md
+Automatic merge failed; fix conflicts and then commit the result.
+$ cat index.md
+<<<<<<< HEAD
+Masoor dal
+=======
+Dal (red lentils)
+>>>>>>> origin/main
+Rice
+$ printf 'Masoor dal (red lentils)\nRice\n' > index.md
+$ git add index.md
+$ git commit --no-edit
+[main 7ebff0f] Merge remote-tracking branch 'origin/main'
+$ git push
+To https://github.com/mitu/recipes.git
+   7be94d7..7ebff0f  main -> main
+```
+
+Mitu kept both ideas in one line, staged the file and finished the merge. A conflict during `git pull` looks exactly the same, because `git pull` runs the same merge.
+
+If you prefer a straight line, rebase instead of merging: `git rebase origin/main`. When a replayed commit conflicts, the rebase stops; fix the file, `git add` it, then `git rebase --continue` (or `git rebase --abort` to go back to how you were before). A `git pull --rebase` that hits a conflict stops the same way.
+
+```console
+$ git rebase origin/main
+$ git add index.md
+$ git rebase --continue
+$ git push
+```
+
+| | Way 1: `git pull --no-rebase` | Way 2: `git pull --rebase` | Way 3: `git fetch`, look, `git merge` or `git rebase` |
+| --- | --- | --- | --- |
+| History | A merge commit each time | Straight line | Your choice |
+| Your unpushed commits | Kept as they are | Replayed with new ids | Your choice |
+| You see what's coming first | No | No | Yes |
+| Good for | Shared branches where the merge tells a story | Everyday syncing | Anything that might clash |
+
+<Callout kind="tip" title="Set your choice once">
+Instead of a flag every time, tell Git your default, as station 3·3 showed: <code>git config --global pull.rebase true</code> (rebase), <code>git config --global pull.rebase false</code> (merge), or <code>git config --global pull.ff only</code> (refuse unless it's a fast-forward, so you always decide by hand). A flag on the command line still wins over the setting.
+</Callout>
+
+```console
+$ git config --global pull.rebase true
+```
+
+## Rewriting a pushed branch: force pushing
+
+Sometimes you *mean* to replace what's on GitHub. The usual case is your own feature branch: you pushed it, then `main` moved on, and you rebased your branch onto the new `main` so your pull request is up to date. Mitu starts a `menu` branch and pushes it:
+
+```console run
+$ git switch -c menu
+Switched to a new branch 'menu'
+$ echo "Today: dal, rice" > menu.md
+$ git add menu.md
+$ git commit -m "Add menu page"
+[menu 7c3f1f2] Add menu page
+ 1 file changed, 1 insertion(+)
+ create mode 100644 menu.md
+$ git push -u origin menu
+To https://github.com/mitu/recipes.git
+ * [new branch]      menu -> menu
+branch 'menu' set up to track 'origin/menu'.
+```
+
+Sam pushes a mango lassi to `main`. Mitu fetches and rebases `menu` onto the new `main`:
+
+```console run before=r4-sam-lassi
+$ git fetch
+From https://github.com/mitu/recipes
+   7ebff0f..4e4c76f  main       -> origin/main
+```
+
+```console
+$ git rebase origin/main
+Successfully rebased and updated refs/heads/menu.
+```
+
+```console run before=r4-rebase-menu
+$ git log --oneline --graph --all -3
+* 4116aa8 Add menu page
+* 4e4c76f Add mango lassi
+| * 7c3f1f2 Add menu page
+|/
+$ git push
+To https://github.com/mitu/recipes.git
+ ! [rejected]        menu -> menu (non-fast-forward)
+error: failed to push some refs to 'https://github.com/mitu/recipes.git'
+hint: Updates were rejected because the tip of your current branch is behind
+hint: its remote counterpart. If you want to integrate the remote changes,
+hint: use 'git pull' before pushing again.
+hint: See the 'Note about fast-forwards' in 'git push --help' for details.
+```
+
+The graph shows two "Add menu page" commits: the new one on top of the lassi (your `menu`) and the old one that GitHub's `menu` (and your `origin/menu`) still points at. The push is rejected as `non-fast-forward`, because the old commit isn't in your branch any more.
+
+**Don't follow the hint here.** `git pull` would merge the old "Add menu page" back into your branch, so you'd have the same change twice. The hint is written for the case where someone else pushed. Here *you* rewrote the branch on purpose, and you want GitHub to take your new version. That needs a forced push.
+
+### --force: overwrite, no questions asked
+
+`git push --force` (short form `-f`) tells GitHub to move the branch to your commit even if that drops commits. It doesn't check what it's dropping. If Sam had pushed a commit to `menu` five minutes ago, `--force` would silently delete it from GitHub. On a branch only you push to, that's harmless; on a shared branch it's how work gets lost. A safer form exists, so get into the habit of using it instead.
+
+### --force-with-lease: overwrite only what you have seen
+
+<Fig name="r4-lease" caption="<code>--force-with-lease</code> compares GitHub's branch with your bookmark of it. If they match, nobody pushed since you last looked, and the push goes through. If GitHub's branch moved, the push is refused as <code>stale info</code>." />
+
+`git push --force-with-lease` forces the push **only if GitHub's branch is still where your `origin/menu` says it is**. Your bookmark is your claim: "I have seen everything on this branch". If someone pushed since, the claim is wrong and the push is refused.
+
+```console run
+$ git push --force-with-lease
+To https://github.com/mitu/recipes.git
+ + 7c3f1f2...4116aa8 menu -> menu (forced update)
+```
+
+Read the line: `+` and three dots, `old...new`, and `(forced update)`. GitHub's `menu` jumped from the old "Add menu page" to the new one. Nobody else had pushed, so nothing else was lost.
+
+Now Sam joins the `menu` branch and pushes a prices page to it. Mitu, without fetching, amends the menu commit and tries the same safe force push:
+
+```console run before=r4-sam-prices
+$ echo "Today: dal, rice, lassi" > menu.md
+$ git commit -a --amend --no-edit
+[menu e6af33f] Add menu page
+ Date: Thu Jan 1 09:47:00 2026 +0600
+ 1 file changed, 1 insertion(+)
+ create mode 100644 menu.md
+$ git push --force-with-lease
+To https://github.com/mitu/recipes.git
+ ! [rejected]        menu -> menu (stale info)
+error: failed to push some refs to 'https://github.com/mitu/recipes.git'
+```
+
+`(stale info)`: Mitu's `origin/menu` is out of date, so the lease refuses. Plain `--force` would have deleted Sam's prices from GitHub. Fetch and look:
+
+```console run
+$ git fetch
+From https://github.com/mitu/recipes
+   4116aa8..3eedb9e  menu       -> origin/menu
+$ git log --oneline menu..origin/menu
+3eedb9e Add prices
+4116aa8 Add menu page
+```
+
+GitHub's `menu` has two commits Mitu's branch lacks: the *old* "Add menu page", which Mitu replaced with the amend, and Sam's "Add prices", which must be kept. Copy Sam's commit onto your branch with `git cherry-pick` (station 2·8), then force with the lease again. This time the bookmark is fresh and you've looked:
+
+```console run
+$ git cherry-pick origin/menu
+[menu 0258035] Add prices
+ Author: Sam <sam@example.com>
+ Date: Thu Jan 1 10:02:00 2026 +0600
+ 1 file changed, 1 insertion(+)
+ create mode 100644 prices.md
+$ git push --force-with-lease
+To https://github.com/mitu/recipes.git
+ + 3eedb9e...0258035 menu -> menu (forced update)
+```
+
+The cherry-picked commit keeps Sam as its author. GitHub's `menu` now has Mitu's amended menu with Sam's prices on top. Sam's own clone still has the old commits, so tell him you rewrote the branch: his next `git pull --rebase` (or a `git reset --hard origin/menu` if he has nothing new) brings him in line.
+
+| Push | What it checks | Use it when |
+| --- | --- | --- |
+| `git push` | GitHub's branch must be an ancestor of yours (fast-forward) | Always, by default |
+| `git push --force-with-lease` | GitHub's branch must be where your `origin/...` bookmark says | You rewrote a branch (rebase, amend) and want GitHub to take the new version |
+| `git push --force-with-lease --force-if-includes` | The same, and your branch must contain (or once have contained) that commit | As above, if tools fetch in the background (Git 2.30 and later) |
+| `git push --force` | Nothing | Almost never: only on a branch nobody else uses, when the lease can't work |
+
+<Callout kind="gh" title="Protected branches refuse forced pushes">
+On GitHub, a branch protection rule (<b>Settings &gt; Branches</b>) or a ruleset (<b>Settings &gt; Rules &gt; Rulesets</b>) blocks forced pushes to the branches it covers. Protect <code>main</code> on any shared repository and nobody can rewrite it by accident: a forced push there is refused with a <code>remote:</code> error such as <code>GH006: Protected branch update failed</code>. Line 7 covers protection rules.
+</Callout>
+
+## The background-fetch trap and --force-if-includes
+
+The lease has one weak spot. It trusts your `origin/menu` bookmark, and *anything* that fetches moves that bookmark: you, or an editor such as VS Code that runs `git fetch` in the background every few minutes. After such a fetch, the bookmark matches GitHub, so the lease passes, even though you never looked at what arrived.
+
+That's what happens next. Sam pushes a photos page to `menu`, and Mitu's editor quietly fetches it. Mitu fixes a price in the prices commit with an amend and pushes with the lease:
+
+```console run before=r4-sam-photos
+$ sed -i 's/Rice 60/Rice 50/' prices.md
+$ git commit -a --amend --no-edit
+[menu 2060d32] Add prices
+ Author: Sam <sam@example.com>
+ Date: Thu Jan 1 10:02:00 2026 +0600
+ 1 file changed, 1 insertion(+)
+ create mode 100644 prices.md
+$ git push --force-with-lease --force-if-includes
+To https://github.com/mitu/recipes.git
+ ! [rejected]        menu -> menu (remote ref updated since checkout)
+error: failed to push some refs to 'https://github.com/mitu/recipes.git'
+hint: Updates were rejected because the tip of the remote-tracking branch has
+hint: been updated since the last checkout. If you want to integrate the
+hint: remote changes, use 'git pull' before pushing again.
+hint: See the 'Note about fast-forwards' in 'git push --help' for details.
+$ git push --force-with-lease
+To https://github.com/mitu/recipes.git
+ + db88af1...2060d32 menu -> menu (forced update)
+```
+
+The first push adds `--force-if-includes` (Git 2.30 and later). On top of the lease, it checks that the commit GitHub's branch points at is in your branch, or was at some point (it looks in your branch's reflog). Sam's photos commit never was, so the push is refused: `remote ref updated since checkout`.
+
+The second push, with the lease alone, goes through, and Sam's "Add photos" is gone from GitHub. To make `--force-if-includes` part of every lease, set it once:
+
+```console
+$ git config --global push.useForceIfIncludes true
+```
+
+`--force-if-includes` only counts commits that are really in your branch's history, the kind a merge or rebase brings in. A cherry-picked copy, like Sam's prices above, has a different id, so after a cherry-pick it still refuses. When that happens, you have looked: push with the lease alone.
+
+## Recovering from a bad force push
+
+Commits pushed over by a force push aren't destroyed at once; they just have no branch on GitHub pointing at them. They live on in every repository that had them. Two places to look.
+
+### In your own repository: the reflog of origin/menu
+
+If your repository ever fetched the lost commit, it's still there. Git keeps a **reflog** (station 4·4) for remote-tracking branches too: a diary of where `origin/menu` pointed and why.
+
+```console run
+$ git reflog show origin/menu
+2060d32 refs/remotes/origin/menu@{0}: update by push
+db88af1 refs/remotes/origin/menu@{1}: fetch: fast-forward
+0258035 refs/remotes/origin/menu@{2}: update by push
+3eedb9e refs/remotes/origin/menu@{3}: fetch: fast-forward
+4116aa8 refs/remotes/origin/menu@{4}: update by push
+7c3f1f2 refs/remotes/origin/menu@{5}: update by push
+$ git log --oneline -3 origin/menu@{1}
+db88af1 Add photos
+0258035 Add prices
+e6af33f Add menu page
+```
+
+Entry `@{0}` is Mitu's forced push. Entry `@{1}` is the background fetch, and it points at Sam's "Add photos". `origin/menu@{1}` names that commit, so copy it back onto `menu` and push. This is an ordinary fast-forward, so no force is needed:
+
+```console run
+$ git cherry-pick origin/menu@{1}
+[menu 1de6d06] Add photos
+ Author: Sam <sam@example.com>
+ Date: Thu Jan 1 10:12:00 2026 +0600
+ 1 file changed, 1 insertion(+)
+ create mode 100644 photos.md
+$ git push
+To https://github.com/mitu/recipes.git
+   2060d32..1de6d06  menu -> menu
+```
+
+The push output of the bad push helps too: `+ db88af1...2060d32` printed the old commit's id. If your repository has that commit, `git branch rescue db88af1` gives it a name straight away.
+
+### In a teammate's repository
+
+If you never fetched the lost commit, only the person who pushed it (or anyone who fetched it) has it. Here Mitu commits opening hours, gets `fetch first`, and in a hurry forces:
+
+```console run before=r4-sam-spice
+$ echo "Open 12 to 10" > hours.md
+$ git add hours.md
+$ git commit -m "Add opening hours"
+[menu e8d691b] Add opening hours
+ 1 file changed, 1 insertion(+)
+ create mode 100644 hours.md
+$ git push
+To https://github.com/mitu/recipes.git
+ ! [rejected]        menu -> menu (fetch first)
+error: failed to push some refs to 'https://github.com/mitu/recipes.git'
+hint: Updates were rejected because the remote contains work that you do not
+hint: have locally. This is usually caused by another repository pushing to
+hint: the same ref. If you want to integrate the remote changes, use
+hint: 'git pull' before pushing again.
+hint: See the 'Note about fast-forwards' in 'git push --help' for details.
+$ git push --force
+To https://github.com/mitu/recipes.git
+ + d998c2a...e8d691b menu -> menu (forced update)
+```
+
+`fetch first` was GitHub saying "someone pushed something you haven't seen". `--force` ignored it, and Sam's "Add spice levels" is off GitHub. Mitu's repository never had it, so her reflogs can't help. Sam's clone still has it on his `menu`. The fix is for Sam to bring the new GitHub branch into his with a **merge**, then push:
+
+```console
+$ git pull --no-rebase
+$ git push
+```
+
+<Callout kind="warn" title="The person who lost the commit should not pull with --rebase">
+It sounds backwards, but if Sam runs <code>git pull --rebase</code> here, his own commit disappears from his branch too. A rebasing pull looks at the reflog of <code>origin/menu</code>, sees that Sam's commit was once on GitHub's branch, decides it belonged to the remote, and so leaves it out when replaying. A merge keeps every commit on both sides. (If it already happened, <code>git reflog</code> in Sam's clone still has the commit.)
+</Callout>
+
+Back on Mitu's side, the next pull is a fast-forward, and the spice levels are back:
+
+```console run before=r4-sam-rescue
+$ git pull
+From https://github.com/mitu/recipes
+   e8d691b..4192b8b  menu       -> origin/menu
+Updating e8d691b..4192b8b
+Fast-forward
+ spice.md | 1 +
+ 1 file changed, 1 insertion(+)
+ create mode 100644 spice.md
+$ git log --oneline --graph -4
+*   4192b8b Merge branch 'menu' of https://github.com/mitu/recipes into menu
+|\
+| * e8d691b Add opening hours
+* | d998c2a Add spice levels
+|/
+* 1de6d06 Add photos
+```
+
+<Callout kind="gh" title="GitHub remembers force pushes">
+In a pull request, every forced push shows in the conversation timeline as "force-pushed the branch from one commit to another", with a <b>Compare</b> link to see what changed. A repository's <b>Activity</b> page (linked from the repository's main page) lists pushes to its branches, forced ones included. Both help you find the id of a commit that was pushed over.
+</Callout>
+
+## Try it
+
+The pretend GitHub here has `you/recipes` with one commit, already cloned. Make GitHub change behind your back with `github commit main "Message" file=text` (a teammate pushes), commit something yourself, and push. Watch for `fetch first` and `non-fast-forward`, then fix it each way. Try rewriting a pushed branch and compare `--force-with-lease` with and without a fresh `git fetch`.
+
+<Lab title="A shared recipes repository"
+  setup={['github create recipes --readme', 'git clone https://github.com/you/recipes.git', 'cd recipes']}
+  intro="You're in ~/recipes. Try: echo dal > dal.md, git add dal.md, git commit -m 'Add dal', github commit main 'Sam adds soup' soup.md=soup, git push, git fetch, git push, git pull --rebase, git push. Then: git switch -c menu, commit, git push -u origin menu, github commit menu 'Sam adds prices' prices.md=120, git commit --amend --no-edit, git push --force-with-lease." />
+
+## Challenges
+
+<Lab id="r4-1" title="Fix a rejected push with a merge"
+  ask="Your push of <b>Add biryani</b> was rejected, because Sam pushed <b>Add lentil soup</b> first. Get both onto GitHub's <code>main</code> <b>without rewriting</b> your commit: join the two with a merge commit, then push."
+  setup={['github create recipes --readme', 'git clone https://github.com/you/recipes.git', 'cd recipes', 'echo "Chicken biryani" > biryani.md', 'git add biryani.md', 'git commit -m "Add biryani"', 'github commit main "Add lentil soup" soup.md="Lentil soup"']}
+  goal={[
+    ['GitHub\'s main has biryani.md and soup.md', 'g.ghFile("biryani.md", "main") !== null && g.ghFile("soup.md", "main") !== null'],
+    ['GitHub\'s main is your main', 'g.pushed("main")'],
+    ['They were joined by one merge commit', 'g.ghMerges("main") === 1'],
+  ]}
+  hint="A plain git pull refuses with divergent branches. Pull with --no-rebase to merge, then git push."
+  solution={['git pull --no-rebase', 'git push']} />
+
+<Lab id="r4-2" title="Fix a rejected push with a rebase"
+  ask="Same situation, but this time keep the history a <b>straight line</b>: put your <b>Add biryani</b> on top of Sam's commit and push, so GitHub's <code>main</code> has three commits and no merge commit."
+  setup={['github create recipes --readme', 'git clone https://github.com/you/recipes.git', 'cd recipes', 'echo "Chicken biryani" > biryani.md', 'git add biryani.md', 'git commit -m "Add biryani"', 'github commit main "Add lentil soup" soup.md="Lentil soup"']}
+  goal={[
+    ['GitHub\'s main has 3 commits', 'g.ghCount("main") === 3'],
+    ['The newest is Add biryani', 'g.ghMsgs("main")[0] === "Add biryani"'],
+    ['No merge commits', 'g.ghMerges("main") === 0'],
+    ['GitHub\'s main is your main', 'g.pushed("main")'],
+  ]}
+  hint="git pull --rebase replays your commit on top of what it fetched. Then a plain git push is a fast-forward."
+  solution={['git pull --rebase', 'git push']} />
+
+<Lab id="r4-3" title="A safe force push"
+  ask="You pushed the branch <b>jump</b> for review. Since then Sam pushed <b>Add score</b> to <code>main</code>. Rebase <b>jump</b> onto the newest <code>main</code> from GitHub and update GitHub's <b>jump</b>, using the safe kind of forced push."
+  setup={['github create game --readme', 'git clone https://github.com/you/game.git', 'cd game', 'git switch -c jump', 'echo "jump: space bar" > jump.txt', 'git add jump.txt', 'git commit -m "Add jumping"', 'git push -u origin jump', 'github commit main "Add score" score.txt=0']}
+  goal={[
+    ['Your origin/main knows about Add score', 'g.rb("origin/main") === g.gh("main")'],
+    ['jump is built on top of it', 'g.ancestor("origin/main", "jump")'],
+    ['jump is a straight line of 3 commits', 'g.linear("jump") && g.count("jump") === 3'],
+    ['GitHub\'s jump is your jump', 'g.pushed("jump")'],
+  ]}
+  hint="git fetch, then git rebase origin/main. A plain git push is now rejected (non-fast-forward): use git push --force-with-lease."
+  solution={['git fetch', 'git rebase origin/main', 'git push --force-with-lease']} />
+
+<Lab id="r4-4" title="Undo a bad force push"
+  ask="Disaster: you pulled Sam's <b>Add level 2</b>, then reset it away by mistake, committed <b>Add title screen</b> and pushed with <code>--force</code>. Sam's commit is no longer on GitHub. Your reflog still remembers it. Put <b>Add level 2</b> back on GitHub's <code>main</code>, keeping <b>Add title screen</b>, without forcing."
+  setup={['github create game --readme', 'git clone https://github.com/you/game.git', 'cd game', 'github commit main "Add level 2" level2.txt="Boss: dragon"', 'git pull', 'git reset --hard HEAD~1', 'echo "Press start" > title.txt', 'git add title.txt', 'git commit -m "Add title screen"', 'git push --force']}
+  goal={[
+    ['GitHub\'s main has level2.txt again', 'g.ghFile("level2.txt", "main") === "Boss: dragon"'],
+    ['and still has title.txt', 'g.ghFile("title.txt", "main") === "Press start"'],
+    ['GitHub\'s main is your main', 'g.pushed("main")'],
+  ]}
+  hint="git reflog lists where HEAD has been; one entry is the pull that brought Add level 2. Cherry-pick that entry (for example git cherry-pick HEAD@{2}), then git push."
+  solution={['git reflog', 'git cherry-pick HEAD@{2}', 'git push']} />
+
+## When things go wrong
+
+- **`! [rejected] ... (fetch first)`.** Someone pushed commits you haven't fetched. `git pull` (with `--rebase` or `--no-rebase`), then push.
+- **`! [rejected] ... (non-fast-forward)`.** Either someone pushed and you've fetched it but not integrated it (pull, then push), or you rewrote a pushed branch yourself (use `git push --force-with-lease`). Look at `git log --oneline --graph --all` to see which.
+- **`fatal: Need to specify how to reconcile divergent branches.`** Pull with `--rebase` or `--no-rebase`, or set `pull.rebase` once.
+- **`! [rejected] ... (stale info)`.** The lease refused: the branch moved on GitHub since your last fetch. `git fetch`, look with `git log BRANCH..origin/BRANCH`, bring in what should be kept, and push with the lease again.
+- **`! [rejected] ... (remote ref updated since checkout)`.** `--force-if-includes` refused: you fetched something you haven't integrated. Look at it the same way.
+- **`remote: error: GH006: Protected branch update failed`.** The branch is protected on GitHub. Push your work to a new branch and open a pull request.
+- **You pulled when you should have forced.** After rebasing your own branch, `git pull` merged the old copies back and every commit appears twice. If you haven't pushed, `git reset --hard ORIG_HEAD` undoes the pull (line 4), then push with `--force-with-lease`.
+- **Commits vanished from GitHub.** Someone forced a push. Look in `git reflog show origin/BRANCH`, or ask whoever wrote the commits to `git pull --no-rebase` and push.
+
+## Quiz
+
+<Quiz q={[
+  {q: 'git push says ! [rejected] main -> main (fetch first). What does it mean?', o: ['Your commits are broken', 'GitHub\'s main has commits your repository has never seen', 'You must push with --force', 'The branch is protected'], a: 1, w: 'Someone pushed since you last fetched. Fetch, integrate (merge or rebase), and push again.'},
+  {q: 'You rebased your own pushed branch feature onto the newest main. git push is rejected as non-fast-forward. What is the right next step?', o: ['git push --force-with-lease', 'git pull, then git push', 'git push --force', 'Delete the branch on GitHub'], a: 0, w: 'You rewrote the branch on purpose, so you need a forced push. The lease makes sure you only overwrite what you have seen. git pull would merge the old copies back in.'},
+  {q: 'What does --force-with-lease check before it overwrites GitHub\'s branch?', o: ['That the branch is not protected', 'That you have no uncommitted changes', 'That your commits are signed', 'That GitHub\'s branch is still where your origin/... bookmark says'], a: 3, w: 'If someone pushed since your last fetch, the bookmark is out of date and the push is refused with stale info.'},
+  {q: 'Why can --force-with-lease still lose a teammate\'s commit?', o: ['It never checks anything', 'A background fetch can update your bookmark without you looking, so the lease passes', 'It only works on main', 'It ignores protected branches'], a: 1, w: 'The lease trusts origin/..., and any fetch moves that. --force-if-includes adds a check that the remote commit is really in your branch.'},
+  {q: 'Your forced push removed Sam\'s commit from GitHub, and you had fetched it earlier. Where is it?', o: ['Nowhere: a force push deletes it everywhere', 'Only in GitHub\'s trash', 'In the reflog of your origin/... branch, for example origin/menu@{1}', 'In git stash list'], a: 2, w: 'git reflog show origin/menu lists where the bookmark pointed. Cherry-pick the lost commit back and push. Sam\'s own clone also still has it.'},
+]} />
+
+## Exercises
+
+<details>
+<summary>1. Read the rejection</summary>
+
+For each, say what happened and what Mitu should do.
+
+```console
+ ! [rejected]        main -> main (fetch first)
+ ! [rejected]        main -> main (non-fast-forward)
+ ! [rejected]        menu -> menu (stale info)
+```
+
+Answer:
+
+1. **fetch first**: GitHub has commits she has never fetched. `git pull --rebase` (or `--no-rebase`), then `git push`.
+2. **non-fast-forward**: she has GitHub's commits in `origin/main`, but they aren't in her branch. If someone else pushed them: pull and push. If she rewrote `main` herself (she shouldn't on a shared `main`), she must not force it: undo the rewrite instead.
+3. **stale info**: she used `--force-with-lease` and someone pushed to `menu` since her last fetch. `git fetch`, `git log menu..origin/menu`, cherry-pick or rebase in what should be kept, then lease again.
+</details>
+
+<details>
+<summary>2. Update a pull request branch after a rebase</summary>
+
+Your branch `search` is pushed and has an open pull request. `main` moved on. Write the commands to rebase `search` onto the newest `main` and update GitHub safely.
+
+Answer:
+
+```console
+$ git switch search
+$ git fetch
+$ git rebase origin/main
+$ git push --force-with-lease
+```
+
+If the rebase stops with a conflict: fix the files, `git add` them, `git rebase --continue`. If the lease refuses with `stale info`, someone else pushed to `search`: fetch and look before trying again. The pull request updates by itself, and its timeline records the forced push.
+</details>
+
+<details>
+<summary>3. Sam's commit vanished</summary>
+
+Sam says: "My commit Add search box was on `main` this morning, and now it isn't." You run `git fetch` and see `+ 1a2b3c4...5d6e7f8 main -> origin/main (forced update)`. What happened, and how do you get the commit back?
+
+Answer: someone forced a push to `main` and replaced its history. `1a2b3c4` is where GitHub's `main` was before. If your repository had fetched it: `git log --oneline 1a2b3c4` (or `git reflog show origin/main`) shows it; make a branch `git branch rescue 1a2b3c4`, cherry-pick the lost commits onto `main`, and push normally. Otherwise Sam still has it: he runs `git pull --no-rebase` and `git push`. Then protect `main` on GitHub so it can't happen again.
+</details>
+
+## Build: a rejected push fixed three ways, and a safe force push
+
+On your own computer, with a practice repository on GitHub (an empty one called `push-practice` is fine):
+
+1. Clone it twice: `git clone <address> desk` and `git clone <address> laptop`. Make a first commit in `desk` and push it; `git pull` in `laptop`.
+2. **Rejected push.** In `laptop`, commit a file and push. In `desk`, commit a different file *without pulling* and push: read the `fetch first` rejection. Run `git fetch` and push again: read `non-fast-forward`.
+3. **Fix 1: merge.** In `desk`: `git pull --no-rebase`, then `git push`. Look at `git log --oneline --graph`.
+4. **Fix 2: rebase.** Repeat step 2, then fix it with `git pull --rebase` and `git push`. The graph stays straight.
+5. **Fix 3: by hand, with a conflict.** Edit the *same line* of one file in both folders, commit in each, and push from `laptop`. In `desk`: `git push` (rejected), `git fetch`, `git diff main origin/main`, `git merge origin/main`, fix the conflict, `git add`, `git commit`, `git push`.
+6. **A safe force push.** In `desk`, make a branch `feature`, commit, and `git push -u origin feature`. Change the commit with `git commit --amend -m "Better message"`. `git push` is rejected; `git push --force-with-lease` works.
+7. **Watch the lease save you.** In `laptop`: `git fetch`, `git switch feature`, commit, push. In `desk`, amend again and `git push --force-with-lease`: `stale info`. Fetch, look with `git log feature..origin/feature`, cherry-pick the laptop's commit, and lease again.
+8. Set your defaults: `git config --global pull.rebase true` and `git config --global push.useForceIfIncludes true`.
+
+| Command | What it does |
+| --- | --- |
+| `git push` | Push; refused unless it's a fast-forward |
+| `git pull --no-rebase` | Fetch, then merge (keeps your commits as they are) |
+| `git pull --rebase` | Fetch, then replay your unpushed commits on top |
+| `git fetch` then `git log main..origin/main` | See what others pushed before integrating |
+| `git config --global pull.rebase true` | Make pulls rebase by default |
+| `git push --force-with-lease` | Force, but only if the remote branch is where your bookmark says |
+| `git push --force-with-lease --force-if-includes` | Also require that you've integrated the remote commit |
+| `git push --force` | Force with no checks (avoid on shared branches) |
+| `git reflog show origin/<branch>` | Where your bookmark of a remote branch has pointed |
+| `git cherry-pick <commit>` | Copy a lost commit back onto your branch |

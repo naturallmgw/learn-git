@@ -1,0 +1,502 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Naming commits: HEAD~, ^, ranges and more"
+line: h
+module: h1
+meta: "about 45 minutes · real Git sessions · 1 playground · 4 challenges · 5-question quiz · 3 exercises"
+lede: "Every Git command that takes a commit understands a small language for naming one: ids and short ids, branch and tag names, HEAD~3, HEAD^2, @{u}, @{-1}, HEAD@{2}, even a word from the commit message. Learn to read and write all of them, and the two kinds of range, a..b and a...b, that let you compare branches."
+---
+import Fig from '../../components/Fig.astro';
+import Lab from '../../components/Lab.astro';
+import Quiz from '../../components/Quiz.astro';
+import Callout from '../../components/Callout.astro';
+
+## The picture
+
+<Fig name="h1-ancestry" caption="The same commits, named by walking back from HEAD. <code>~n</code> takes n steps back along first parents, the line a branch was on. <code>^2</code> steps into the second parent of a merge, the branch that was merged in." />
+
+Three ideas carry this lesson:
+
+1. **Everything ends up as a commit id.** A branch, a tag, `HEAD`, `origin/main`, `@{u}`, `HEAD@{2}`: each is just a way to find one 40-character id. `git rev-parse` shows you which one.
+2. **You can walk from any name.** Add `~n` to go back n commits along the first-parent line, or `^n` to choose a merge's nth parent. `HEAD~2^2~1` is a perfectly good name.
+3. **Two dots and three dots mean different things.** `a..b` is "what `b` has that `a` doesn't"; `a...b` is "what either has that the other doesn't". In `git diff`, the same marks compare different pairs of snapshots.
+
+## The repository for this lesson
+
+Mitu's timetable app has a merged `trains` branch, a tag `v1.0` on that merge, a `fares` branch in progress, one local commit not pushed yet, and a commit from Sam on GitHub that Mitu has fetched but not merged:
+
+```console run setup=h1-timetable
+$ cd timetable
+$ git log --oneline --graph --all
+* 70d6c10 Add holiday timetable
+| * ba2c221 Fix ferry time
+|/
+| * 01cbc5d Add student discount
+| * d1f75a4 Add fare table
+|/
+* c4528de Add night buses
+*   5d413c3 Merge branch 'trains'
+|\
+| * eba5caf Add weekend trains
+| * 059c391 Add train times
+* | ed822cf Add ferry times
+|/
+* 63e10f4 Add bus times
+* 033f510 Start timetable app
+```
+
+Read it from the bottom up. `main` is on "Fix ferry time", `fares` is on "Add student discount", and Sam's "Add holiday timetable" is where `origin/main` points. Every name in this lesson refers to one of these stations.
+
+## Commit ids and short ids
+
+A commit's real name is its **id**: a 40-character hexadecimal hash (line 6 shows how it's computed). `git rev-parse` turns any name into the full id; `--short` gives the abbreviated form you see in `git log --oneline`:
+
+```console run
+$ git rev-parse HEAD
+ba2c22100e937aecf0a749b525bb6be6dcffef3a
+$ git rev-parse --short HEAD
+ba2c221
+$ git rev-parse --short=4 HEAD
+ba2c
+$ git show -s --oneline ba2c
+ba2c221 Fix ferry time
+```
+
+You can type any starting part of an id, at least 4 characters long, as long as no other object in the repository starts the same way. `--short=4` asks for the shortest unique form, four characters or more; here `ba2c` is enough. (`git show -s` shows a commit without its diff.)
+
+Git shows 7 characters by default, and more in big repositories where 7 might not be unique. In a project with millions of objects, a short id you copied years ago may become ambiguous; Git then refuses with an error that says the short id is ambiguous and lists the candidates. So in anything that has to last, such as an issue comment, a commit message saying "reverts ...", or a script, use at least 10 or 12 characters or the full id.
+
+<Callout kind="gh">
+GitHub shows 7-character ids too, and turns them into links: write a commit id in an issue, pull request or commit message and GitHub links it to that commit. In a URL, <code>https://github.com/mitu/timetable/commit/ba2c221</code> works with a short id. The copy button next to a commit gives you the full id.
+</Callout>
+
+## Branch, tag and remote names
+
+A branch, a tag or a remote-tracking branch names the commit it points to. Each is really a ref, a file under `.git/refs/` (line 6, station 2), and you can give the full ref name if you want to be exact:
+
+```console run
+$ git rev-parse --short main
+ba2c221
+$ git rev-parse --short refs/heads/main
+ba2c221
+$ git rev-parse --short origin/main
+70d6c10
+$ git rev-parse v1.0
+ecf688adfb9905aad1a433fa9b0985db693f1ab2
+$ git cat-file -t v1.0
+tag
+$ git rev-parse v1.0^{commit}
+5d413c3f7db67e26ae66edd7a5d18aafe91b3f36
+```
+
+`v1.0` is an **annotated** tag (line 3, station 6), so its name leads first to a *tag object* (with its own id, message and tagger), which then points at the commit. `v1.0^{commit}` (or the shorthand `v1.0^{}`) means "follow it until you reach a commit". You rarely need that: commands that want a commit, like `git log v1.0` or `git switch --detach v1.0`, follow the tag by themselves.
+
+`HEAD` names whatever you have checked out, and `@` on its own is a shorter way to write `HEAD`.
+
+### When two names clash
+
+If a branch and a tag have the same name, Git warns you and picks one, in this order: a tag before a branch, a branch before a remote-tracking branch:
+
+```console run
+$ git branch idea v1.0
+$ git tag idea HEAD~1
+$ git rev-parse --short idea
+warning: refname 'idea' is ambiguous.
+c4528de
+$ git rev-parse --short heads/idea
+5d413c3
+$ git branch -D idea
+Deleted branch idea (was 5d413c3).
+$ git tag -d idea
+Deleted tag 'idea' (was c4528de)
+```
+
+The tag won (`HEAD~1` is "Add night buses"). Writing `heads/idea` or `tags/idea` (or the full `refs/heads/idea`) removes the doubt. Better still, don't give a tag and a branch the same name.
+
+## Walking back: ~ and ^
+
+From any name you can walk backwards through history.
+
+- **`REV~n`** goes back n commits, always following the **first parent**. `HEAD~1` is the parent of HEAD, `HEAD~3` its great-grandparent. `HEAD~` alone means `HEAD~1`.
+- **`REV^n`** takes the **nth parent** of a commit. Only merge commits have more than one parent, so `^2` only makes sense on a merge. `HEAD^` alone means `HEAD^1`, which is the same as `HEAD~1`.
+
+Starting from `main`, the first-parent line goes Fix ferry time, Add night buses, the merge, Add ferry times:
+
+```console run
+$ git show -s --oneline HEAD~1 HEAD~2 HEAD~3
+c4528de Add night buses
+5d413c3 Merge branch 'trains'
+ed822cf Add ferry times
+$ git show -s --oneline HEAD^ HEAD^^
+c4528de Add night buses
+5d413c3 Merge branch 'trains'
+```
+
+`HEAD^^` means "the first parent of the first parent", so it's `HEAD~2`. The two marks part ways at the merge. "Merge branch 'trains'" has two parents: `^1` is where `main` was (Add ferry times), and `^2` is the tip of the branch that was merged in (Add weekend trains):
+
+```console run
+$ git show -s --oneline HEAD~2^1 HEAD~2^2
+ed822cf Add ferry times
+eba5caf Add weekend trains
+$ git show -s --oneline HEAD~2^2~1
+059c391 Add train times
+$ git show -s --oneline HEAD~2^3
+fatal: ambiguous argument 'HEAD~2^3': unknown revision or path not in the working tree.
+Use '--' to separate paths from revisions, like this:
+'git <command> [<revision>...] -- [<file>...]'
+```
+
+Read `HEAD~2^2~1` left to right: two first-parents back (the merge), into its second parent (Add weekend trains), one more back (Add train times). The merge has no third parent, so `HEAD~2^3` names nothing, and Git says it can't find such a revision.
+
+| You write | Means | Here |
+| --- | --- | --- |
+| `HEAD~1`, `HEAD~`, `HEAD^`, `HEAD^1` | the (first) parent | Add night buses |
+| `HEAD~2`, `HEAD^^` | first parent's first parent | the merge |
+| `HEAD~2^2` | the merge's second parent | Add weekend trains |
+| `HEAD~3`, `HEAD~2^1` | the merge's first parent | Add ferry times |
+| `HEAD^2` | HEAD's second parent | nothing: HEAD isn't a merge |
+
+Because `~` always follows first parents, it walks along the line a branch was on and skips everything that was merged in. `git log --first-parent` walks the same line, which is a quick way to see a branch's story one merge at a time:
+
+```console run
+$ git log --oneline --first-parent
+ba2c221 Fix ferry time
+c4528de Add night buses
+5d413c3 Merge branch 'trains'
+ed822cf Add ferry times
+63e10f4 Add bus times
+033f510 Start timetable app
+```
+
+<Callout kind="tip" title="A file as it was in a commit">
+Any of these names can be followed by a colon and a path to mean "this file, in that commit": <code>git show HEAD~3:ferry.txt</code> prints <code>ferry.txt</code> as it was in "Add ferry times". A colon with no name in front, <code>:ferry.txt</code>, means the version in the staging area.
+</Callout>
+
+## Names that depend on where you are
+
+### `@{u}`: the upstream
+
+`@{u}` (or `@{upstream}`) names the upstream of the current branch: the remote-tracking branch it follows (line 3, station 3). `main@{u}` names `main`'s upstream from anywhere. It's how you ask "what's new on GitHub?" and "what haven't I pushed?" without typing remote names:
+
+```console run
+$ git rev-parse --abbrev-ref @{u}
+origin/main
+$ git rev-parse --symbolic-full-name @{u}
+refs/remotes/origin/main
+$ git status -sb
+## main...origin/main [ahead 1, behind 1]
+$ git log --oneline @{u}..
+ba2c221 Fix ferry time
+$ git log --oneline ..@{u}
+70d6c10 Add holiday timetable
+```
+
+`--abbrev-ref` gives a name instead of an id. `@{u}..` (with nothing after the dots, which means HEAD) lists what you have that the upstream doesn't: your unpushed commits. `..@{u}` lists what the upstream has that you don't: what a pull would bring in. Remember `@{u}` only shows what your last `git fetch` saw. (There's also `@{push}`, where `git push` would send the branch; with a normal setup it's the same as `@{u}`.)
+
+### `@{-1}`: the branch you were on before
+
+`@{-1}` names the branch you were on before the last switch, `@{-2}` the one before that. `git switch -` is the shortcut that uses it, and you can use it in any other command too:
+
+```console run
+$ git switch fares
+Switched to branch 'fares'
+$ git switch main
+Switched to branch 'main'
+Your branch and 'origin/main' have diverged,
+and have 1 and 1 different commits each, respectively.
+  (use "git pull" if you want to integrate the remote branch with yours)
+$ git rev-parse --abbrev-ref @{-1}
+fares
+$ git log --oneline main..@{-1}
+01cbc5d Add student discount
+d1f75a4 Add fare table
+```
+
+So after looking at a feature branch, `git merge @{-1}` or `git diff main @{-1}` works without retyping its name. It is worked out from the reflog's checkout entries, so it only knows about switches made in this repository.
+
+### `HEAD@{n}` and `main@{n}`: where it was before
+
+`HEAD@{n}` is where HEAD was n moves ago, and `main@{n}` is where `main` was n moves ago. These come from the reflog (line 4, station 4), so they can name commits that are on no branch any more:
+
+```console run
+$ git reflog -4
+ba2c221 HEAD@{0}: checkout: moving from fares to main
+01cbc5d HEAD@{1}: checkout: moving from main to fares
+ba2c221 HEAD@{2}: commit: Fix ferry time
+c4528de HEAD@{3}: checkout: moving from fares to main
+$ git show -s --oneline HEAD@{1}
+01cbc5d Add student discount
+$ git show -s --oneline main@{1}
+c4528de Add night buses
+```
+
+`HEAD@{1}` was on `fares`, because the previous move was the switch. `main@{1}` is `main` before its last move, the commit before "Fix ferry time". Unlike `HEAD~1`, these numbers change every time HEAD or the branch moves.
+
+### By date: `main@{yesterday}`
+
+The part in braces can also be a time: `main@{yesterday}`, `HEAD@{2.hours.ago}`, `main@{1.week.ago}` or `main@{2026-01-01 09:30}`. That means "where `main` pointed at that time, according to my reflog". It answers "what did my branch look like this morning?", which is great for undoing a day of experiments. But it's only as good as your reflog: it knows nothing about times before you cloned, and nothing about other people's computers. (The sessions in this course run on a fixed fake clock, so they can't show it.)
+
+To find commits by when they were *made* rather than where your branch was, filter the history instead: `git log --since=2.weeks --until=yesterday` or `git log -1 --before=2026-01-01 main`. Station 2 covers those filters.
+
+## By message: `:/text`
+
+`:/text` names the newest commit, reachable from any branch or tag, whose message matches `text` (a regular expression). `REV^{/text}` does the same but only searches the history of `REV`:
+
+```console run
+$ git show -s --oneline :/ferry
+ba2c221 Fix ferry time
+$ git show -s --oneline :/^Add.ferry
+ed822cf Add ferry times
+$ git show -s --oneline HEAD^{/train}
+5d413c3 Merge branch 'trains'
+```
+
+`:/ferry` found the newest commit mentioning ferry. `^Add.ferry` is a regular expression for messages *starting* with "Add" and a ferry, so it found the older one. And `HEAD^{/train}` found the merge, because "Merge branch 'trains'" contains "train" and is newer than "Add weekend trains". Handy for a quick `git show :/typo`, but check what it found before you reset or rebase to it.
+
+## Ranges: a..b and a...b
+
+Many commands, `git log` above all, take a **range**: a set of commits rather than one.
+
+<Fig name="h1-ranges" caption="Two dots: the commits reachable from the right side but not from the left. Three dots: the commits reachable from either side but not from both. Here <code>main</code> and <code>fares</code> have split at D." />
+
+### Two dots: in b, not in a
+
+`a..b` means "commits reachable from `b`, minus those reachable from `a`". Think of it as "what `b` has that `a` doesn't", or "what would come in if I merged `b` into `a`":
+
+```console run
+$ git log --oneline main..fares
+01cbc5d Add student discount
+d1f75a4 Add fare table
+$ git log --oneline fares..main
+ba2c221 Fix ferry time
+$ git rev-list --count main..fares
+2
+```
+
+Order matters: `main..fares` is fares' two new commits, `fares..main` is main's one. Leave a side out and it means `HEAD`, as in `@{u}..` above. `git rev-list --count` just counts.
+
+`a..b` is shorthand for a more general form: `b ^a`, where `^` in *front* of a name means "not reachable from this". The long form lets you exclude more than one branch, also written with `--not`:
+
+```console run
+$ git log --oneline fares ^main
+01cbc5d Add student discount
+d1f75a4 Add fare table
+$ git log --oneline fares --not main trains
+01cbc5d Add student discount
+d1f75a4 Add fare table
+```
+
+### Three dots: in either, but not both
+
+`a...b` is the **symmetric difference**: commits reachable from `a` or from `b`, but not from both. That's everything since the two split. Add `--left-right` to see which side each commit is on (`<` for the left name, `>` for the right):
+
+```console run
+$ git log --oneline main...fares
+ba2c221 Fix ferry time
+01cbc5d Add student discount
+d1f75a4 Add fare table
+$ git log --oneline --left-right main...fares
+< ba2c221 Fix ferry time
+> 01cbc5d Add student discount
+> d1f75a4 Add fare table
+$ git log --oneline --left-right HEAD...@{u}
+> 70d6c10 Add holiday timetable
+< ba2c221 Fix ferry time
+```
+
+The last one is the whole "ahead 1, behind 1" from `git status`, commit by commit. The point where the two sides split is their **merge base** (line 2, station 2), and `git merge-base` finds it:
+
+```console run
+$ git merge-base main fares
+c4528de42b04438d801193c89424840b1fa89d93
+```
+
+### The dots mean something different in git diff
+
+`git diff` compares two *snapshots*, not sets of commits, so it reads the dots its own way:
+
+| You write | git log lists | git diff compares |
+| --- | --- | --- |
+| `a..b` | commits in `b` not in `a` | snapshot `a` with snapshot `b` (same as `git diff a b`) |
+| `a...b` | commits in either, not both | the merge base of `a` and `b` with snapshot `b` |
+
+```console run
+$ git diff --stat main..fares
+ fares.txt | 2 ++
+ ferry.txt | 2 +-
+ 2 files changed, 3 insertions(+), 1 deletion(-)
+$ git diff --stat main...fares
+ fares.txt | 2 ++
+ 1 file changed, 2 insertions(+)
+```
+
+`main..fares` compares the two tips, so it also shows `ferry.txt`, changed on `main` (the opposite way round, as if `fares` had undone the fix). `main...fares` compares the merge base with `fares`, so it shows only what `fares` changed: exactly what a pull request from `fares` into `main` would show. When you want "what does this branch change?", use three dots with `git diff`.
+
+<Callout kind="gh" title="Ranges on GitHub">
+GitHub's compare view uses the same notation in its URL: <code>https://github.com/mitu/timetable/compare/main...fares</code> shows what <code>fares</code> changes since it split from <code>main</code>, which is what a pull request shows. With two dots, <code>main..fares</code>, it compares the two tips directly.
+</Callout>
+
+## git rev-parse: the name checker
+
+`git rev-parse` is the command underneath all of this. It turns names into ids and is the safest way to check a name before you use it in something drastic like a reset:
+
+| Command | Prints |
+| --- | --- |
+| `git rev-parse NAME` | the full id |
+| `git rev-parse --short NAME` | a short id (`--short=10` for 10 or more characters) |
+| `git rev-parse --abbrev-ref HEAD` | the current branch's name (`HEAD` if detached) |
+| `git rev-parse --abbrev-ref @{u}` | the upstream's name, e.g. `origin/main` |
+| `git rev-parse --symbolic-full-name @{u}` | the full ref, e.g. `refs/remotes/origin/main` |
+| `git rev-parse --verify NAME` | the id, or an error if NAME is not exactly one object |
+| `git rev-parse --show-toplevel` | the top folder of the repository |
+
+```console run
+$ git rev-parse --abbrev-ref HEAD
+main
+$ git rev-parse --verify nosuch
+fatal: Needed a single revision
+$ git rev-parse --show-toplevel
+/home/mitu/timetable
+```
+
+In scripts, `git rev-parse --verify` is the usual way to test whether a name exists: it fails (exit code 128) when it doesn't, and prints nothing else.
+
+## Try it
+
+This is the timetable app from the lesson, with GitHub ahead by one commit after a fetch. Try `git rev-parse --short HEAD~2^2`, `git log --oneline main..fares`, `git log --oneline main...fares`, `git log --oneline @{u}..` and `git reflog`, and `git show` any name you build. The playground understands ids, branch and tag names, `~`, `^`, `@{u}` and `HEAD@{n}`; it doesn't know `@{-1}` (use `git switch -`), dates or `:/text`.
+
+<Lab title="The timetable app, ready for naming"
+  setup={['github create timetable --readme', 'git clone https://github.com/you/timetable.git', 'cd timetable', 'echo "Bus 08:00" > bus.txt', 'git add bus.txt', 'git commit -m "Add bus times"', 'git switch -c trains', 'echo "Train 06:15" > train.txt', 'git add train.txt', 'git commit -m "Add train times"', 'echo "Sat-Sun 07:40" >> train.txt', 'git commit -am "Add weekend trains"', 'git switch main', 'echo "Ferry 07:00" > ferry.txt', 'git add ferry.txt', 'git commit -m "Add ferry times"', 'git merge --no-ff trains', 'git tag -a v1.0 -m "Version 1.0"', 'echo "Night bus 23:30" > night.txt', 'git add night.txt', 'git commit -m "Add night buses"', 'git push', 'git switch -c fares', 'echo "Bus: 20 taka" > fares.txt', 'git add fares.txt', 'git commit -m "Add fare table"', 'echo "Students: half price" >> fares.txt', 'git commit -am "Add student discount"', 'git switch main', 'echo "Ferry 07:30" > ferry.txt', 'git commit -am "Fix ferry time"', 'github commit main "Add holiday timetable" holiday.txt="Eid: no buses"', 'git fetch']}
+  intro="Try: git rev-parse --short HEAD~2^2, git show HEAD~2^2~1, git log --oneline main..fares, git log --oneline main...fares, git log --oneline @{u}.., git log --oneline ..@{u}" />
+
+## Challenges
+
+<Lab id="h1-1" title="Branch from a merge's second parent"
+  ask="The <b>trains</b> branch was merged and then deleted. Make a branch called <b>weekend-fix</b> at its old tip, <b>Add weekend trains</b>, by naming it from <code>main</code> with <code>~</code> and <code>^</code>."
+  setup={['git init', 'echo "# Timetable" > README.md', 'git add README.md', 'git commit -m "Start timetable app"', 'echo "Bus 08:00" > bus.txt', 'git add bus.txt', 'git commit -m "Add bus times"', 'git switch -c trains', 'echo "Train 06:15" > train.txt', 'git add train.txt', 'git commit -m "Add train times"', 'echo "Sat-Sun 07:40" >> train.txt', 'git commit -am "Add weekend trains"', 'git switch main', 'echo "Ferry 07:00" > ferry.txt', 'git add ferry.txt', 'git commit -m "Add ferry times"', 'git merge --no-ff trains', 'git branch -d trains', 'echo "Night bus 23:30" > night.txt', 'git add night.txt', 'git commit -m "Add night buses"', 'echo "Ferry 07:30" > ferry.txt', 'git commit -am "Fix ferry time"']}
+  goal={[
+    ['A branch weekend-fix exists', 'g.has("weekend-fix")'],
+    ['It points at Add weekend trains', 'g.msg("weekend-fix") === "Add weekend trains"'],
+    ['It is the second parent of the merge', 'g.same("weekend-fix", "main~2^2")'],
+    ['You are still on main', 'g.head() === "main"'],
+  ]}
+  hint="main~2 is the merge (two first-parents back). Its second parent is main~2^2. git branch weekend-fix main~2^2"
+  solution={['git branch weekend-fix main~2^2']} />
+
+<Lab id="h1-2" title="Tag an older commit by its position"
+  ask="Put a lightweight tag <b>v0.9</b> on <b>Add ferry times</b>, naming the commit with <code>~</code> from <code>main</code> (check it with <code>git show</code> before you tag)."
+  setup={['git init', 'echo "# Timetable" > README.md', 'git add README.md', 'git commit -m "Start timetable app"', 'echo "Bus 08:00" > bus.txt', 'git add bus.txt', 'git commit -m "Add bus times"', 'git switch -c trains', 'echo "Train 06:15" > train.txt', 'git add train.txt', 'git commit -m "Add train times"', 'echo "Sat-Sun 07:40" >> train.txt', 'git commit -am "Add weekend trains"', 'git switch main', 'echo "Ferry 07:00" > ferry.txt', 'git add ferry.txt', 'git commit -m "Add ferry times"', 'git merge --no-ff trains', 'echo "Night bus 23:30" > night.txt', 'git add night.txt', 'git commit -m "Add night buses"', 'echo "Ferry 07:30" > ferry.txt', 'git commit -am "Fix ferry time"']}
+  goal={[
+    ['The tag v0.9 exists', 'g.tag("v0.9") !== null'],
+    ['It is on Add ferry times', 'g.tag("v0.9") === g.id("main~3")'],
+    ['main has not moved', 'g.msg("main") === "Fix ferry time"'],
+  ]}
+  hint="Walk the first-parent line back from main: main~1 Add night buses, main~2 the merge, main~3 Add ferry times. git tag v0.9 main~3"
+  solution={['git show main~3', 'git tag v0.9 main~3']} />
+
+<Lab id="h1-3" title="Copy exactly a branch's own commits"
+  ask="You are on <b>main</b>. Switch to <b>release</b> (made at <code>v1.0</code>) and copy onto it exactly the commits that <b>fares</b> has and <b>main</b> doesn't, using one range."
+  setup={['git init', 'echo "# Timetable" > README.md', 'git add README.md', 'git commit -m "Start timetable app"', 'echo "Bus 08:00" > bus.txt', 'git add bus.txt', 'git commit -m "Add bus times"', 'echo "Ferry 07:00" > ferry.txt', 'git add ferry.txt', 'git commit -m "Add ferry times"', 'git tag v1.0', 'echo "Night bus 23:30" > night.txt', 'git add night.txt', 'git commit -m "Add night buses"', 'git switch -c fares', 'echo "Bus: 20 taka" > fares.txt', 'git add fares.txt', 'git commit -m "Add fare table"', 'echo "Students: half price" >> fares.txt', 'git commit -am "Add student discount"', 'git switch main', 'echo "Ferry 07:30" > ferry.txt', 'git commit -am "Fix ferry time"', 'git branch release v1.0']}
+  goal={[
+    ['release has exactly 2 commits after v1.0', 'g.only("release", "v1.0") === 2'],
+    ['They are the fare table and the discount', 'JSON.stringify(g.msgs("release").slice(0, 2)) === JSON.stringify(["Add student discount", "Add fare table"])'],
+    ['release did not get Add night buses', 'g.file("night.txt", "release") === null'],
+    ['You are on release', 'g.head() === "release"'],
+  ]}
+  hint="main..fares is what fares has that main doesn't. git log --oneline main..fares to check, then git switch release and git cherry-pick main..fares."
+  solution={['git switch release', 'git cherry-pick main..fares']} />
+
+<Lab id="h1-4" title="Detach at a commit named by a path"
+  ask="Without using an id, check out <b>Add train times</b> (on the merged trains line) as a detached HEAD, naming it from <code>main</code>."
+  setup={['git init', 'echo "# Timetable" > README.md', 'git add README.md', 'git commit -m "Start timetable app"', 'echo "Bus 08:00" > bus.txt', 'git add bus.txt', 'git commit -m "Add bus times"', 'git switch -c trains', 'echo "Train 06:15" > train.txt', 'git add train.txt', 'git commit -m "Add train times"', 'echo "Sat-Sun 07:40" >> train.txt', 'git commit -am "Add weekend trains"', 'git switch main', 'echo "Ferry 07:00" > ferry.txt', 'git add ferry.txt', 'git commit -m "Add ferry times"', 'git merge --no-ff trains', 'git branch -d trains', 'echo "Night bus 23:30" > night.txt', 'git add night.txt', 'git commit -m "Add night buses"']}
+  goal={[
+    ['HEAD is detached', 'g.detached()'],
+    ['HEAD is at Add train times', 'g.msg("HEAD") === "Add train times"'],
+    ['That is main~1^2~1', 'g.same("HEAD", "main~1^2~1")'],
+  ]}
+  hint="main~1 is the merge; ^2 steps into the trains line (Add weekend trains); ~1 goes one further back. git switch --detach main~1^2~1"
+  solution={['git switch --detach main~1^2~1']} />
+
+## When names go wrong
+
+- **`fatal: ambiguous argument 'HEAD~5': unknown revision`.** There aren't that many commits behind you on the first-parent line, or you're in a repository with fewer commits than you thought. Check with `git log --oneline --first-parent`.
+- **`HEAD^2` names nothing.** `^2` only exists on merge commits. Use `~2` for "two back".
+- **A short id is ambiguous.** Use more characters, or the full id from `git rev-parse`.
+- **`HEAD@{3}` gave a different commit than a minute ago.** Reflog numbers shift with every move. Look at `git reflog` again right before using one, or copy the id.
+- **`@{u}` fails with `no upstream configured`.** The branch has no upstream yet: `git push -u origin BRANCH` or `git branch -u origin/BRANCH` sets one.
+- **Your shell eats the braces or the caret.** Some shells treat these characters specially: Windows `cmd.exe` uses `^` as an escape character, PowerShell reads `@{...}` as its own syntax, and zsh with some options treats `^` and `~` as patterns. Put the name in quotes: `git show "HEAD@{2}"`, `git show "HEAD^2"`.
+
+## Quiz
+
+<Quiz q={[
+  {q: 'HEAD is a merge commit. What is HEAD^2?', o: ['The commit two steps back on the first-parent line', 'The merge\'s second parent: the tip of the branch that was merged in', 'Where HEAD was two moves ago', 'The same as HEAD~2'], a: 1, w: 'The caret with a number picks a parent of one commit. ~2 would walk two first parents back, and HEAD@{2} is a reflog position.'},
+  {q: 'Which name is always the same commit as HEAD~2?', o: ['HEAD^2', 'HEAD@{2}', 'HEAD^^', 'HEAD~1^2'], a: 2, w: 'Each ^ alone takes the first parent, so HEAD^^ walks two first parents back, exactly like HEAD~2.'},
+  {q: 'What does git log main..feature list?', o: ['Commits in main that feature doesn\'t have', 'Every commit on either branch', 'Commits on either branch but not both', 'Commits in feature that main doesn\'t have'], a: 3, w: 'a..b means reachable from b but not from a: here, what feature would bring into main.'},
+  {q: 'What does git diff main...feature compare?', o: ['The merge base of main and feature with the tip of feature', 'The tips of main and feature', 'main with your working tree', 'Every commit on both branches'], a: 0, w: 'With three dots git diff starts from the merge base, so it shows only what feature changed, like a pull request does.'},
+  {q: 'You just switched from feature to main. Which name refers to feature?', o: ['@{u}', '@{-1}', 'HEAD~1', 'main^2'], a: 1, w: '@{-1} is the branch you were on before the last switch; git switch - uses it. @{u} is the upstream, and HEAD~1 is main\'s parent.'},
+]} />
+
+## Exercises
+
+<details>
+<summary>1. Name these commits</summary>
+
+Using the graph in the first session, with HEAD on "Fix ferry time", write a name relative to HEAD for: (a) "Add bus times"; (b) "Add train times"; (c) "Start timetable app"; (d) the commit `origin/main` points at, without using its id.
+
+Answer: (a) `HEAD~4`. (b) `HEAD~2^2~1` (the merge, its second parent, one back). (c) `HEAD~5`. (d) `@{u}` (or `origin/main`); it isn't reachable from HEAD at all, so no `~`/`^` path from HEAD leads to it. Check each with `git show -s --oneline NAME`.
+</details>
+
+<details>
+<summary>2. Before you push, before you pull</summary>
+
+Write one command for each: (a) the commits you'd push with `git push`; (b) the commits a `git pull` would bring in; (c) both, marked by side; (d) how many commits you're ahead.
+
+Answer:
+
+```console
+$ git fetch
+$ git log --oneline @{u}..
+$ git log --oneline ..@{u}
+$ git log --oneline --left-right HEAD...@{u}
+$ git rev-list --count @{u}..
+```
+
+The `git fetch` first makes sure `@{u}` is up to date.
+</details>
+
+<details>
+<summary>3. Review a branch the way a pull request does</summary>
+
+A teammate asks you to review `feature/login` before they open a pull request into `main`. Which commands show (a) its commits and (b) its changes, without anything that changed on `main` since it branched?
+
+Answer: (a) `git log --oneline main..feature/login` lists only its own commits. (b) `git diff main...feature/login` (three dots) diffs from the merge base, so `main`'s newer changes don't appear. With two dots, `git diff main..feature/login` would also show `main`'s new work as if the branch had undone it.
+</details>
+
+## Build: a set of commits picked out by name
+
+In any repository of your own that has at least one merge (or make one: a branch with two commits merged with `git merge --no-ff`):
+
+1. Run `git log --oneline --graph --all` and keep it on screen.
+2. For five commits in the graph, write a name relative to `HEAD` or a branch, using `~` and `^` (at least one through a merge's second parent). Check each with `git show -s --oneline NAME`.
+3. Use `git rev-parse --short` and `git rev-parse --short=4` on the same commit, and try `git show` with the four-character form.
+4. Make a branch, commit on it twice, switch back, and use `@{-1}` in `git log --oneline main..@{-1}`.
+5. Compare your branch with `main` three ways: `git log --oneline main..BRANCH`, `git log --oneline --left-right main...BRANCH`, and `git diff --stat main...BRANCH`. Then try `git diff --stat main..BRANCH` and explain the difference.
+6. If the repository has an upstream, run `git log --oneline @{u}..` and `..@{u}` after a `git fetch`.
+7. Find a commit by a word in its message with `git show -s --oneline :/word`.
+
+| Name | Means |
+| --- | --- |
+| `a1b2c3d` | a commit id, full or a unique start of at least 4 characters |
+| `main`, `v1.0`, `origin/main` | branch, tag, remote-tracking branch (`refs/heads/main` etc. in full) |
+| `HEAD`, `@` | what you have checked out |
+| `REV~n` | n commits back, following first parents |
+| `REV^n` | the nth parent of REV (n = 2 on a merge: the merged branch) |
+| `REV:path` | a file as it is in REV |
+| `@{u}`, `BRANCH@{u}` | the upstream (remote-tracking branch) |
+| `@{-1}` | the branch you were on before |
+| `HEAD@{n}`, `BRANCH@{n}` | where it was n moves ago (reflog) |
+| `BRANCH@{yesterday}` | where it was at that time (reflog) |
+| `:/text`, `REV^{/text}` | newest commit whose message matches text |
+| `a..b` | in b, not in a (`git diff`: a vs b) |
+| `a...b` | in a or b, not both (`git diff`: merge base vs b) |
+| `b ^a`, `b --not a c` | in b, not in a (or c) |

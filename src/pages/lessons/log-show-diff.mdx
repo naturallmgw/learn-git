@@ -1,0 +1,565 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Looking at history: log, show and diff"
+line: a
+module: a6
+meta: "about 45 minutes · real Git sessions · 1 playground · 3 challenges · 5-question quiz · 3 exercises"
+lede: "A repository is only as useful as your ability to read it. Learn to list commits with git log and its most useful options, open any single commit with git show, compare any two versions with git diff, name commits with HEAD and HEAD~1, and read the lines of a diff with confidence."
+---
+import Fig from '../../components/Fig.astro';
+import Lab from '../../components/Lab.astro';
+import Quiz from '../../components/Quiz.astro';
+import Callout from '../../components/Callout.astro';
+
+## The picture
+
+<Fig name="a6-head" caption="The recipe site's history. <code>HEAD</code> is the commit you're on; <code>HEAD~1</code> is one step back, <code>HEAD~2</code> two steps, and so on along the main line. A merge commit has two parents, and <code>^2</code> reaches the second one." />
+
+Three ideas carry this lesson:
+
+1. **`git log` lists commits, `git show` opens one commit, and `git diff` compares two versions.** Between them they answer almost any question about a project's past: what changed, when, who did it and why.
+2. **You can name any commit** by its id, by a branch name, or by counting back from where you are: `HEAD`, `HEAD~1`, `HEAD~2`.
+3. **A diff is a list of lines removed (`-`) and added (`+`)**, with a few unchanged lines around them for context. Once you can read one, every Git tool and every pull request on GitHub becomes readable too.
+
+## The project we'll read
+
+Mitu and Sam are building a small recipe website. It already has nine commits, including a branch called `search` that was merged back into `main`. All the commands in this lesson only **read** history; none of them change anything, so you can run them as often as you like.
+
+## git log: the list of commits
+
+With no options, `git log` prints every commit on the current branch, newest first. Here are just the two newest, using `-n 2`:
+
+```console run setup=a6-site
+$ git log -n 2
+commit e183e7581a0550a5441a587965e5a929f350a3e6
+Author: Mitu Akter <mitu@example.com>
+Date:   Thu Jan 1 09:17:00 2026 +0600
+
+    Fix typo in dal recipe
+
+commit d9744443ae995d1d4d73c992ecadffde9082c574
+Merge: 7292024 1e24125
+Author: Mitu Akter <mitu@example.com>
+Date:   Thu Jan 1 09:16:00 2026 +0600
+
+    Merge branch 'search'
+```
+
+Each entry shows the commit's full id, its author, the date and the whole message, indented. The merge commit has an extra line, `Merge:`, naming its two parents.
+
+<Callout kind="tip" title="Stuck in the log? Press q">
+In a real terminal, a long <code>git log</code> opens in a <i>pager</i>, a program that shows one screen at a time. Press <kbd>Space</kbd> for the next page, <kbd>b</kbd> to go back, <kbd>/</kbd> and a word to search, and <kbd>q</kbd> to quit. If you'd rather have the output printed straight to the terminal, run <code>git --no-pager log</code>.
+</Callout>
+
+### One line per commit: --oneline
+
+Most of the time you want a short list. `--oneline` prints a shortened id and the first line of the message:
+
+```console run
+$ git log --oneline
+e183e75 Fix typo in dal recipe
+d974444 Merge branch 'search'
+7292024 Add README
+1e24125 Link search from the home page
+141b6b2 Add search box
+5fede87 Make headings green
+58d8964 Add dal recipe
+06019ae Add a stylesheet
+c8a6c2d Add home page
+```
+
+The short id is the first seven characters of the full one. Any unique start of an id (at least four characters) works wherever Git wants a commit, so you rarely need to type a full 40-character id.
+
+### The shape of history: --graph and --all
+
+A plain list hides the fact that two commits were made on a branch. `--graph` draws the shape at the left, and `--all` includes every branch, not just the one you're on:
+
+```console run
+$ git log --oneline --graph --all --decorate
+* e183e75 (HEAD -> main) Fix typo in dal recipe
+*   d974444 Merge branch 'search'
+|\
+| * 1e24125 (search) Link search from the home page
+| * 141b6b2 Add search box
+* | 7292024 Add README
+|/
+* 5fede87 Make headings green
+* 58d8964 Add dal recipe
+* 06019ae Add a stylesheet
+* c8a6c2d Add home page
+```
+
+Each `*` is a commit; the lines show which commit came from which. The search branch split off after "Make headings green", got two commits, and was merged back. The names in brackets are **decorations**: `HEAD -> main` means you're on `main` and it points here, and `(search)` marks where the `search` branch points. When you type `git log` in a terminal, Git adds decorations by itself; `--decorate` is only here because these sessions don't run in a real terminal. Many people keep this combination as a shortcut (line 6, station 5 shows how to make aliases), because it's the quickest picture of a repository.
+
+### How many: -n
+
+`-n 3` (or just `-3`) limits the list to the newest three commits. Combine it with any other option:
+
+```console run
+$ git log --oneline -3
+e183e75 Fix typo in dal recipe
+d974444 Merge branch 'search'
+7292024 Add README
+```
+
+### Which files: --stat
+
+`--stat` adds a summary of which files each commit touched and how many lines changed:
+
+```console run
+$ git log --stat -n 2 --oneline
+e183e75 Fix typo in dal recipe
+ dal.md | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+d974444 Merge branch 'search'
+```
+
+`2 +-` means two lines changed in `dal.md`: one added and one removed. (That's how Git counts an edited line: the old version removed, the new version added.) The merge commit shows no files, because `git log` doesn't show what a merge changed unless you ask; its changes came from the two commits on the branch.
+
+### The changes themselves: -p
+
+`-p` (for *patch*) shows the full diff of each commit:
+
+```console run
+$ git log -p -n 1
+commit e183e7581a0550a5441a587965e5a929f350a3e6
+Author: Mitu Akter <mitu@example.com>
+Date:   Thu Jan 1 09:17:00 2026 +0600
+
+    Fix typo in dal recipe
+
+diff --git a/dal.md b/dal.md
+index 06d12bc..f14cd32 100644
+--- a/dal.md
++++ b/dal.md
+@@ -1,6 +1,6 @@
+ # Dal
+ Serves 2.
+
+-1. Rinse the lentills.
++1. Rinse the lentils.
+ 2. Boil with water and turmeric for 20 minutes.
+ 3. Add salt and serve.
+```
+
+That's the whole story of a commit: who, when, why, and exactly what. [Reading a diff](#reading-a-diff) below explains every line.
+
+### Filtering: --author, --grep and a file name
+
+Three filters answer the most common questions:
+
+```console run
+$ git log --oneline --author=Sam
+7292024 Add README
+5fede87 Make headings green
+$ git log --oneline --grep=search
+d974444 Merge branch 'search'
+1e24125 Link search from the home page
+141b6b2 Add search box
+$ git log --oneline -- style.css
+5fede87 Make headings green
+06019ae Add a stylesheet
+```
+
+- `--author=Sam` keeps commits whose author name or email contains "Sam". It's a pattern, so `--author=sam@example.com` works too.
+- `--grep=search` keeps commits whose **message** contains the word. Add `-i` to ignore upper and lower case.
+- `-- style.css` keeps only commits that changed that file. The `--` tells Git that what follows is a file name, not a branch name. Put several names, or a folder, after it.
+
+### By date: --since and --until
+
+You can also limit the list by time. These take dates in plain English, which makes them easy to remember:
+
+```console
+$ git log --oneline --since="2 weeks ago"
+$ git log --oneline --since="yesterday"
+$ git log --oneline --since="2026-03-01" --until="2026-03-31"
+```
+
+The first lists commits from the last two weeks, the second since yesterday, and the third everything made in March 2026. `--after` and `--before` are other names for the same options. (The sessions in this course run on a pretend clock, all on 1 January 2026, so we don't show their output here.)
+
+### Your own layout: --format
+
+`--format` lets you choose exactly what each line shows. You write a pattern, and Git fills in the placeholders:
+
+```console run
+$ git log --format="%h %an: %s" -n 4
+e183e75 Mitu Akter: Fix typo in dal recipe
+d974444 Mitu Akter: Merge branch 'search'
+7292024 Sam: Add README
+1e24125 Mitu Akter: Link search from the home page
+$ git log --format="%h %ad %s" --date=short -n 2
+e183e75 2026-01-01 Fix typo in dal recipe
+d974444 2026-01-01 Merge branch 'search'
+```
+
+| Placeholder | Shows |
+| --- | --- |
+| `%H` / `%h` | Full / short commit id |
+| `%an` / `%ae` | Author name / email |
+| `%ad` / `%ar` | Author date / how long ago ("3 days ago") |
+| `%s` | Subject, the first line of the message |
+| `%b` | Body, the rest of the message |
+| `%p` | Short ids of the parents |
+| `%d` | Decorations such as `(HEAD -> main)` |
+| `%n` | A new line |
+
+`--date=short` prints dates as `2026-01-01`; `--date=relative` prints "2 hours ago". Ready-made layouts exist too: `--format=short`, `--format=full`, `--format=fuller` (which also shows the *committer*, who may differ from the author when someone applies another person's work).
+
+| Option | What it does |
+| --- | --- |
+| `--oneline` | One line per commit |
+| `--graph` | Draw the branch shape |
+| `--all` | Include every branch, not just the current one |
+| `-n 5` or `-5` | Only the newest five |
+| `--stat` | List the files each commit changed |
+| `-p` | Show each commit's full diff |
+| `--author=name` | Only commits by matching authors |
+| `--grep=word` | Only commits whose message matches |
+| `--since=` / `--until=` | Only commits in a time range |
+| `-- path` | Only commits that changed that file or folder |
+| `--format="..."` | Your own layout |
+| `--reverse` | Oldest first |
+
+## git show: open one commit
+
+`git show` displays one commit: the same header as `git log`, followed by its diff. With no argument it shows `HEAD`, the commit you're on:
+
+```console run
+$ git show --stat
+commit e183e7581a0550a5441a587965e5a929f350a3e6
+Author: Mitu Akter <mitu@example.com>
+Date:   Thu Jan 1 09:17:00 2026 +0600
+
+    Fix typo in dal recipe
+
+ dal.md | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+$ git show 5fede87
+commit 5fede878bc3e6ba2f38f1bdbf80b11718ed7dd11
+Author: Sam <sam@example.com>
+Date:   Thu Jan 1 09:08:00 2026 +0600
+
+    Make headings green
+
+diff --git a/style.css b/style.css
+index 2538753..8cdb592 100644
+--- a/style.css
++++ b/style.css
+@@ -1,2 +1,2 @@
+ body { font-family: sans-serif; }
+-h1 { color: black; }
++h1 { color: green; }
+```
+
+Give it any way of naming a commit (an id, a branch, `HEAD~2`, a tag) and it shows that one. `--stat` swaps the diff for the list of files.
+
+`git show` can also print a **whole file as it was** in any commit. Write the commit, a colon, and the file's path:
+
+```console run
+$ git show HEAD~4:dal.md
+# Dal
+Serves 2.
+
+1. Rinse the lentills.
+2. Boil with water and turmeric for 20 minutes.
+3. Add salt and serve.
+```
+
+That's `dal.md` as it was four commits back, typo and all. Nothing in your folder changes; Git just prints it. To save an old version in a file, redirect it: `git show HEAD~4:dal.md > old-dal.md`.
+
+## Naming commits: HEAD, HEAD~1 and friends
+
+Typing ids gets tiring. Git lets you name commits relative to where you are.
+
+- **`HEAD`** is the commit you're on right now. Usually HEAD points at a branch (here, `main`), and the branch points at a commit.
+- **`HEAD~1`** is HEAD's parent: one commit back. `HEAD~2` is two back, `HEAD~3` three back, and so on.
+- **`HEAD^`** means the same as `HEAD~1`. (On Windows' Command Prompt, `^` is special, so type `HEAD~1` or put it in quotes.)
+- **`~` works on any name**: `main~2`, `search~1`, `5fede87~1`.
+
+```console run
+$ cat .git/HEAD
+ref: refs/heads/main
+$ git rev-parse --short HEAD
+e183e75
+$ git rev-parse --short HEAD~1
+d974444
+$ git log --oneline -n 1 HEAD~2
+7292024 Add README
+$ git log --oneline -n 1 HEAD~3
+5fede87 Make headings green
+```
+
+The file `.git/HEAD` says "I'm on main". `git rev-parse` turns names into ids, which is a handy way to check what a name means.
+
+Look at the jump from `HEAD~2` to `HEAD~3`: it goes from "Add README" straight to "Make headings green", skipping the two search commits. That's because `~` always follows the **first parent**. A merge commit has two parents: the first is the commit that was on the branch you merged *into* (`main`), and the second is the tip of the branch you merged *in* (`search`). To reach the second parent, use `^2`:
+
+```console run
+$ git log --oneline -n 1 HEAD~1^2
+1e24125 Link search from the home page
+$ git log --oneline -n 1 HEAD~1^2~1
+141b6b2 Add search box
+```
+
+Read `HEAD~1^2~1` left to right: one step back (the merge), its second parent (the tip of `search`), one more step back. You won't need this often, but the picture at the top of the lesson shows every name at once, and line 5, station 1 has many more ways to name commits.
+
+| Name | Means |
+| --- | --- |
+| `HEAD` | Where you are now |
+| `HEAD~1` or `HEAD^` | One commit back (first parent) |
+| `HEAD~3` | Three commits back along first parents |
+| `HEAD^2` | The second parent of a merge commit |
+| `main`, `search` | The commit a branch points at |
+| `main~2` | Two commits back from main |
+| `7292024` | A commit by (the start of) its id |
+
+## git diff between commits
+
+In station 5 you used `git diff` to compare your working tree with the staging area. Give it two commits and it compares those two snapshots instead, showing how to get from the first to the second:
+
+```console run
+$ git diff HEAD~1 HEAD
+diff --git a/dal.md b/dal.md
+index 06d12bc..f14cd32 100644
+--- a/dal.md
++++ b/dal.md
+@@ -1,6 +1,6 @@
+ # Dal
+ Serves 2.
+
+-1. Rinse the lentills.
++1. Rinse the lentils.
+ 2. Boil with water and turmeric for 20 minutes.
+ 3. Add salt and serve.
+$ git diff HEAD~4 HEAD --stat
+ README.md  | 2 ++
+ dal.md     | 2 +-
+ index.html | 2 ++
+ search.js  | 4 ++++
+ style.css  | 2 +-
+ 5 files changed, 10 insertions(+), 2 deletions(-)
+```
+
+`git diff HEAD~1 HEAD` shows the same changes as `git show` does for the newest commit. With commits further apart, it adds up everything that changed in between: from `HEAD~4` to `HEAD`, five files changed across six commits. **Order matters**: `git diff HEAD HEAD~4` shows the same changes backwards, with every `+` and `-` swapped.
+
+Narrow it down the same ways as `git log`:
+
+```console run
+$ git diff --name-only HEAD~4 HEAD
+README.md
+dal.md
+index.html
+search.js
+style.css
+$ git diff HEAD~4 HEAD -- index.html
+diff --git a/index.html b/index.html
+index b521c0b..c65e4ce 100644
+--- a/index.html
++++ b/index.html
+@@ -1,2 +1,4 @@
+ <h1>Recipes</h1>
+ <p>Food we cook at home.</p>
++<input id="q" placeholder="Search">
++<script src="search.js"></script>
+$ git diff --word-diff HEAD~1 HEAD
+diff --git a/dal.md b/dal.md
+index 06d12bc..f14cd32 100644
+--- a/dal.md
++++ b/dal.md
+@@ -1,6 +1,6 @@
+# Dal
+Serves 2.
+
+1. Rinse the [-lentills.-]{+lentils.+}
+2. Boil with water and turmeric for 20 minutes.
+3. Add salt and serve.
+```
+
+`--name-only` lists just the file names, `-- index.html` limits the diff to one file, and `--word-diff` marks the changed words inside a line, `[-removed-]{+added+}`, which is much easier to read for prose than whole-line changes.
+
+| Command | Compares |
+| --- | --- |
+| `git diff` | Working tree with the staging area (unstaged changes) |
+| `git diff --staged` | Staging area with HEAD (what you'll commit) |
+| `git diff HEAD` | Working tree with HEAD (all your uncommitted changes) |
+| `git diff A B` | Commit A with commit B |
+| `git diff A B -- file` | Only that file, between A and B |
+| `git diff main search` | The tips of two branches |
+
+<Callout kind="gh">
+On GitHub, every commit has a page with its diff: click the commit count above a repository's file list (or <b>History</b> on a file's page), then click a commit. The <b>Files changed</b> tab of a pull request is a diff too, drawn side by side or in one column. Add <code>.diff</code> to the end of a commit's or pull request's address to get the plain diff text, exactly as Git prints it.
+</Callout>
+
+## Reading a diff
+
+Git prints diffs in the **unified diff** format, which almost every tool understands. Here it is, part by part:
+
+<Fig name="a6-diff" caption="A unified diff. The header says which file; each hunk starts with <code>@@</code> and says which lines it covers; then every line starts with a space (unchanged), <code>-</code> (removed) or <code>+</code> (added)." />
+
+- **`diff --git a/dal.md b/dal.md`**: the file being compared. `a/` is the old side, `b/` the new side. If the file was renamed, the two names differ.
+- **`index 06d12bc..f14cd32 100644`**: short ids of the file's old and new contents, and its mode (`100644` is an ordinary file; `100755` is a file you can run). You can ignore this line.
+- **`--- a/dal.md` and `+++ b/dal.md`**: which side the `-` and `+` lines come from. A new file shows `--- /dev/null`, meaning "nothing before"; a deleted file shows `+++ /dev/null`.
+- **`@@ -1,6 +1,6 @@`**: the start of a **hunk**. `-1,6` means "in the old file, starting at line 1, 6 lines"; `+1,6` means the same for the new file. When lines are added, the second count is bigger. Any text after the second `@@` (like `Method:` in station 5) is a nearby heading Git shows to help you find your place.
+- **Lines starting with a space** are context: unchanged lines, usually three on each side, so you can see where the change sits.
+- **Lines starting with `-`** were removed and **lines starting with `+`** were added. A line that was edited appears as a removed line followed by an added line.
+
+<Callout kind="tip" title="Seeing ^M or \ No newline at end of file">
+<code>\ No newline at end of file</code> means the last line of the file has no line break after it; some editors add one and some don't, so the line looks changed. <code>^M</code> at the ends of lines means Windows line endings (CRLF) crept in; station 2's <code>.gitattributes</code> fixes that.
+</Callout>
+
+## What changed in one file, and who changed it
+
+Three commands help when your question is about a single file:
+
+```console run
+$ git log --oneline --follow -- dal.md
+e183e75 Fix typo in dal recipe
+58d8964 Add dal recipe
+$ git blame dal.md
+58d89648 (Mitu Akter 2026-01-01 09:07:00 +0600 1) # Dal
+58d89648 (Mitu Akter 2026-01-01 09:07:00 +0600 2) Serves 2.
+58d89648 (Mitu Akter 2026-01-01 09:07:00 +0600 3)
+e183e758 (Mitu Akter 2026-01-01 09:17:00 +0600 4) 1. Rinse the lentils.
+58d89648 (Mitu Akter 2026-01-01 09:07:00 +0600 5) 2. Boil with water and turmeric for 20 minutes.
+58d89648 (Mitu Akter 2026-01-01 09:07:00 +0600 6) 3. Add salt and serve.
+```
+
+- `git log --follow -- file` lists the commits that changed the file. `--follow` keeps going back through renames, so history isn't lost when a file was moved.
+- `git log -p -- file` adds each of those commits' changes.
+- `git blame file` shows, for each line, the commit that last changed it, who made it and when. Line 4 was last changed by the typo fix; the rest date from the commit that added the recipe. Despite its name, blame is for finding out *why* a line is the way it is, so you can read that commit's message.
+
+GitHub has the same view: open a file and click **Blame**. The playground doesn't do `git blame`, so try it on your own computer.
+
+## Try it
+
+This playground holds the recipe site's history, merged branch and all. Explore it with `git log` and its options, `git show`, and `git diff`. The playground understands `--oneline`, `--all`, `-n`, `--author`, `--grep`, `--stat`, `-p`, `--reverse` and `-- file`; it doesn't do `--format`, `--since` or `git blame`, and with `--graph` it leaves out the ASCII drawing because the map above the terminal already draws the graph.
+
+<Lab title="The recipe site's history"
+  setup={['git init', 'echo "<h1>Recipes</h1>" > index.html', 'git add index.html', 'git commit -m "Add home page"', 'echo "h1 { color: black; }" > style.css', 'git add style.css', 'git commit -m "Add a stylesheet"', 'echo "# Dal" > dal.md', 'echo "1. Rinse the lentills." >> dal.md', 'git add dal.md', 'git commit -m "Add dal recipe"', 'git config user.name "Sam"', 'sed -i "s/black/green/" style.css', 'git commit -am "Make headings green"', 'git config user.name "You"', 'git switch -c search', 'echo "function search(q) {}" > search.js', 'git add search.js', 'git commit -m "Add search box"', 'echo "<script src=search.js></script>" >> index.html', 'git commit -am "Link search from the home page"', 'git switch main', 'git config user.name "Sam"', 'echo "# Recipe site" > README.md', 'git add README.md', 'git commit -m "Add README"', 'git config user.name "You"', 'git merge --no-ff search -m "Merge branch search"', 'sed -i "s/lentills/lentils/" dal.md', 'git commit -am "Fix typo in dal recipe"']}
+  intro="Nine commits by you and Sam. Try: git log --oneline --all, git log --author=Sam --oneline, git show HEAD~3, git show HEAD~2:dal.md, git diff HEAD~4 HEAD --stat, git log --oneline -- style.css" />
+
+## Challenges
+
+These challenges ask questions about history. You answer each one by putting a **tag** (a fixed label on a commit; line 3, station 6 covers tags properly) or a **branch** on the commit you found. `git tag NAME COMMIT` and `git branch NAME COMMIT` both take any name for a commit: an id, `HEAD~2`, `search~1`.
+
+<Lab id="a6-1" title="Where did search begin?"
+  ask="Find the commit that first added <code>search.js</code> and tag it <b>search-start</b>."
+  setup={['git init', 'echo "<h1>Recipes</h1>" > index.html', 'git add index.html', 'git commit -m "Add home page"', 'echo "h1 { color: black; }" > style.css', 'git add style.css', 'git commit -m "Add a stylesheet"', 'echo "# Dal" > dal.md', 'echo "1. Rinse the lentills." >> dal.md', 'git add dal.md', 'git commit -m "Add dal recipe"', 'git config user.name "Sam"', 'sed -i "s/black/green/" style.css', 'git commit -am "Make headings green"', 'git config user.name "You"', 'git switch -c search', 'echo "function search(q) {}" > search.js', 'git add search.js', 'git commit -m "Add search box"', 'echo "<script src=search.js></script>" >> index.html', 'git commit -am "Link search from the home page"', 'git switch main', 'git config user.name "Sam"', 'echo "# Recipe site" > README.md', 'git add README.md', 'git commit -m "Add README"', 'git config user.name "You"', 'git merge --no-ff search -m "Merge branch search"', 'sed -i "s/lentills/lentils/" dal.md', 'git commit -am "Fix typo in dal recipe"']}
+  goal={[
+    ['The tag search-start exists', 'g.tag("search-start") !== null'],
+    ['It marks the commit that added search.js', 'g.msg("search-start") === "Add search box"'],
+  ]}
+  hint="git log --oneline -- search.js lists the commits that touched the file; the oldest one (the bottom line) added it. Then git tag search-start followed by its id."
+  solution={['git log --oneline -- search.js', 'git tag search-start search~1']} />
+
+<Lab id="a6-2" title="Sam's first commit"
+  ask="Sam made two commits in this project. Tag Sam's <b>first</b> (oldest) commit <b>sam-first</b>."
+  setup={['git init', 'echo "<h1>Recipes</h1>" > index.html', 'git add index.html', 'git commit -m "Add home page"', 'echo "h1 { color: black; }" > style.css', 'git add style.css', 'git commit -m "Add a stylesheet"', 'echo "# Dal" > dal.md', 'echo "1. Rinse the lentills." >> dal.md', 'git add dal.md', 'git commit -m "Add dal recipe"', 'git config user.name "Sam"', 'sed -i "s/black/green/" style.css', 'git commit -am "Make headings green"', 'git config user.name "You"', 'git switch -c search', 'echo "function search(q) {}" > search.js', 'git add search.js', 'git commit -m "Add search box"', 'echo "<script src=search.js></script>" >> index.html', 'git commit -am "Link search from the home page"', 'git switch main', 'git config user.name "Sam"', 'echo "# Recipe site" > README.md', 'git add README.md', 'git commit -m "Add README"', 'git config user.name "You"', 'git merge --no-ff search -m "Merge branch search"', 'sed -i "s/lentills/lentils/" dal.md', 'git commit -am "Fix typo in dal recipe"']}
+  goal={[
+    ['The tag sam-first exists', 'g.tag("sam-first") !== null'],
+    ['It marks Sam\'s oldest commit', 'g.msg("sam-first") === "Make headings green" && g.world.commits[g.id("sam-first")].author === "Sam"'],
+  ]}
+  hint="git log --oneline --author=Sam lists Sam's commits, newest first; add --reverse to put the oldest first."
+  solution={['git log --oneline --author=Sam --reverse', 'git tag sam-first HEAD~3']} />
+
+<Lab id="a6-3" title="Two steps back"
+  ask="Without switching branches, create a branch called <b>before-merge</b> at <code>HEAD~2</code>, and check with <code>git log</code> which commit that is."
+  setup={['git init', 'echo "<h1>Recipes</h1>" > index.html', 'git add index.html', 'git commit -m "Add home page"', 'echo "h1 { color: black; }" > style.css', 'git add style.css', 'git commit -m "Add a stylesheet"', 'echo "# Dal" > dal.md', 'echo "1. Rinse the lentills." >> dal.md', 'git add dal.md', 'git commit -m "Add dal recipe"', 'git config user.name "Sam"', 'sed -i "s/black/green/" style.css', 'git commit -am "Make headings green"', 'git config user.name "You"', 'git switch -c search', 'echo "function search(q) {}" > search.js', 'git add search.js', 'git commit -m "Add search box"', 'echo "<script src=search.js></script>" >> index.html', 'git commit -am "Link search from the home page"', 'git switch main', 'git config user.name "Sam"', 'echo "# Recipe site" > README.md', 'git add README.md', 'git commit -m "Add README"', 'git config user.name "You"', 'git merge --no-ff search -m "Merge branch search"', 'sed -i "s/lentills/lentils/" dal.md', 'git commit -am "Fix typo in dal recipe"']}
+  goal={[
+    ['The branch before-merge exists', 'g.has("before-merge")'],
+    ['It points at HEAD~2, the commit just before the merge on main', 'g.msg("before-merge") === "Add README"'],
+    ['You are still on main', 'g.head() === "main"'],
+  ]}
+  hint="git branch NAME START makes a branch at any commit without switching to it. Then git log --oneline -n 1 before-merge."
+  solution={['git branch before-merge HEAD~2', 'git log --oneline -n 1 before-merge']} />
+
+## When things go wrong
+
+- **`fatal: ambiguous argument 'style.css': unknown revision or path not in the working tree.`** Git couldn't tell whether you meant a commit or a file (often because the file no longer exists). Put `--` before file names: `git log -- style.css`.
+- **`fatal: ambiguous argument 'HEAD~9': unknown revision`.** There aren't that many commits behind HEAD. Count with `git log --oneline`.
+- **`git log` shows nothing for a file you know changed.** The file may have been renamed; add `--follow`. Or you're on a branch that doesn't have those commits; add `--all`.
+- **The terminal is stuck after `git log`.** You're in the pager. Press `q`.
+- **`git diff` prints nothing.** There's no difference between the two things it compares. Plain `git diff` shows only *unstaged* changes; for staged ones use `git diff --staged`, and between commits give two names.
+
+## Quiz
+
+<Quiz q={[
+  {q: 'Which command lists the newest five commits, one line each?', o: ['git show -5', 'git log --oneline -5', 'git diff -5', 'git log --stat'], a: 1, w: 'git log lists commits; --oneline makes each one line and -5 (or -n 5) keeps the newest five.'},
+  {q: 'You are on main. What does HEAD~2 mean?', o: ['The second branch', 'Two commits after HEAD', 'The commit two steps back along first parents', 'The second parent of HEAD'], a: 2, w: '~N counts back along first parents. The second parent of a merge is HEAD^2.'},
+  {q: 'What does git show HEAD~1:index.html print?', o: ['The whole of index.html as it was one commit back', 'The diff of index.html in the last commit', 'The commit message of HEAD~1', 'Nothing; the syntax is wrong'], a: 0, w: 'COMMIT:PATH names a file inside a commit, and git show prints its contents.'},
+  {q: 'In a diff, a line reads -h1 { color: black; } followed by +h1 { color: green; }. What happened?', o: ['Two lines were added', 'The file was deleted', 'Nothing; these are context lines', 'One line was changed from black to green'], a: 3, w: 'An edited line appears as the old line removed (-) followed by the new line added (+).'},
+  {q: 'Which command lists only the commits that changed style.css?', o: ['git log --grep=style.css', 'git diff style.css', 'git log --oneline -- style.css', 'git show style.css'], a: 2, w: 'A path after -- limits git log to commits that touched it. --grep searches commit messages, not files.'},
+]} />
+
+## Exercises
+
+<details>
+<summary>1. Decode a hunk header</summary>
+
+A diff contains `@@ -12,4 +12,6 @@`. What does it tell you?
+
+Answer: the hunk covers 4 lines of the old file starting at line 12, and 6 lines of the new file starting at line 12. The new side is two lines longer, so this hunk adds two more lines than it removes (for example, two lines added and none removed).
+</details>
+
+<details>
+<summary>2. Write the command</summary>
+
+Write one command for each question:
+
+1. What were the last three commits, with the files each one changed?
+2. Which commits mention "bug" in their message, whatever the case?
+3. What did `README.md` look like two commits ago?
+4. Which files differ between `main` and the branch `search`?
+
+Answer:
+
+```console
+$ git log --stat -3
+$ git log --oneline -i --grep=bug
+$ git show HEAD~2:README.md
+$ git diff --name-only main search
+```
+</details>
+
+<details>
+<summary>3. A log line for a report</summary>
+
+Make `git log` print lines like `2026-01-01  Sam  Add README` (date, two spaces, author, two spaces, subject) for every commit.
+
+Answer:
+
+```console
+$ git log --format="%ad  %an  %s" --date=short
+```
+
+Add `--reverse` for oldest first, or `--author=Sam` to keep only Sam's lines.
+</details>
+
+## Build: a set of answers about a project's history
+
+Pick a real project with plenty of history. A good choice is a popular open-source repository, for example `git clone https://github.com/github/gitignore.git` (a few thousand commits, used in station 7), or your own notes repository. Then, in that folder, find and write down:
+
+1. **How many commits there are**: `git rev-list --count HEAD`.
+2. **The ten newest commits, one line each**: `git log --oneline -10`.
+3. **The shape of the history**: `git log --oneline --graph --all -20`. Are there merge commits? Which branches?
+4. **The very first commit**: `git log --oneline --reverse | head -1`.
+5. **Who committed most**: `git shortlog -sn HEAD | head -5` (it counts commits per author; this command works in real Git, not in the playground).
+6. **Everything one file has been through**: pick a file and run `git log --oneline --follow -- FILE`, then `git log -p -n 1 -- FILE` to see its newest change.
+7. **What the newest commit changed**: `git show --stat`, then `git show`.
+8. **How a file looked a while ago**: `git show HEAD~10:FILE` (choose a file that existed then).
+9. **What changed in the last ten commits overall**: `git diff HEAD~10 HEAD --stat`.
+10. **Who last touched a line you're curious about**: `git blame FILE`, then `git show` that commit's id to read why.
+
+Write your answers in a text file. If you can answer all ten, you can find your way around any repository.
+
+| Command | What it does |
+| --- | --- |
+| `git log --oneline --graph --all` | A compact picture of every branch |
+| `git log -n 5 --stat` | The newest five commits with the files they changed |
+| `git log -p -- file` | Every change ever made to a file |
+| `git log --author=name --grep=word` | Filter by author or by words in the message |
+| `git log --format="%h %an %s"` | Your own one-line layout |
+| `git show [commit]` | One commit's details and diff (HEAD if none given) |
+| `git show commit:path` | A whole file as it was in that commit |
+| `git diff A B` | What changed from commit A to commit B (`--stat`, `--name-only`, `-- file`) |
+| `HEAD`, `HEAD~1`, `HEAD^2` | Where you are, one back, a merge's second parent |
+| `git blame file` | Which commit last changed each line |

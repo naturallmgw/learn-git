@@ -1,0 +1,541 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "The reflog: getting lost work back"
+line: u
+module: u4
+meta: "about 45 minutes · real Git sessions · 1 playground · 4 challenges · 5-question quiz · 3 exercises"
+lede: "A hard reset, a deleted branch, a rebase gone wrong, a commit made on a detached HEAD: each one seems to make work vanish, and none of them really does. Git quietly writes down every place your branches and HEAD have been. Learn to read that diary, the reflog, and to bring back commits you thought were gone."
+---
+import Fig from '../../components/Fig.astro';
+import Lab from '../../components/Lab.astro';
+import Quiz from '../../components/Quiz.astro';
+import Callout from '../../components/Callout.astro';
+
+## The picture
+
+<Fig name="u4-reflog" caption="A hard reset moved <code>main</code> back two stations. No branch points at the two newer commits any more, but the reflog still lists them, so <code>HEAD@{1}</code> (where HEAD was one move ago) is a name you can reset or branch to." />
+
+Three ideas carry this lesson:
+
+1. **The reflog is a diary of where HEAD and each branch have pointed.** Every commit, switch, reset, merge, rebase and amend adds a line: which commit, and what moved it there. It lives in your `.git` folder, on your computer only.
+2. **A commit that no branch shows is not deleted.** It stays in the repository, and the reflog gives you its id. Point a branch at it (`git branch`) or move back to it (`git reset --hard`) and it is back.
+3. **The safety net has limits.** Entries expire (after 90 days, or 30 days for commits on no branch), the reflog is never pushed or cloned, and work you never committed was never in it.
+
+## What the reflog records
+
+Mitu's recipe site has three commits. Mitu adds a fourth, tries a dessert idea on a branch, and switches back to `main`. Then Mitu asks Git for the reflog:
+
+```console run setup=u4-recipes
+$ cd recipes
+$ printf 'Khichuri\n- rice and lentils together\n' > khichuri.md
+$ git add khichuri.md
+$ git commit -qm "Add khichuri"
+$ git switch -c dessert
+Switched to a new branch 'dessert'
+$ printf 'Payesh\n- rice, milk, sugar\n' > payesh.md
+$ git add payesh.md
+$ git commit -qm "Add payesh"
+$ git switch main
+Switched to branch 'main'
+$ git reflog
+b0a0b24 HEAD@{0}: checkout: moving from dessert to main
+c7ee742 HEAD@{1}: commit: Add payesh
+b0a0b24 HEAD@{2}: checkout: moving from main to dessert
+b0a0b24 HEAD@{3}: commit: Add khichuri
+479b226 HEAD@{4}: commit: Add rice
+a508991 HEAD@{5}: commit: Add dal
+df6947a HEAD@{6}: commit (initial): Start recipe site
+```
+
+Read it from the top: the newest entry comes first. Each line has three parts:
+
+- **The commit id** HEAD pointed at after that step (`b0a0b24` and so on).
+- **A name for that position**, `HEAD@{0}`, `HEAD@{1}`, ... `HEAD@{0}` is now, `HEAD@{1}` is where HEAD was one move ago, `HEAD@{2}` two moves ago.
+- **What moved it**, in Git's own words: `commit`, `checkout: moving from main to dessert`, and so on.
+
+Notice the switch to `dessert` and back appear as `checkout:` lines, even though Mitu typed `git switch`. Switching is a checkout inside Git, so that's the word the reflog uses. Notice also that `git log` on `main` would not show "Add payesh" at all, because it's on another branch; the reflog shows it because HEAD was there.
+
+These are the kinds of entries you'll meet:
+
+| Entry starts with | Made by |
+| --- | --- |
+| `commit:` / `commit (initial):` | `git commit` (the first commit says initial) |
+| `commit (amend):` | `git commit --amend` |
+| `commit (merge):` / `merge NAME:` | a merge, with or without a merge commit |
+| `checkout: moving from A to B` | `git switch`, `git checkout` |
+| `reset: moving to X` | `git reset` |
+| `rebase (start)`, `rebase (pick)`, `rebase (finish)` | each step of a rebase |
+| `cherry-pick:`, `revert:` | `git cherry-pick`, `git revert` |
+| `pull:`, `branch: Created from ...` | `git pull`; a new branch (in that branch's own reflog) |
+
+<Callout kind="core">
+The reflog is plain text. HEAD's is in <code>.git/logs/HEAD</code>, and each branch has its own in <code>.git/logs/refs/heads/</code>. Every time Git changes a ref, it appends one line with the old id, the new id, who, when and why. <code>git reflog</code> just reads those files back, newest first.
+</Callout>
+
+### One reflog for HEAD, one for each branch
+
+HEAD's reflog follows *you*: every commit you were on, on any branch. Each branch also keeps its own reflog, which only changes when that branch moves. Name it after `git reflog show`:
+
+```console run
+$ git reflog show main
+b0a0b24 main@{0}: commit: Add khichuri
+479b226 main@{1}: commit: Add rice
+a508991 main@{2}: commit: Add dal
+df6947a main@{3}: commit (initial): Start recipe site
+$ git reflog show dessert
+c7ee742 dessert@{0}: commit: Add payesh
+b0a0b24 dessert@{1}: branch: Created from HEAD
+```
+
+`main` has only ever moved by commits, so its reflog has no checkouts in it. `main@{1}` means "where `main` pointed one move ago". That makes the branch reflog the cleanest way to ask "where was this branch before I broke it?"
+
+`git reflog` is short for `git reflog show HEAD`, and it's really a special kind of log. `git log -g` (for "walk reflogs") gives the same list, and takes all of `git log`'s options. Both take `-n` (or `-3` for short) to show only the newest entries, and `--date=iso` swaps the numbers for the times:
+
+```console run
+$ git log -g --oneline -3
+b0a0b24 HEAD@{0}: checkout: moving from dessert to main
+c7ee742 HEAD@{1}: commit: Add payesh
+b0a0b24 HEAD@{2}: checkout: moving from main to dessert
+$ git reflog --date=iso -3
+b0a0b24 HEAD@{2026-01-01 09:13:00 +0600}: checkout: moving from dessert to main
+c7ee742 HEAD@{2026-01-01 09:12:00 +0600}: commit: Add payesh
+b0a0b24 HEAD@{2026-01-01 09:10:00 +0600}: checkout: moving from main to dessert
+```
+
+### `HEAD@{n}` is a name you can use anywhere
+
+Any command that takes a commit takes `HEAD@{n}` or `main@{n}`:
+
+```console run
+$ git rev-parse --short HEAD@{3}
+b0a0b24
+$ git show --oneline --stat HEAD@{2}
+b0a0b24 Add khichuri
+ khichuri.md | 2 ++
+ 1 file changed, 2 insertions(+)
+```
+
+<Callout kind="warn" title="HEAD@{2} is not HEAD~2">
+<code>HEAD~2</code> means "two parents back from here", following the commit history. <code>HEAD@&#123;2&#125;</code> means "where HEAD was two moves ago", following the reflog, and that could be on another branch entirely. After a reset or a switch the two can be very different commits. And the numbers shift: every new entry pushes the old ones down by one, so read the reflog again right before you use a number. Station 1 of the next line covers every way of naming a commit.
+</Callout>
+
+## Rescue 1: commits lost to a hard reset
+
+Mitu adds a fish curry recipe in two commits, then decides it was a mistake and throws both away:
+
+```console run
+$ printf 'Fish curry\n- rui fish, onion\n' > fish-curry.md
+$ git add fish-curry.md
+$ git commit -qm "Add fish curry"
+$ printf -- '- turmeric, chilli, cumin\n' >> fish-curry.md
+$ git commit -qam "Add spices to fish curry"
+$ git reset --hard HEAD~2
+HEAD is now at b0a0b24 Add khichuri
+$ git log --oneline
+b0a0b24 Add khichuri
+479b226 Add rice
+a508991 Add dal
+df6947a Start recipe site
+```
+
+The two commits are gone from `git log` and the file is gone from the folder. Five minutes later, Mitu changes their mind. The reflog still has both commits:
+
+```console run
+$ git reflog -3
+b0a0b24 HEAD@{0}: reset: moving to HEAD~2
+829856a HEAD@{1}: commit: Add spices to fish curry
+f52e000 HEAD@{2}: commit: Add fish curry
+$ git reset --hard HEAD@{1}
+HEAD is now at 829856a Add spices to fish curry
+$ git log --oneline -3
+829856a Add spices to fish curry
+f52e000 Add fish curry
+b0a0b24 Add khichuri
+```
+
+`HEAD@{1}` is "where HEAD was just before the reset", so resetting to it undoes the reset completely, files and all. Right after a reset, `git reset --hard ORIG_HEAD` does the same (station 2). The reflog is what you need when `ORIG_HEAD` has moved on, or when you've done more work since.
+
+### Found later, after more work
+
+Here's the harder case. Mitu resets the fish curry away again, then commits something new. Only afterwards does Mitu want the curry back:
+
+```console run
+$ git reset --hard HEAD~2
+HEAD is now at b0a0b24 Add khichuri
+$ printf 'Tea\n- black tea, ginger\n' > tea.md
+$ git add tea.md
+$ git commit -qm "Add ginger tea"
+$ git reflog -5
+e4761b4 HEAD@{0}: commit: Add ginger tea
+b0a0b24 HEAD@{1}: reset: moving to HEAD~2
+829856a HEAD@{2}: reset: moving to HEAD@{1}
+b0a0b24 HEAD@{3}: reset: moving to HEAD~2
+829856a HEAD@{4}: commit: Add spices to fish curry
+```
+
+Resetting to `HEAD@{2}` now would bring the curry back but throw away the tea. So Mitu does the safe thing first: **give the lost commit a branch name**. A branch is cheap, changes nothing else, and stops the commit from being lost again while you think:
+
+```console run
+$ git branch fish-curry HEAD@{2}
+$ git log --oneline main..fish-curry
+829856a Add spices to fish curry
+f52e000 Add fish curry
+```
+
+`main..fish-curry` lists the commits on `fish-curry` that `main` doesn't have: exactly the two lost ones. Now Mitu copies them onto `main` with cherry-pick (line 2, station 8), which also takes a range, and deletes the helper branch:
+
+```console run
+$ git cherry-pick main..fish-curry
+[main e45e4f7] Add fish curry
+ Date: Thu Jan 1 09:22:00 2026 +0600
+ 1 file changed, 2 insertions(+)
+ create mode 100644 fish-curry.md
+[main e1ec07a] Add spices to fish curry
+ Date: Thu Jan 1 09:23:00 2026 +0600
+ 1 file changed, 1 insertion(+)
+$ git log --oneline -4
+e1ec07a Add spices to fish curry
+e45e4f7 Add fish curry
+e4761b4 Add ginger tea
+b0a0b24 Add khichuri
+$ git branch -D fish-curry
+Deleted branch fish-curry (was 829856a).
+```
+
+The tea is kept and the curry is back on top of it. (Cherry-pick made new commits with new ids, so Git thinks `fish-curry` was never merged, and the delete needs `-D`.) Merging the branch, or rebasing it onto `main`, would have worked too.
+
+<Callout kind="tip" title="Name it first, decide later">
+Whenever you find a lost commit in the reflog, run <code>git branch rescue HEAD@&#123;n&#125;</code> straight away. Then you can look at it with <code>git log rescue</code>, compare it, merge it or cherry-pick from it at leisure, and the numbers in the reflog shifting no longer matter.
+</Callout>
+
+## Rescue 2: a deleted branch
+
+The dessert branch was never merged. Git protects you from deleting it with `-d`, but `-D` deletes anyway:
+
+```console run
+$ git branch -d dessert
+error: the branch 'dessert' is not fully merged.
+If you are sure you want to delete it, run 'git branch -D dessert'
+$ git branch -D dessert
+Deleted branch dessert (was c7ee742).
+```
+
+The first rescue is right there in the output: `(was c7ee742)` is the commit the branch pointed at. If it's still on your screen, `git branch dessert c7ee742` brings the branch back exactly as it was.
+
+If it has scrolled away, look in the reflog. Deleting a branch deletes **its own** reflog too, so `git reflog show dessert` no longer works. But HEAD's reflog remembers every time you were on that branch:
+
+```console run
+$ git reflog show dessert
+fatal: ambiguous argument 'dessert': unknown revision or path not in the working tree.
+Use '--' to separate paths from revisions, like this:
+'git <command> [<revision>...] -- [<file>...]'
+$ git reflog | grep dessert
+b0a0b24 HEAD@{8}: checkout: moving from dessert to main
+b0a0b24 HEAD@{10}: checkout: moving from main to dessert
+```
+
+The entry "moving from dessert to main" is when Mitu *left* the branch. The entry just below it in the full list, one number higher, is the last thing that happened on `dessert`, so that's the branch's tip. Check it, then recreate the branch there:
+
+```console run
+$ git show -s --oneline HEAD@{9}
+c7ee742 Add payesh
+$ git branch dessert HEAD@{9}
+$ git log --oneline -2 dessert
+c7ee742 Add payesh
+b0a0b24 Add khichuri
+```
+
+(`git show -s` shows a commit without its diff.) The branch is back with every commit it had.
+
+<Callout kind="gh" title="A branch deleted on GitHub">
+Your reflog only knows about commits that were on your computer. If a branch was deleted on GitHub after its pull request was merged or closed, open that pull request: GitHub shows a <b>Restore branch</b> button at the bottom of it. If a teammate still has the branch in their clone, they can simply push it again.
+</Callout>
+
+## Rescue 3: a rebase gone wrong
+
+Mitu starts a `festival` branch for festival sweets, then means to rebase it onto `main`, but types `dessert` by mistake:
+
+```console run
+$ git switch -c festival
+Switched to a new branch 'festival'
+$ printf 'Pitha\n- rice flour, jaggery\n' > pitha.md
+$ git add pitha.md
+$ git commit -qm "Add pitha"
+$ git rebase -q dessert
+$ git log --oneline -5
+d23a839 Add pitha
+a7e3def Add spices to fish curry
+e50de44 Add fish curry
+498efa3 Add ginger tea
+c7ee742 Add payesh
+```
+
+(`-q` only stops the progress lines; without it, Git ends by printing `Successfully rebased and updated refs/heads/festival.`) The rebase replayed every commit `festival` had that `dessert` didn't, the tea and both curry commits as well as the pitha, on top of "Add payesh". Every one got a new id, and `festival` now contains the payesh recipe it was never meant to have.
+
+A rebase writes one reflog entry per step in HEAD's reflog, but only **one** entry in the branch's own reflog. That makes the branch reflog the easy way back:
+
+```console run
+$ git reflog -5
+d23a839 HEAD@{0}: rebase (finish): returning to refs/heads/festival
+d23a839 HEAD@{1}: rebase (pick): Add pitha
+a7e3def HEAD@{2}: rebase (pick): Add spices to fish curry
+e50de44 HEAD@{3}: rebase (pick): Add fish curry
+498efa3 HEAD@{4}: rebase (pick): Add ginger tea
+$ git reflog show festival
+d23a839 festival@{0}: rebase (finish): refs/heads/festival onto c7ee7422699a4712ee8c27b4bf8bea5e1b5a9a46
+1fe2e9b festival@{1}: commit: Add pitha
+e1ec07a festival@{2}: branch: Created from HEAD
+$ git reset --hard festival@{1}
+HEAD is now at 1fe2e9b Add pitha
+$ git log --oneline -3
+1fe2e9b Add pitha
+e1ec07a Add spices to fish curry
+e45e4f7 Add fish curry
+```
+
+`festival@{1}` is "where `festival` pointed before its last move", which is before the rebase. The branch is back to the original commits with their original ids, as if the rebase never happened. Three ways to say the same thing:
+
+| Right after the rebase | Any time later | In HEAD's reflog |
+| --- | --- | --- |
+| `git reset --hard ORIG_HEAD` | `git reset --hard festival@{1}` | the entry just below `rebase (start)` |
+
+Rebase sets `ORIG_HEAD` to where the branch was before it started, so straight afterwards that works too. The same trick undoes a merge you didn't mean to make: `git reset --hard ORIG_HEAD`, or the branch's `@{1}`.
+
+<Callout kind="tip" title="In the middle of a rebase? Abort instead">
+If a rebase has stopped with a conflict and you want out, you don't need the reflog: <code>git rebase --abort</code> puts the branch back where it was. The reflog is for rebases that already finished.
+</Callout>
+
+## Rescue 4: commits made on a detached HEAD
+
+When you check out a commit instead of a branch, HEAD is *detached* (line 2, station 1). You can still commit, but no branch moves to follow you. Mitu tries an idea on an older commit:
+
+```console run
+$ git switch main
+Switched to branch 'main'
+$ git switch --detach HEAD~1
+HEAD is now at e45e4f7 Add fish curry
+$ printf -- '- a spoon of mustard oil\n' >> khichuri.md
+$ git commit -qam "Try mustard oil in khichuri"
+$ git switch main
+Warning: you are leaving 1 commit behind, not connected to
+any of your branches:
+
+  4db92e9 Try mustard oil in khichuri
+
+If you want to keep it by creating a new branch, this may be a good time
+to do so with:
+
+ git branch <new-branch-name> 4db92e9
+
+Switched to branch 'main'
+```
+
+Git warns you and even tells you the command, with the id filled in. If you missed the warning, the commit is one step back in the reflog, just before the switch:
+
+```console run
+$ git branch mustard-oil HEAD@{1}
+$ git log --oneline -2 mustard-oil
+4db92e9 Try mustard oil in khichuri
+e45e4f7 Add fish curry
+```
+
+The experiment now has a branch, and you can merge it, rebase it or delete it like any other. Better still, next time make the branch *before* you commit: `git switch -c try-mustard` while detached turns where you are into a branch.
+
+## How long Git keeps things
+
+The reflog is a safety net, not an archive. Here is what it keeps, and for how long:
+
+<Fig name="u4-expiry" caption="Reflog entries for commits that are still on a branch last 90 days; entries for commits on no branch, such as reset-away or rebased-away ones, last 30 days. After that, garbage collection can delete commits that nothing reaches." />
+
+- **Entries expire.** An entry whose commit is still reachable from the branch lasts 90 days (`gc.reflogExpire`). An entry for a commit that is on no branch any more lasts 30 days (`gc.reflogExpireUnreachable`). Old entries are pruned when Git runs garbage collection, `git gc`, which Git also starts by itself now and then (`git gc --auto`) after commands that add many objects.
+- **Then the commit can go.** Once no branch, tag or reflog entry reaches a commit, `git gc` may delete it. Loose objects get a further grace period first, `gc.pruneExpire`, two weeks by default.
+- **It's local.** The reflog is in your `.git` folder. It is never pushed, and a clone starts a fresh one.
+- **It only knows commits.** Edits you never committed were never in it.
+
+You can see the defaults are in use, because asking for the settings prints nothing. And you can see a clone's reflog start from scratch:
+
+```console run
+$ git config gc.reflogExpire
+$ git config gc.reflogExpireUnreachable
+$ cd ..
+$ git clone -q recipes recipes-copy
+$ cd recipes-copy
+$ git reflog
+e1ec07a HEAD@{0}: clone: from /home/mitu/recipes
+$ cd ../recipes
+```
+
+The copy remembers one thing: being cloned. All of Mitu's resets, rebases and rescues are only in the original folder. So if you delete a repository folder and clone it again from GitHub, the reflog (and any commit only it knew) is gone.
+
+To keep things longer, set the times yourself, for example `git config gc.reflogExpireUnreachable "90 days"` in one repository, or `never` to keep entries until you remove them. Most people never need to.
+
+<Callout kind="core">
+You can empty the reflog on purpose: <code>git reflog expire --expire=now --all</code> followed by <code>git gc --prune=now</code> drops every entry and then deletes every commit that nothing reaches. That's exactly what you want after removing a password from history (the next station), and exactly what you never want to type by accident.
+</Callout>
+
+## When the reflog isn't enough: git fsck
+
+There is one more place to look. Mitu writes a new recipe, stages it with `git add`, and then wipes it out with a hard reset before ever committing:
+
+```console run
+$ printf 'Shorshe ilish\n- hilsa, mustard paste\n' > ilish.md
+$ git add ilish.md
+$ git reset --hard
+HEAD is now at e1ec07a Add spices to fish curry
+$ ls
+README.md
+dal.md
+fish-curry.md
+khichuri.md
+rice.md
+tea.md
+$ git fsck --lost-found
+dangling commit 829856aa1b5fdbc71dbeaa42d0422f280b443c25
+dangling blob ac3d8fbc39acf0f1006a603e394743da9db87cd3
+dangling commit d23a83961da72a6d7a10428144394da7bfc45927
+```
+
+The file was never committed, so it's in no reflog. But `git add` had already stored its contents in the repository as a *blob* (a stored file). `git fsck` checks the whole object database, and `--lost-found` lists the **dangling** objects: ones that nothing else points to. The two dangling commits are old friends: the original "Add spices to fish curry" (cherry-pick made a copy on `main`, so the original is on no branch) and the tip of the rebased `festival` that Mitu undid. The blob is the lost recipe:
+
+```console run
+$ git show ac3d8fb
+Shorshe ilish
+- hilsa, mustard paste
+```
+
+`--lost-found` also writes a copy of each dangling object into `.git/lost-found/` (blobs under `other/`, commits under `commit/`), so you can open them in an editor. Blobs have no file name, so you may have to look through several to find yours.
+
+<Callout kind="warn" title="Edits you never added are gone">
+<code>git fsck</code> only finds what Git stored. If you edited a file and never ran <code>git add</code> or <code>git commit</code> (or <code>git stash</code>), Git never had a copy, and a hard reset or <code>git restore</code> deletes it for good. Your editor's local history or undo is the only hope then. This is why it's worth committing small and often: anything committed can be found again.
+</Callout>
+
+## Try it
+
+This recipe repository has been through some trouble: a branch called `dessert` was deleted, and two fish curry commits were reset away before a tea commit was made. Faded stations are commits that only the reflog remembers. Run `git reflog`, then bring things back with `git branch NAME HEAD@{n}` or `git reset --hard HEAD@{n}`, and watch the stations fill in.
+
+<Lab title="A recipe site with lost work to find"
+  setup={['git init', 'echo "# Recipes" > README.md', 'git add README.md', 'git commit -m "Start recipe site"', 'echo "Dal" > dal.md', 'git add dal.md', 'git commit -m "Add dal"', 'git switch -c dessert', 'echo "Payesh" > payesh.md', 'git add payesh.md', 'git commit -m "Add payesh"', 'echo "Mango lassi" > lassi.md', 'git add lassi.md', 'git commit -m "Add mango lassi"', 'git switch main', 'git branch -D dessert', 'echo "Fish curry" > fish-curry.md', 'git add fish-curry.md', 'git commit -m "Add fish curry"', 'echo "turmeric, chilli" >> fish-curry.md', 'git commit -am "Add spices to fish curry"', 'git reset --hard HEAD~2', 'echo "Tea" > tea.md', 'git add tea.md', 'git commit -m "Add ginger tea"']}
+  intro="Try: git reflog, git reflog main, git show HEAD@{2}, git branch fish-curry HEAD@{2}, git log --oneline main..fish-curry, git branch dessert HEAD@{5}" />
+
+## Challenges
+
+<Lab id="u4-1" title="Bring back a deleted branch"
+  ask="The branch <b>dessert</b>, with the commits <b>Add payesh</b> and <b>Add mango lassi</b>, was deleted with <code>git branch -D</code> before it was merged. Bring it back exactly as it was."
+  setup={['git init', 'echo "# Recipes" > README.md', 'git add README.md', 'git commit -m "Start recipe site"', 'echo "Dal" > dal.md', 'git add dal.md', 'git commit -m "Add dal"', 'git switch -c dessert', 'echo "Payesh" > payesh.md', 'git add payesh.md', 'git commit -m "Add payesh"', 'echo "Mango lassi" > lassi.md', 'git add lassi.md', 'git commit -m "Add mango lassi"', 'git switch main', 'git branch -D dessert']}
+  goal={[
+    ['A branch called dessert exists', 'g.has("dessert")'],
+    ['Its newest commit is Add mango lassi', 'g.msg("dessert") === "Add mango lassi"'],
+    ['It holds all 4 commits', 'g.count("dessert") === 4'],
+    ['You are still on main', 'g.head() === "main"'],
+  ]}
+  hint="Run git reflog. The newest entry is the switch back to main; the one below it, HEAD@{1}, is the last commit made on dessert. git branch dessert HEAD@{1}."
+  solution={['git branch dessert HEAD@{1}']} />
+
+<Lab id="u4-2" title="Get reset-away commits back without losing new work"
+  ask="Two fish curry commits were thrown away with <code>git reset --hard HEAD~2</code>, and then <b>Add ginger tea</b> was committed. Put both fish curry commits back on <b>main</b>, on top of the tea commit, so the newest three messages are <b>Add spices to fish curry</b>, <b>Add fish curry</b>, <b>Add ginger tea</b>."
+  setup={['git init', 'echo "# Recipes" > README.md', 'git add README.md', 'git commit -m "Start recipe site"', 'echo "Dal" > dal.md', 'git add dal.md', 'git commit -m "Add dal"', 'echo "Fish curry" > fish-curry.md', 'git add fish-curry.md', 'git commit -m "Add fish curry"', 'echo "turmeric, chilli" >> fish-curry.md', 'git commit -am "Add spices to fish curry"', 'git reset --hard HEAD~2', 'echo "Tea" > tea.md', 'git add tea.md', 'git commit -m "Add ginger tea"']}
+  goal={[
+    ['The newest three commits on main are spices, fish curry, tea', 'JSON.stringify(g.msgs("main").slice(0, 3)) === JSON.stringify(["Add spices to fish curry", "Add fish curry", "Add ginger tea"])'],
+    ['The tea is still there', 'g.file("tea.md", "main") === "Tea"'],
+    ['fish-curry.md has the spices', 'g.file("fish-curry.md", "main") === "Fish curry\\nturmeric, chilli"'],
+    ['Nothing is left uncommitted', 'g.clean()'],
+  ]}
+  hint="git reflog shows the spices commit two entries down (HEAD@{2}). Name it first with git branch fish-curry HEAD@{2}, then copy its two commits with git cherry-pick main..fish-curry."
+  solution={['git branch fish-curry HEAD@{2}', 'git cherry-pick main..fish-curry']} />
+
+<Lab id="u4-3" title="Undo a rebase onto the wrong branch"
+  ask="You are on <b>festival</b>. It was meant to be rebased onto <b>main</b>, but someone ran <code>git rebase dessert</code>, so it now contains <b>Add payesh</b>. Put <b>festival</b> back exactly where it was before the rebase."
+  setup={['git init', 'echo "# Recipes" > README.md', 'git add README.md', 'git commit -m "Start recipe site"', 'echo "Dal" > dal.md', 'git add dal.md', 'git commit -m "Add dal"', 'git branch dessert', 'git switch dessert', 'echo "Payesh" > payesh.md', 'git add payesh.md', 'git commit -m "Add payesh"', 'git switch main', 'echo "Tea" > tea.md', 'git add tea.md', 'git commit -m "Add ginger tea"', 'git switch -c festival', 'echo "Pitha" > pitha.md', 'git add pitha.md', 'git commit -m "Add pitha"', 'git rebase dessert']}
+  goal={[
+    ['festival no longer contains Add payesh', '!g.ancestor("dessert", "festival")'],
+    ['festival is built on main again', 'g.ancestor("main", "festival")'],
+    ['Its newest commit is Add pitha', 'g.msg("festival") === "Add pitha"'],
+    ['festival has 4 commits', 'g.count("festival") === 4'],
+  ]}
+  hint="git reflog show festival: the rebase is festival@{0}, and festival@{1} is where the branch was before it. git reset --hard festival@{1} (or, straight after the rebase, ORIG_HEAD)."
+  solution={['git reset --hard festival@{1}']} />
+
+<Lab id="u4-4" title="Rescue a commit made on a detached HEAD"
+  ask="Someone checked out an older commit, committed <b>Try dark theme</b> there, and switched back to <b>main</b>, leaving the commit on no branch. Give it a branch called <b>experiment</b>."
+  setup={['git init', 'echo "# Recipes" > README.md', 'git add README.md', 'git commit -m "Start recipe site"', 'echo "Dal" > dal.md', 'git add dal.md', 'git commit -m "Add dal"', 'echo "Rice" > rice.md', 'git add rice.md', 'git commit -m "Add rice"', 'git switch --detach HEAD~1', 'echo "theme = dark" > theme.txt', 'git add theme.txt', 'git commit -m "Try dark theme"', 'git switch main']}
+  goal={[
+    ['A branch called experiment exists', 'g.has("experiment")'],
+    ['It points at Try dark theme', 'g.msg("experiment") === "Try dark theme"'],
+    ['It does not include Add rice', 'g.count("experiment") === 3'],
+    ['main is unchanged', 'g.msg("main") === "Add rice"'],
+  ]}
+  hint="In git reflog, HEAD@{0} is the switch back to main and HEAD@{1} is the commit you made while detached. git branch experiment HEAD@{1}."
+  solution={['git branch experiment HEAD@{1}']} />
+
+## When things go wrong
+
+- **"The reflog doesn't show my commit."** Check you're in the right folder: each clone has its own reflog. Try `git reflog show --all` (or `git log -g --all --oneline`) to read every ref's reflog, and `git fsck --lost-found` for commits that no reflog mentions any more.
+- **"I used a `HEAD@{n}` and got the wrong commit."** The numbers move every time HEAD moves, including after the commands you just ran. Look at `git reflog` again, check with `git show -s HEAD@{n}`, and prefer copying the commit id, which never changes.
+- **"I reset back to the reflog entry and lost newer work."** That's a reset like any other, so it's in the reflog too: the entry just before it gets the newer work back. When in doubt, use `git branch rescue HEAD@{n}` instead of a reset.
+- **"I deleted the folder and cloned again."** The reflog was in the old `.git` folder, so it's gone. Check whether a teammate, another computer or GitHub (for example a pull request's Restore branch button) still has the commits.
+- **"My work was never committed."** Then the reflog never had it. If it was staged, `git fsck --lost-found` may find the blob. If not, look in your editor's local history.
+
+## Quiz
+
+<Quiz q={[
+  {q: 'What does the reflog record?', o: ['Every change to every file', 'Each commit a branch or HEAD pointed at, and what moved it there', 'Every push to GitHub', 'The commits in git log, in a different order'], a: 1, w: 'Each time HEAD or a branch moves (commit, switch, reset, rebase, merge, amend), Git appends a line with the new commit and the reason.'},
+  {q: 'What is the difference between HEAD~1 and HEAD@{1}?', o: ['There is none', 'HEAD~1 is where HEAD was one move ago; HEAD@{1} is the parent', 'HEAD~1 is the parent of the current commit; HEAD@{1} is where HEAD was one move ago', 'HEAD@{1} only works on GitHub'], a: 2, w: 'The tilde follows parents in the history. The @{n} form follows the reflog, which can lead anywhere you have been, including other branches.'},
+  {q: 'You deleted a branch with git branch -D. Why can\'t you use git reflog show on that branch to find it?', o: ['Deleting a branch also deletes its own reflog', 'Branch reflogs are only on GitHub', 'You need to run git gc first', 'git reflog show only works for main'], a: 0, w: 'The branch\'s reflog goes with it. HEAD\'s reflog still lists every commit you made on it, and git branch -D printed the tip\'s id when it deleted the branch.'},
+  {q: 'Straight after a rebase you regret, which command puts the branch back?', o: ['git rebase --abort', 'git revert HEAD', 'git pull', 'git reset --hard ORIG_HEAD'], a: 3, w: 'Rebase saves the old position in ORIG_HEAD, and branch@{1} works too. git rebase --abort only works while a rebase is still in progress.'},
+  {q: 'With the default settings, how long does Git keep a reflog entry for a commit that is no longer on any branch?', o: ['Forever', '90 days', '30 days', 'Until you push'], a: 2, w: 'gc.reflogExpireUnreachable defaults to 30 days; entries for commits still on the branch last 90 days (gc.reflogExpire).'},
+]} />
+
+## Exercises
+
+<details>
+<summary>1. Read a reflog</summary>
+
+Here is the top of a reflog. Which commit was `main` on before the reset, and what single command undoes the reset?
+
+```console
+4c1d2e7 HEAD@{0}: reset: moving to HEAD~3
+9ab7f10 HEAD@{1}: commit: Add footer
+51e0c33 HEAD@{2}: commit: Add menu
+```
+
+Answer: before the reset, HEAD (and `main`) was on `9ab7f10`, "Add footer". `git reset --hard HEAD@{1}` (or `git reset --hard 9ab7f10`) undoes the reset; right after it, `git reset --hard ORIG_HEAD` works too.
+</details>
+
+<details>
+<summary>2. Which name?</summary>
+
+For each, would you use `HEAD@{1}`, `feature@{1}` or `HEAD~1`? (a) The parent of the commit you're on. (b) Where `feature` was before the rebase you just finished on it. (c) The commit you were on before your last `git switch`.
+
+Answer: (a) `HEAD~1`, a step back in the history. (b) `feature@{1}`, because the branch's own reflog has one entry for the whole rebase (HEAD's reflog has one per picked commit, so `HEAD@{1}` would be in the middle of the rebase). (c) `HEAD@{1}`, because HEAD's reflog records every switch. (`git switch -` takes you back to the previous *branch*; line 5, station 1 shows its name, `@{-1}`.)
+</details>
+
+<details>
+<summary>3. A commit from last month</summary>
+
+Six weeks ago you reset away a commit called "Try a new layout", and you never put it on a branch. Can the reflog still find it? What could you have done to keep it?
+
+Answer: probably not. Entries for commits on no branch expire after 30 days by default, and the next `git gc` may then delete the commit itself. Try `git fsck --lost-found` in case it hasn't been collected yet. To keep an experiment, give it a branch (`git branch try-layout HEAD@{n}`) or a tag: then it is reachable and never expires. You could also push that branch to GitHub so it exists outside your computer.
+</details>
+
+## Build: a deleted branch and a reset-away commit, brought back
+
+Practise both rescues in a throwaway repository on your own computer:
+
+1. Make a repository with three commits on `main`.
+2. Make a branch `idea`, commit twice on it, switch back to `main`, and delete it with `git branch -D idea`. Note the `(was ...)` id, then clear the screen so you can't see it.
+3. Run `git reflog`, find the entry "moving from idea to main", and recreate the branch from the entry just below it: `git branch idea HEAD@{n}`. Check with `git log --oneline idea`.
+4. On `main`, make a commit "Add contact page", then run `git reset --hard HEAD~1`. Make one more commit, "Add about page".
+5. Find "Add contact page" in `git reflog`, give it a branch (`git branch contact HEAD@{n}`), and cherry-pick it onto `main`: `git cherry-pick contact`.
+6. Run `git reflog` once more and find every step you took, then `git reflog show main` to see the branch's shorter story.
+
+| Command | What it does |
+| --- | --- |
+| `git reflog` | HEAD's reflog: every place HEAD has been, newest first (`-n 10` for fewer) |
+| `git reflog show BRANCH` | One branch's own reflog |
+| `git log -g --oneline` | The reflog as a log, with all of log's options |
+| `git reflog --date=iso` | Show times instead of `@{n}` numbers |
+| `git show -s HEAD@{n}` | Check which commit a reflog entry names |
+| `git branch NAME HEAD@{n}` | Give a lost commit a branch: the safest rescue |
+| `git reset --hard HEAD@{n}` | Move the current branch back to a reflog position |
+| `git reset --hard BRANCH@{1}` | Undo the last move of a branch (a rebase, merge or reset) |
+| `git fsck --lost-found` | List dangling commits and blobs, including staged-but-never-committed files |

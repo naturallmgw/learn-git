@@ -1,0 +1,603 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Removing secrets and big files from history"
+line: u
+module: u5
+meta: "about 55 minutes · real Git sessions · 1 playground · 3 challenges · 5-question quiz · 3 exercises"
+lede: "You committed a password, and deleting the file didn't make it go away. Learn why, what to do first (change the password), and how to remove a file or a piece of text from every commit with git filter-repo, force-push the cleaned history, and help your teammates and GitHub forget the old one. The same tools shrink a repository bloated by big files."
+---
+import Fig from '../../components/Fig.astro';
+import Lab from '../../components/Lab.astro';
+import Quiz from '../../components/Quiz.astro';
+import Callout from '../../components/Callout.astro';
+
+## The picture
+
+<Fig name="u5-history" caption="Top: deleting <code>config.env</code> only adds a new commit; the two older commits still hold the key. Bottom: <code>git filter-repo</code> rewrites history so no commit ever held the file. Commits from the leak onwards get new ids, which is why the cleaned history has to be force-pushed and everyone has to start from it." />
+
+Three ideas carry this lesson:
+
+1. **Every commit is a full snapshot, so deleting a file only fixes the newest one.** The older commits still contain it, and anyone with the repository can read them.
+2. **A secret that reached GitHub is leaked. Change it first.** Bots scan public repositories for keys within minutes. Revoking the key or changing the password is what actually protects you; cleaning history only stops the old value spreading further.
+3. **Removing something from every commit means rewriting history.** `git filter-repo` makes new commits without it. Every later commit gets a new id, so you force-push, everyone with a clone starts again from the new history, and copies outside your control (forks, GitHub's caches) need extra steps or can't be cleaned at all.
+
+## Why deleting the file isn't enough
+
+Mitu's timetable app shows live bus arrivals. To get them, Mitu wrote an API key and a database password into `config.env` and, in a hurry, committed it along with the code. The app is on GitHub. Mitu notices, deletes the file and pushes:
+
+```console run setup=u5-timetable
+$ cd timetable
+$ git log --oneline
+632d61f Add ferry times
+217b844 Add live arrivals
+b8dc59c Add bus times
+449775c Start timetable app
+$ cat config.env
+TRANSIT_API_KEY=tk_live_8f3a2b1c9d7e
+DB_PASSWORD=sunflower42
+$ git rm -q config.env
+$ git commit -qm "Remove config.env"
+$ git push -q
+$ ls
+README.md
+app.js
+bus.txt
+ferry.txt
+```
+
+The file is gone from the folder and from the newest commit. But each commit is a snapshot of every file at that moment, and the older snapshots haven't changed. Git can show the file as it was in any of them:
+
+```console run
+$ git log --oneline -- config.env
+41d8f9b Remove config.env
+217b844 Add live arrivals
+$ git show HEAD~1:config.env
+TRANSIT_API_KEY=tk_live_8f3a2b1c9d7e
+DB_PASSWORD=sunflower42
+$ git log -S sunflower42 --oneline
+41d8f9b Remove config.env
+217b844 Add live arrivals
+```
+
+`git log -- config.env` lists the commits that touched the file: one added it, one removed it. `git show REV:path` prints a file as it was in a commit. And `git log -S text` (the "pickaxe", line 5, station 2) finds the commits where some text appeared or disappeared, which is exactly how people hunting for secrets search a repository. On GitHub, anyone can do the same by opening the "Add live arrivals" commit page.
+
+There's a second secret, too: the API key is also written straight into `app.js`, a file Mitu wants to keep:
+
+```console run
+$ cat app.js
+const city = "Khulna";
+const apiKey = "tk_live_8f3a2b1c9d7e";
+```
+
+## First: rotate the secret
+
+**Rotating** a secret means making the old one useless and using a new one: revoke the API key and create a new key, change the password, regenerate the token. Do it before anything else, for three reasons:
+
+- **It's already been read.** Automated scanners watch every push to public GitHub repositories and try leaked keys within minutes. Even in a private repository, everyone with access, and every clone and CI cache, now has a copy.
+- **Cleaning history can't reach every copy.** Forks, teammates' clones and other people's downloads keep the old commits. Only rotation makes those copies harmless.
+- **Rotation is quick; cleaning history is slow and disruptive.** Rotate in five minutes, then clean up calmly.
+
+| Leaked | What rotating means |
+| --- | --- |
+| An API key or token (a cloud service, a payment provider, a GitHub token) | Revoke or delete it in the provider's dashboard, make a new one, and check the provider's logs for use you don't recognise |
+| A password (a database, an email account) | Change it everywhere it's used |
+| An SSH or signing private key | Remove the public key from every server and account that trusts it, and make a new key pair |
+| A `.env` file full of settings | Treat every value in it as leaked |
+
+Then put the new secret somewhere Git won't see it: an environment variable, or a file listed in `.gitignore` (line 1, station 7).
+
+<Callout kind="warn" title="If the secret was a GitHub token">
+Revoke it on GitHub: Settings &gt; Developer settings &gt; Personal access tokens. If GitHub's secret scanning recognises a GitHub token in a public repository, GitHub may revoke it for you automatically and tell you by email. Don't wait for that.
+</Callout>
+
+## If you haven't pushed yet
+
+If the secret is only in commits on your own computer, nobody else has it. You still shouldn't push it, but the fix is an ordinary local rewrite (station 2 and line 2, station 7). Here Mitu has just committed a weather widget together with its `.env` file:
+
+```console run before=u5-local
+$ cd weather
+$ git show --stat --oneline HEAD
+22cc63c Add forecast widget
+ .env      | 1 +
+ widget.js | 1 +
+ 2 files changed, 2 insertions(+)
+$ git rm -q --cached .env
+$ echo ".env" >> .gitignore
+$ git add .gitignore
+$ git commit -q --amend --no-edit
+$ git show --stat --oneline HEAD
+4f1e91c Add forecast widget
+ .gitignore | 1 +
+ widget.js  | 1 +
+ 2 files changed, 2 insertions(+)
+$ git status --short
+$ ls -A
+.env
+.git
+.gitignore
+README.md
+widget.js
+```
+
+`git rm --cached` takes the file out of the next commit but leaves it in your folder, the `.gitignore` line stops it being added again, and `--amend` replaces the commit. `git status` now says nothing about `.env`: it's ignored. If the secret is further back than the last commit, use interactive rebase (`edit` that commit, then the same three steps and `git rebase --continue`), or `git filter-repo` below, which works on unpushed history too.
+
+The old commit still exists in your reflog (station 4) for a while, but that's only on your computer and expires by itself. If you want it gone now, run `git reflog expire --expire=now --all` and then `git gc --prune=now`.
+
+## Removing a file from every commit: git filter-repo
+
+Once the commits are on GitHub, you need to rewrite every commit that contains the secret. The tool for that is **git filter-repo**, a single Python script that the Git project itself recommends for rewriting history. It's fast, it cleans up after itself, and it has a mode made for removing sensitive data.
+
+### Install it
+
+It isn't part of Git, so install it once. With Python 3 on any system:
+
+```console
+$ python3 -m pip install --user git-filter-repo
+```
+
+It's also packaged for Homebrew (`brew install git-filter-repo`) and for many Linux distributions (for example `sudo apt install git-filter-repo` on Debian and Ubuntu). Afterwards it works as a Git command: `git filter-repo --help` shows its manual, and `git filter-repo --version` prints its version. The `--sensitive-data-removal` option used below arrived in git filter-repo 2.47; with an older version, upgrade it or leave that option out.
+
+### Work in a fresh clone
+
+filter-repo rewrites history in place and throws the old commits away, so it insists on working in a **fresh clone**: a copy you've just cloned and haven't touched. (In any other repository it stops and tells you why; `--force` overrides that, but don't.) Your original folder then stays as a backup until you're sure.
+
+```console run
+$ cd ..
+$ git clone https://github.com/mitu/timetable.git timetable-clean
+Cloning into 'timetable-clean'...
+done.
+$ cd timetable-clean
+```
+
+### Remove the file
+
+`--path config.env` selects the file, and `--invert-paths` turns the selection around: keep everything *except* that path. `--sensitive-data-removal` (`--sdr` for short) tells filter-repo why you're rewriting, so it first fetches every ref from GitHub that might hold the file, and at the end prints what to do next:
+
+```console
+$ git filter-repo --sensitive-data-removal --invert-paths --path config.env
+NOTICE: Fetching all refs from origin to make sure we rewrite
+        all history that may reference the sensitive data, via
+      git fetch -q --prune --update-head-ok --refmap "" origin +refs/*:refs/*
+Parsed 5 commits
+New history written in 0.06 seconds; now repacking/cleaning...
+You rewrote 3 (of 5) commits.
+
+NOTE: First Changed Commit(s) is/are:
+  217b8449d3ab38356aa8fa53c0b91b55bb0de48e
+NOTE: LFS object orphaning not checked (LFS not in use)
+
+Repacking your repo and cleaning out old unneeded objects
+HEAD is now at 7c25072 Add ferry times
+Completely finished after 0.10 seconds.
+
+NEXT STEPS FOR YOUR SENSITIVE DATA REMOVAL:
+  * If you are doing your rewrite in multiple steps, ignore these next steps
+    until you have completed all your invocations of git-filter-repo.
+  * See the "Sensitive Data Removal" subsection of the "DISCUSSION" section
+    of the manual for more details about any of the steps below.
+  * Inspect this repository and verify that the sensitive data is indeed
+    completely removed from all commits.
+  * Force push the rewritten history to the server:
+      git push --force --mirror origin
+  * Contact the server admins for additional steps they need to take; the
+    First Changed Commit(s) may come in handy here.
+  * Have other colleagues with a clone either discard their clone and reclone
+    OR follow the detailed steps in the manual to repeatedly rebase and
+    purge the sensitive data from their copy.  Again, the First Changed
+    Commit(s) may come in handy.
+  * See the "Prevent repeats and avoid future sensitive data spills" section
+    of the manual.
+```
+
+The **First Changed Commit** is the oldest commit that had to change, here the old "Add live arrivals". Keep that id: GitHub Support will want it. Now look at the result:
+
+```console run before=u5-filter-path
+$ git log --oneline
+7c25072 Add ferry times
+9eb6664 Add live arrivals
+b8dc59c Add bus times
+449775c Start timetable app
+$ git log --oneline --all -- config.env
+$ git remote -v
+origin	https://github.com/mitu/timetable.git (fetch)
+origin	https://github.com/mitu/timetable.git (push)
+```
+
+Four things to notice:
+
+- The two oldest commits kept their ids (`449775c`, `b8dc59c`): they never held the file, so nothing in them changed.
+- "Add live arrivals" and "Add ferry times" have **new ids**, because their snapshots changed and each commit's id depends on its parent's.
+- "Remove config.env" has gone. With the file never added, that commit changed nothing, and filter-repo drops commits that become empty.
+- `git log --all -- config.env` prints nothing: no commit on any branch has ever touched the file.
+
+The `origin` remote is still there. (Without `--sensitive-data-removal`, filter-repo removes `origin` from a fresh clone, so you can't push by accident before you've checked. Add it back with `git remote add origin URL` when you're ready.)
+
+### Choosing paths
+
+| Option | Keeps or removes |
+| --- | --- |
+| `--path config.env --invert-paths` | Removes that file (or folder) from every commit |
+| `--path secrets/ --path .env --invert-paths` | Removes several paths at once (repeat `--path`) |
+| `--path-glob '*.pem' --invert-paths` | Removes every path matching a pattern |
+| `--path docs/` (no `--invert-paths`) | Keeps **only** `docs/`, removing everything else, e.g. to split a folder into its own repository |
+| `--path-rename old/:new/` | Moves a folder in every commit |
+
+### Replace a secret inside files you keep
+
+The key is also in `app.js`, which must stay. `--replace-text` takes a file of things to find, one per line, and replaces them in every version of every file. A line on its own is replaced with `***REMOVED***`; `old==>new` chooses the replacement; a line starting `regex:` is a regular expression. Mitu writes the list **outside** the repository, so it never gets committed:
+
+```console run
+$ printf 'tk_live_8f3a2b1c9d7e\nsunflower42==>[removed password]\n' > ../secrets.txt
+$ cat ../secrets.txt
+tk_live_8f3a2b1c9d7e
+sunflower42==>[removed password]
+```
+
+```console
+$ git filter-repo --sensitive-data-removal --replace-text ../secrets.txt
+Parsed 4 commits
+New history written in 0.02 seconds; now repacking/cleaning...
+You rewrote 3 (of 5) commits.
+...
+HEAD is now at 6631c36 Add ferry times
+```
+
+(It prints the same next steps as before; they're cut here.) Running filter-repo twice in the same clone is fine: it knows the clone was fresh when it started.
+
+```console run before=u5-filter-text
+$ cat app.js
+const city = "Khulna";
+const apiKey = "***REMOVED***";
+$ git log -S tk_live --oneline
+$ git log --oneline
+6631c36 Add ferry times
+66b3c3b Add live arrivals
+b8dc59c Add bus times
+449775c Start timetable app
+```
+
+The pickaxe finds nothing: the key is in no version of any file. Of course the app now needs the key from somewhere else, an environment variable or an ignored config file, and a new key, because the old one was rotated.
+
+<Callout kind="tip" title="Check before you push">
+Search the rewritten repository for every secret you know of: <code>git log --all -S 'the-secret' --oneline</code> for each one, and <code>git log --all -- path</code> for removed files. Both should print nothing. Also search for other secrets you may have forgotten, such as old passwords in the same file.
+</Callout>
+
+## Shrinking a repository: big files
+
+The same tool fixes the other classic mistake: a huge file committed and then deleted, which every clone still downloads forever. Mitu once committed a 3 MB game trailer, then removed it. Starting from a fresh clone, `git count-objects -vH` shows how big the repository's stored history is, and `git filter-repo --analyze` writes reports about what takes the space:
+
+```console run before=u5-game
+$ cd game-slim
+$ ls
+README.md
+art
+settings.txt
+$ git count-objects -vH
+count: 0
+size: 0 bytes
+in-pack: 14
+packs: 1
+size-pack: 2.90 MiB
+prune-packable: 0
+garbage: 0
+size-garbage: 0 bytes
+```
+
+```console
+$ git filter-repo --analyze
+Processed 4 blob sizes
+Processed 4 commits
+Writing reports to .git/filter-repo/analysis...done.
+```
+
+```console run before=u5-analyze
+$ head -n 3 .git/filter-repo/analysis/path-deleted-sizes.txt
+=== Deleted paths by reverse accumulated size ===
+Format: unpacked size, packed size, date deleted, path name(s)
+     3000000    3000930 2026-01-01 video/trailer.mp4
+```
+
+`size-pack` is 2.90 MiB for a project whose current files are tiny, and the report names the culprit: a file that's no longer in the folder but is still in history. `--analyze` changes nothing; it only writes reports (`path-all-sizes.txt`, `blob-shas-and-paths.txt` and others) into `.git/filter-repo/analysis/`. Now remove every file over 1 MB from all of history:
+
+```console
+$ git filter-repo --strip-blobs-bigger-than 1M
+NOTICE: Removing 'origin' remote; see 'Why is my origin removed?'
+        in the manual if you want to push back there.
+        (was /home/mitu/game)
+Processed 4 blob sizes
+Parsed 4 commits
+New history written in 0.04 seconds; now repacking/cleaning...
+Repacking your repo and cleaning out old unneeded objects
+HEAD is now at 03b8e75 Add game settings
+Completely finished after 0.08 seconds.
+```
+
+```console run before=u5-filter-big
+$ git log --oneline --stat
+03b8e75 Add game settings
+ settings.txt | 1 +
+ 1 file changed, 1 insertion(+)
+ca4298b Add trailer and star art
+ art/stars.png | Bin 0 -> 40000 bytes
+ 1 file changed, 0 insertions(+), 0 deletions(-)
+18ce7f1 Start Star Catcher
+ README.md | 1 +
+ 1 file changed, 1 insertion(+)
+$ git count-objects -vH
+count: 0
+size: 0 bytes
+in-pack: 10
+packs: 1
+size-pack: 41.13 KiB
+prune-packable: 0
+garbage: 0
+size-garbage: 0 bytes
+```
+
+From 2.90 MiB to 41 KiB. The 40 KB star picture stayed (it's under the limit), the "Remove trailer" commit became empty and was dropped, and the commit message "Add trailer and star art" is now slightly wrong, which is the price of rewriting. Without `--sensitive-data-removal`, filter-repo removed `origin`, as the NOTICE says. To remove one particular big file instead of everything over a size, use `--path video/trailer.mp4 --invert-paths` as before.
+
+<Callout kind="tip" title="Keep big files out next time">
+Game art, video and datasets belong in Git LFS (line 7, station 8), which keeps only small pointer files in history. <code>git lfs migrate import</code> can even move big files that are already in history into LFS, which is another history rewrite with the same consequences as this lesson. GitHub warns about files over 50 MB when you push and refuses files over 100 MB.
+</Callout>
+
+## Force-push the rewritten history
+
+Back to the timetable. The cleaned clone has a history that GitHub's `main` doesn't contain, so an ordinary push is rejected (line 3, station 4). filter-repo suggested `git push --force --mirror origin`: `--mirror` pushes every branch and tag the clone has, and `--force` lets each one replace GitHub's version:
+
+```console run
+$ cd ../timetable-clean
+$ git push --force --mirror origin
+To https://github.com/mitu/timetable.git
+ + 41d8f9b...6631c36 main -> main (forced update)
+```
+
+Before you push:
+
+- **Make sure the push is allowed.** If `main` is protected against force pushes (Settings &gt; Branches, or Settings &gt; Rules &gt; Rulesets, line 7, station 4), an admin has to allow it for a moment, or the push is rejected.
+- **Stop everyone pushing.** Tell your team to pause. A push from someone's old clone in the middle of this could bring the old history straight back.
+- **Expect some refusals.** `--mirror` also tries to update GitHub's pull request refs (`refs/pull/...`), which nobody may push to. GitHub rejects those with `deny updating a hidden ref`. That's harmless for your branches; the pull requests are dealt with below. If you'd rather not see the noise, push branches and tags instead: `git push --force --all origin` and `git push --force --tags origin`.
+
+Now Mitu's original `timetable` folder is the odd one out: its `main` still has the old history (and `git status` there still claims to be up to date, because it hasn't fetched). The simplest thing is to delete it and use the clean clone instead:
+
+```console run
+$ cd ..
+$ rm -rf timetable
+$ mv timetable-clean timetable
+$ cd timetable
+$ git status
+On branch main
+Your branch is up to date with 'origin/main'.
+
+nothing to commit, working tree clean
+```
+
+The clean clone becomes Mitu's everyday folder, already up to date with the rewritten `main` on GitHub.
+
+## Tell everyone with a clone
+
+Every clone made before the rewrite still has the old commits, secret and all. Worse, if its owner just runs `git pull`, Git sees two histories that split at "Add bus times" and tries to merge or rebase them, which brings every old commit, and the secret, back. Mitu's other clone, on a laptop, shows what happens:
+
+```console run
+$ cd ../laptop/timetable
+$ git pull
+From https://github.com/mitu/timetable
+ + 632d61f...6631c36 main       -> origin/main  (forced update)
+hint: You have divergent branches and need to specify how to reconcile them.
+hint: You can do so by running one of the following commands sometime before
+hint: your next pull:
+hint:
+hint:   git config pull.rebase false  # merge
+hint:   git config pull.rebase true   # rebase
+hint:   git config pull.ff only       # fast-forward only
+hint:
+hint: You can replace "git config" with "git config --global" to set a default
+hint: preference for all repositories. You can also pass --rebase, --no-rebase,
+hint: or --ff-only on the command line to override the configured default per
+hint: invocation.
+fatal: Need to specify how to reconcile divergent branches.
+```
+
+`(forced update)` is the clue that the branch on GitHub was rewritten. Here Git refused, because no pull setting was configured. With `pull.rebase` or `pull.ff` set, it might have gone ahead, so **don't follow those hints**. The right move is to throw the old history away and take the new one:
+
+```console run
+$ git reset --hard origin/main
+HEAD is now at 6631c36 Add ferry times
+$ git cat-file -t 217b844
+commit
+$ git reflog expire --expire=now --all
+$ git gc --prune=now
+$ git cat-file -t 217b844
+fatal: Not a valid object name 217b844
+```
+
+`git reset --hard origin/main` makes the laptop's `main` match the rewritten one (station 2). But the old "Add live arrivals" commit is still in the repository, kept alive by the reflog, until `git reflog expire` empties the reflog and `git gc --prune=now` deletes everything unreachable. After that, the old commit doesn't exist here any more.
+
+The easiest instruction for teammates is simpler still: **push nothing, delete your clone, clone again.** If someone has unpushed work on a branch based on the old history, they should copy just their own commits onto the new history, for example with `git rebase --onto origin/main OLD-BASE their-branch` or by cherry-picking them (line 2, stations 6 and 8), and check that no old commit comes along. A message like this works:
+
+```markdown
+I've rewritten the history of mitu/timetable to remove a leaked key (already revoked).
+Please don't push anything from your current clone.
+- No local work? Delete your clone and clone it again.
+- Local work? Cherry-pick only your own commits onto a fresh clone,
+  or ask me and we'll move them together.
+First changed commit: 217b8449d3ab38356aa8fa53c0b91b55bb0de48e
+```
+
+## What GitHub still remembers
+
+Force-pushing replaces your branches and tags, but GitHub keeps other references to old commits:
+
+<Fig name="u5-copies" caption="The copies of a leaked secret, and who can clean each one. Your own clones and GitHub's branches you clean yourself; GitHub's pull request refs and cached views need GitHub Support; forks and other people's copies can't be cleaned at all." />
+
+- **Cached views.** A commit page such as `https://github.com/mitu/timetable/commit/217b844...` may keep working for a while after the commit leaves every branch, for anyone who has the link.
+- **Pull requests.** Each pull request has a ref, `refs/pull/N/head`, pointing at the commits it was opened with. You can't push to those refs, so a pull request that included the secret keeps it reachable.
+- **Forks.** A fork is someone else's copy. Rewriting your repository doesn't change it, and you can't change it.
+
+To deal with the first two, contact **GitHub Support** (from the Support link at the bottom of GitHub's pages, or support.github.com), say which repository you cleaned, and give the first changed commit ids from filter-repo's output. They can remove cached views and dereference the old commits in pull requests, so that garbage collection on GitHub can finally delete them. GitHub's own documentation page, "Removing sensitive data from a repository", lists the current steps.
+
+None of this undoes the leak. If the repository was ever public, assume someone has the secret; that's why you rotated it first.
+
+<Callout kind="gh" title="Secret scanning and push protection">
+GitHub's <b>secret scanning</b> recognises the formats of many providers' tokens and alerts you when one is found in a repository; for many partners in public repositories, GitHub also tells the provider, who may revoke the key. <b>Push protection</b> goes further and blocks a push that contains a recognised secret, before it ever reaches GitHub. Both are free for public repositories; check them under the repository's Settings &gt; Advanced Security (called Code security on some accounts). They only know token formats, so a plain password like <code>sunflower42</code> won't be caught.
+</Callout>
+
+## The other tools: BFG, and why not filter-branch
+
+### BFG Repo-Cleaner
+
+The **BFG** is an older, popular tool for the same two jobs. It's a Java program (download the `bfg` jar file from its website; it needs Java installed) that works on a bare **mirror** clone:
+
+```console
+$ git clone --mirror https://github.com/mitu/timetable.git
+$ java -jar bfg.jar --delete-files config.env timetable.git
+$ java -jar bfg.jar --replace-text secrets.txt timetable.git
+$ java -jar bfg.jar --strip-blobs-bigger-than 50M timetable.git
+$ cd timetable.git
+$ git reflog expire --expire=now --all && git gc --prune=now --aggressive
+$ git push
+```
+
+Two differences from filter-repo catch people out. The BFG **doesn't touch your newest commit** by default ("protected" commits): it assumes you've already deleted the file in a normal commit, so do that first and push it. And it doesn't clean up after itself, which is what the `reflog expire` and `gc` lines are for. `--replace-text` uses the same file format as filter-repo's. Either tool is fine; filter-repo is what Git and GitHub's documentation recommend today.
+
+### Don't use git filter-branch
+
+Old guides use `git filter-branch --index-filter ...`. It's built into Git, but it is very slow, easy to get subtly wrong, and leaves backups of the old history (under `refs/original/`) that keep the secret alive. Git itself now prints a warning when you run it, recommending git filter-repo instead. Follow that advice.
+
+## Try it
+
+The playground can't run filter-repo, but it can show you the problem and the local fixes. This timetable repository committed `config.env` with a key, deleted it in a later commit, and pushed everything to GitHub. Try `git log --oneline -- config.env`, `git show HEAD~1:config.env` and `git log --all --oneline`, then rewrite the history with `git reset` or `git rebase -i` and see what an ordinary `git push` says.
+
+<Lab title="A timetable app with a key in its history"
+  setup={['github create timetable --readme', 'git clone https://github.com/you/timetable.git', 'cd timetable', 'echo "Bus 08:00" > bus.txt', 'git add bus.txt', 'git commit -m "Add bus times"', 'echo "API_KEY=tk_live_8f3a" > config.env', 'echo "show(arrivals)" > app.js', 'git add config.env app.js', 'git commit -m "Add live arrivals"', 'echo "Ferry 07:30" > ferry.txt', 'git add ferry.txt', 'git commit -m "Add ferry times"', 'git rm config.env', 'git commit -m "Remove config.env"', 'git push']}
+  intro="Try: git log --oneline -- config.env, git show HEAD~1:config.env, cat config.env, git log --oneline --all" />
+
+## Challenges
+
+<Lab id="u5-1" title="Catch it before you push"
+  ask="The last commit, <b>Add forecast widget</b>, accidentally includes <code>.env</code> with an API key. Nothing has been pushed. Change that commit so it no longer contains <code>.env</code>, keep <code>.env</code> in your folder, and commit a <code>.gitignore</code> that lists <code>.env</code> as part of the same commit."
+  setup={['git init', 'echo "# Weather" > README.md', 'git add README.md', 'git commit -m "Start weather widget"', 'echo "WEATHER_API_KEY=wk_9d1c7a55e2" > .env', 'echo "show(forecast)" > widget.js', 'git add .env widget.js', 'git commit -m "Add forecast widget"']}
+  goal={[
+    ['No commit on main contains .env', 'g.file(".env", "main") === null && g.file(".env", "main~1") === null'],
+    ['main still has 2 commits', 'g.count("main") === 2'],
+    ['The last commit is still Add forecast widget, with widget.js', 'g.msg("main") === "Add forecast widget" && g.file("widget.js", "main") === "show(forecast)"'],
+    ['The last commit has a .gitignore listing .env', 'g.file(".gitignore", "main") === ".env"'],
+    ['.env is still in your folder', 'g.file(".env") === "WEATHER_API_KEY=wk_9d1c7a55e2"'],
+  ]}
+  hint="git rm --cached .env takes it out of the staging area only. Then echo '.env' > .gitignore, git add .gitignore, and git commit --amend --no-edit."
+  solution={['git rm --cached .env', 'echo ".env" > .gitignore', 'git add .gitignore', 'git commit --amend --no-edit']} />
+
+<Lab id="u5-2" title="Two commits back"
+  ask="<code>config.env</code> was committed in <b>Add live arrivals</b>, and <b>Add ferry times</b> came after it. Nothing is pushed. Rewrite main so that <b>no</b> commit contains <code>config.env</code>, while <code>app.js</code> and <code>ferry.txt</code> stay committed and <code>config.env</code> stays in your folder. It's fine to end up with one commit for both changes."
+  setup={['git init', 'echo "# Timetable" > README.md', 'git add README.md', 'git commit -m "Start timetable app"', 'echo "Bus 08:00" > bus.txt', 'git add bus.txt', 'git commit -m "Add bus times"', 'echo "API_KEY=tk_live_8f3a" > config.env', 'echo "show(arrivals)" > app.js', 'git add config.env app.js', 'git commit -m "Add live arrivals"', 'echo "Ferry 07:30" > ferry.txt', 'git add ferry.txt', 'git commit -m "Add ferry times"']}
+  goal={[
+    ['No commit on main contains config.env', 'g.file("config.env", "main") === null && g.file("config.env", "main~1") === null && g.file("config.env", "main~2") === null'],
+    ['The first two commits are untouched', 'g.msg("main~1") === "Add bus times" || g.msg("main~2") === "Add bus times"'],
+    ['app.js and ferry.txt are committed', 'g.file("app.js", "main") === "show(arrivals)" && g.file("ferry.txt", "main") === "Ferry 07:30"'],
+    ['config.env is still in your folder', 'g.file("config.env") === "API_KEY=tk_live_8f3a"'],
+  ]}
+  hint="git reset --soft HEAD~2 undoes both commits but keeps everything staged. Unstage config.env with git rm --cached config.env, then commit what's left."
+  solution={['git reset --soft HEAD~2', 'git rm --cached config.env', 'git commit -m "Add live arrivals and ferry times"']} />
+
+<Lab id="u5-3" title="Already pushed, to your own branch"
+  ask="You pushed the branch <b>live</b> to GitHub, and its first commit contains <code>config.env</code>. Nobody else uses this branch, and the key has been revoked. Rewrite <b>live</b> so no commit contains <code>config.env</code> (keep <code>app.js</code> and <code>ferry.txt</code>), then update GitHub's <b>live</b> safely."
+  setup={['github create timetable --readme', 'git clone https://github.com/you/timetable.git', 'cd timetable', 'git switch -c live', 'echo "API_KEY=tk_live_8f3a" > config.env', 'echo "show(arrivals)" > app.js', 'git add config.env app.js', 'git commit -m "Add live arrivals"', 'echo "Ferry 07:30" > ferry.txt', 'git add ferry.txt', 'git commit -m "Add ferry times"', 'git push -u origin live']}
+  goal={[
+    ['No commit on your live contains config.env', 'g.file("config.env", "live") === null && g.file("config.env", "live~1") === null'],
+    ['app.js and ferry.txt are committed', 'g.file("app.js", "live") === "show(arrivals)" && g.file("ferry.txt", "live") === "Ferry 07:30"'],
+    ['GitHub has your rewritten live', 'g.pushed("live")'],
+    ['GitHub\'s live no longer has config.env', 'g.ghFile("config.env", "live") === null'],
+    ['main was not touched', 'g.count("main") === 1 && g.ghCount("main") === 1'],
+  ]}
+  hint="Rewrite locally as in the last challenge (git reset --soft HEAD~2, git rm --cached config.env, git commit). A plain git push is rejected; use git push --force-with-lease."
+  solution={['git reset --soft HEAD~2', 'git rm --cached config.env', 'git commit -m "Add live arrivals and ferry times"', 'git push --force-with-lease']} />
+
+The playground's GitHub forgets old commits the moment you force-push. Real GitHub doesn't, as the last section showed: after a real force push, old commits can stay reachable by id, which is one more reason the key had to be revoked first.
+
+## Mistakes to avoid
+
+- **Cleaning history but not rotating the secret.** The old value is in forks, clones and scanners' logs. Rotate first, always.
+- **Deleting the file in a new commit and calling it done.** Check with `git log --all -- FILE` or `git log --all -S 'secret'`: if anything prints, it's still in history.
+- **Pulling into an old clone after the rewrite.** A merge or rebase of the old history brings the secret back, and the next push publishes it again. Re-clone instead.
+- **Running filter-repo with `--force` in your only copy.** It can't be undone. Work in a fresh clone and keep the original until you've checked the result.
+- **Committing the replacements file.** `secrets.txt` lists the very secrets you're removing. Keep it outside the repository and delete it afterwards.
+- **Forgetting other branches and tags.** A clean `main` doesn't help if an old tag or branch still has the file. Rewrite in a clone that has every ref (`--sensitive-data-removal` fetches them all), and push them all.
+
+## Quiz
+
+<Quiz q={[
+  {q: 'You committed config.env with a password, then deleted it with git rm and committed again. Who can still read the password?', o: ['Nobody: the file is deleted', 'Anyone with the repository, by looking at the older commits', 'Only GitHub staff', 'Only you, in the reflog'], a: 1, w: 'Every commit is a full snapshot. The commits made before the delete still contain the file, and git show REV:config.env prints it.'},
+  {q: 'An API key was pushed to a public repository an hour ago. What should you do first?', o: ['Revoke the key and make a new one', 'Run git filter-repo', 'Make the repository private', 'Delete the file and push'], a: 0, w: 'The key may already be copied. Only revoking it makes the leaked copies useless; cleaning history comes after.'},
+  {q: 'What does git filter-repo --invert-paths --path config.env do?', o: ['Keeps only config.env and removes everything else', 'Deletes config.env from the working folder only', 'Encrypts config.env in every commit', 'Rewrites every commit so that none contains config.env'], a: 3, w: 'With --invert-paths the selection is inverted: everything except the named path is kept. Without it, only the named path would be kept.'},
+  {q: 'After the rewrite, why must you force-push?', o: ['Because filter-repo deletes the remote', 'Because GitHub requires it for any large push', 'Because the rewritten commits have new ids, so GitHub\'s branch is not an ancestor of yours', 'Because the files are encrypted'], a: 2, w: 'Rewritten commits are new commits. GitHub\'s main points at the old ones, so a normal push would remove commits and is rejected.'},
+  {q: 'A teammate cloned the repository last week. What should they do after your rewrite?', o: ['git pull as usual', 'Delete their clone and clone again (moving any unpushed work across carefully)', 'git push --force their copy', 'Nothing: their clone updates itself'], a: 1, w: 'A pull would merge or rebase the old history back in. A fresh clone is the simple, safe answer.'},
+]} />
+
+## Exercises
+
+<details>
+<summary>1. Is it really gone?</summary>
+
+You've rewritten a repository to remove the file `keys/prod.pem` and the password `blue-horse-7`. Write the commands that check both are gone from every branch and tag.
+
+Answer:
+
+```console
+$ git log --all --oneline -- keys/prod.pem
+$ git log --all --oneline -S 'blue-horse-7'
+```
+
+Both should print nothing. `--all` searches every ref, not just the current branch. For extra certainty, run them again in a fresh clone of GitHub after you've force-pushed.
+</details>
+
+<details>
+<summary>2. Choose the filter-repo options</summary>
+
+Write the filter-repo command (in a fresh clone) for each: (a) remove the whole `private/` folder from history; (b) remove every `.psd` file; (c) remove all files bigger than 10 MB; (d) replace the token `ghp_example123` wherever it appears, with `[token]`.
+
+Answer:
+
+```console
+$ git filter-repo --sensitive-data-removal --invert-paths --path private/
+$ git filter-repo --invert-paths --path-glob '*.psd'
+$ git filter-repo --strip-blobs-bigger-than 10M
+$ printf 'ghp_example123==>[token]\n' > ../replacements.txt
+$ git filter-repo --sensitive-data-removal --replace-text ../replacements.txt
+```
+
+(a) and (d) are secrets, so they get `--sensitive-data-removal`; (b) and (c) are about size. After each, force-push and have collaborators re-clone. And for (d): revoke that token first.
+</details>
+
+<details>
+<summary>3. Not pushed yet</summary>
+
+You committed `db.sqlite` (a local database with real user data) three commits ago and haven't pushed. Describe two ways to remove it from those commits while keeping the file in your folder.
+
+Answer: (1) `git rebase -i HEAD~3`, mark the commit that added it as `edit`; when the rebase stops there, run `git rm --cached db.sqlite`, add `db.sqlite` to `.gitignore` and `git add .gitignore`, then `git commit --amend --no-edit` and `git rebase --continue`. (2) Make a fresh clone of your local repository and run `git filter-repo --invert-paths --path db.sqlite` there, or run it in place with `--force` after making a backup copy of the folder. Either way, nothing was pushed, so nothing needs rotating, but the file was user data: check it didn't reach any other copy.
+</details>
+
+## Build: a password removed from every commit
+
+Do this in a practice repository on GitHub, never in a real one with a real secret:
+
+1. Make a repository with a few commits. In one of them, commit `settings.ini` containing `password = practice123`, and also put `practice123` into another file you keep, `app.py`. Make one more commit after that, then delete `settings.ini` in a new commit. Push everything to a new GitHub repository.
+2. Prove it's still there: `git log --all --oneline -S practice123` and `git show HEAD~1:settings.ini`. Open the commit on GitHub and find it too.
+3. "Rotate" it: pretend you've changed the password, and write down where you would have done that.
+4. Install git filter-repo and make a fresh clone into a new folder.
+5. Remove the file from every commit: `git filter-repo --sensitive-data-removal --invert-paths --path settings.ini`.
+6. Replace the password in `app.py`'s history: put `practice123` in a file outside the repository and run `git filter-repo --sensitive-data-removal --replace-text ../replacements.txt`.
+7. Check: both `git log --all` searches from exercise 1 print nothing, and `git log --oneline` shows new ids from the leak onwards.
+8. Force-push: `git push --force --mirror origin` (or `--all` and `--tags`). Note the first changed commit id, and open that commit's old URL on GitHub to see whether it still loads.
+9. In your old clone, practise the teammate's side: `git fetch`, `git reset --hard origin/main`, `git reflog expire --expire=now --all`, `git gc --prune=now`. Then delete the old clone anyway.
+10. Add `settings.ini` to `.gitignore`, and turn on secret scanning and push protection for the repository if they're offered.
+
+| Command | What it does |
+| --- | --- |
+| `git log --all -S 'text' --oneline` | Find every commit where some text appears or disappears |
+| `git log --all --oneline -- FILE` | Find every commit that touched a file |
+| `git rm --cached FILE` | Stop tracking a file but keep it in the folder |
+| `git filter-repo --sdr --invert-paths --path FILE` | Remove a file from every commit, for sensitive data |
+| `git filter-repo --sdr --replace-text FILE` | Replace secrets listed in FILE in every version of every file |
+| `git filter-repo --analyze` | Write reports of what takes up space in history |
+| `git filter-repo --strip-blobs-bigger-than 10M` | Remove every file over 10 MB from history |
+| `git push --force --mirror origin` | Replace every branch and tag on GitHub with the rewritten ones |
+| `git reflog expire --expire=now --all` then `git gc --prune=now` | Delete unreachable old commits from a clone now |

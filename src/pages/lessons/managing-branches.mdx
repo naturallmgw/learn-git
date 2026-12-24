@@ -1,0 +1,595 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Managing branches"
+line: b
+module: b4
+meta: "about 40 minutes · real Git sessions · 1 playground · 4 challenges · 5-question quiz · 3 exercises"
+lede: "Branches are cheap, so they pile up. Learn to list them with the details that matter, give them names your team can read, rename and delete them safely, find the ones that are already merged, start a branch from any commit, and sweep away branches that GitHub has already forgotten."
+---
+import Fig from '../../components/Fig.astro';
+import Lab from '../../components/Lab.astro';
+import Quiz from '../../components/Quiz.astro';
+import Callout from '../../components/Callout.astro';
+
+## The picture
+
+<Fig name="b4-tidy" caption="Top: after a few months, Star Catcher has six branch names. Three are merged into <code>main</code> and only clutter the list. Bottom: the merged names are deleted with <code>-d</code>, <code>sound</code> is renamed to <code>feature/sound</code>, and the failed experiment is thrown away with <code>-D</code>. The commits on main's line are all still there." />
+
+Three ideas carry this lesson:
+
+1. **A branch is only a name.** Renaming or deleting a branch changes the name, never the commits it pointed at. A merged branch's commits live on inside `main` after the name is gone.
+2. **Git protects unmerged work.** `git branch -d` deletes a name only if its commits are safe somewhere else. `-D` deletes it anyway, so you use it only when you mean "throw this away".
+3. **Your branches and GitHub's branches are separate lists.** Deleting a branch on GitHub doesn't delete your copy, and your `origin/...` names linger until you prune them. Tidying means looking at both.
+
+## Why branches need looking after
+
+In station 1 you learned that a branch costs almost nothing: one small file holding a commit id. That's why people make so many. A feature, a bug fix, an experiment, a teammate's branch to test, a branch for a pull request... After a few months, `git branch` prints a long list and you can't remember which ones matter.
+
+A messy branch list causes real problems:
+
+- You start work on an old branch by mistake and build on stale code.
+- You're afraid to delete anything, so the list only grows.
+- Old names on GitHub confuse teammates: is `fix-login` still being worked on?
+
+Mitu's game, Star Catcher, is in exactly this state. Let's tidy it.
+
+## List branches with details
+
+Plain `git branch` lists your local branches and marks the current one with `*`:
+
+```console run setup=b4-game
+$ git branch
+  experiment
+  feature/hud
+  feature/levels
+  fix/jump
+* main
+  old-menu
+  sound
+```
+
+Names alone don't say much. Add `-v` (verbose) to see each branch's newest commit, and `-vv` (very verbose) to also see its **upstream**, the GitHub branch it's linked to (line 3 covers upstreams in depth):
+
+```console run
+$ git branch -v
+  experiment     e5771f8 Try a pixel font
+  feature/hud    f8081a5 Show the score on screen
+  feature/levels 5a3d313 Add level 2
+  fix/jump       f9f622a Lower the jump height
+* main           431cfde Add a HUD (squashed)
+  old-menu       8309764 Draw the start menu
+  sound          7e129ab Add jump sound
+$ git branch -vv
+  experiment     e5771f8 Try a pixel font
+  feature/hud    f8081a5 Show the score on screen
+  feature/levels 5a3d313 [origin/feature/levels] Add level 2
+  fix/jump       f9f622a Lower the jump height
+* main           431cfde [origin/main] Add a HUD (squashed)
+  old-menu       8309764 Draw the start menu
+  sound          7e129ab [origin/sound] Add jump sound
+```
+
+Now each line reads: name, short commit id, upstream in square brackets (if there is one), and the subject of the newest commit. Three branches have been pushed to GitHub (`feature/levels`, `main`, `sound`); the rest only exist on this computer. If a branch has commits that aren't on GitHub yet, or GitHub has commits you haven't pulled, the brackets say so too, like `[origin/main: ahead 1]` or `[origin/main: behind 2]`.
+
+### Remote branches too: -r and -a
+
+Your repository also keeps **remote-tracking branches**, read-only copies of where GitHub's branches were when you last talked to GitHub. `-r` lists only those; `-a` (all) lists both kinds. First, `git fetch` to bring the copies up to date:
+
+```console run
+$ git branch -r
+  origin/feature/levels
+  origin/main
+  origin/sound
+$ git fetch
+From https://github.com/mitu/game
+ * [new branch]      feature/boss -> origin/feature/boss
+$ git branch -a
+  experiment
+  feature/hud
+  feature/levels
+  fix/jump
+* main
+  old-menu
+  sound
+  remotes/origin/feature/boss
+  remotes/origin/feature/levels
+  remotes/origin/main
+  remotes/origin/sound
+```
+
+Sam has pushed a new branch, `feature/boss`. You don't have a local branch for it yet; you'll make one later in this lesson.
+
+### Which branches are old? Sort by date
+
+By default branches are listed in alphabetical order. `--sort=-committerdate` puts the most recently changed first (the `-` means "newest first"), which shows at a glance what's alive:
+
+```console run
+$ git branch --sort=-committerdate
+  sound
+* main
+  feature/hud
+  fix/jump
+  feature/levels
+  experiment
+  old-menu
+```
+
+For actual dates, `git for-each-ref` prints any branch details you ask for, in a format you choose. It looks scary, but you can copy it as it is:
+
+```console run
+$ git for-each-ref --sort=committerdate refs/heads --format='%(committerdate:short)  %(refname:short)'
+2025-09-10  old-menu
+2025-10-05  experiment
+2025-12-11  feature/levels
+2025-12-20  fix/jump
+2025-12-22  feature/hud
+2025-12-22  main
+2025-12-28  sound
+```
+
+`refs/heads` means "local branches" (station 1 showed they live in `.git/refs/heads`). `old-menu` hasn't changed since September. That's a candidate for the bin.
+
+<Callout kind="tip" title="Make it permanent">
+<code>git config --global branch.sort -committerdate</code> makes plain <code>git branch</code> sort newest first every time. You can also add an alias for the long command: <code>git config --global alias.recent "for-each-ref --sort=-committerdate refs/heads --format='%(committerdate:short) %(refname:short)'"</code>, then type <code>git recent</code>.
+</Callout>
+
+## Naming branches well
+
+A branch name is for people. Six months from now, `fix/jump` still tells you what it was; `test2` doesn't. Most teams use a short **prefix** that says what kind of work it is, a slash, then a few words joined by hyphens:
+
+| Prefix | For | Example |
+| --- | --- | --- |
+| `feature/` (or `feat/`) | New behaviour | `feature/boss-fight` |
+| `fix/` (or `bugfix/`) | A bug fix | `fix/jump-height` |
+| `hotfix/` | An urgent fix for something already released | `hotfix/crash-on-start` |
+| `docs/` | Only documentation | `docs/install-steps` |
+| `chore/` or `refactor/` | Tidying with no new behaviour | `chore/update-deps` |
+| `release/` | Preparing a release | `release/1.2` |
+| `NAME/` | One person's own branches | `sam/try-shaders` |
+
+Some teams also put an issue number in the name, like `fix/42-jump-height`, so the branch links back to the bug report. Whatever you choose, agree on it as a team and write it in your `CONTRIBUTING.md` (line 7, station 6). Good habits:
+
+- **Lower case, hyphens between words.** `fix/jump-height`, not `Fix/Jump_Height`.
+- **Short but specific.** Three or four words is plenty.
+- **Never reuse a name** for different work. Make a fresh branch.
+
+### Names Git refuses
+
+Git has a few hard rules. A branch name can't contain spaces, `~`, `^`, `:`, `?`, `*`, `[` or `\`, can't contain `..`, can't start with `-`, and can't end with `/` or `.lock`. `git check-ref-format --branch` tells you whether a name is allowed:
+
+```console run
+$ git check-ref-format --branch "jump sound"
+fatal: 'jump sound' is not a valid branch name
+$ git check-ref-format --branch "feature/jump-sound"
+feature/jump-sound
+```
+
+### The slash trap
+
+The slash in `feature/hud` isn't just decoration. Git stores the branch as a file `hud` inside a folder `feature` (in `.git/refs/heads/`). So once any `feature/...` branch exists, you can't have a branch called plain `feature`, because a file and a folder can't share a name:
+
+```console run
+$ git branch feature
+fatal: cannot lock ref 'refs/heads/feature': 'refs/heads/feature/hud' exists; cannot create 'refs/heads/feature'
+```
+
+The fix is simply to pick a different name. The same thing happens the other way round: if a branch `feature` exists, you can't make `feature/hud`.
+
+<Callout kind="warn" title="Capital letters on Windows and macOS">
+Git treats <code>Fix/jump</code> and <code>fix/jump</code> as different names, but the file systems Windows and macOS use by default don't. Two branches that differ only in capital letters can confuse Git on those computers. Lower case everywhere avoids the problem.
+</Callout>
+
+## Renaming a branch: git branch -m
+
+`sound` is a vague name for what is really a feature. `git branch -m OLD NEW` renames it (`-m` is for "move"):
+
+```console run
+$ git branch -m sound feature/sound
+$ git branch -vv
+  experiment     e5771f8 Try a pixel font
+  feature/hud    f8081a5 Show the score on screen
+  feature/levels 5a3d313 [origin/feature/levels] Add level 2
+  feature/sound  7e129ab [origin/sound] Add jump sound
+  fix/jump       f9f622a Lower the jump height
+* main           431cfde [origin/main] Add a HUD (squashed)
+  old-menu       8309764 Draw the start menu
+```
+
+Same commit (`7e129ab`), new name. Git also moved the branch's settings and its reflog to the new name, which is why it's still linked to `origin/sound`. To rename the branch you're on, leave out the old name: `git branch -m new-name`. If the new name already belongs to another branch, Git refuses; `-M` forces the rename and replaces that other branch, so be sure first.
+
+### Renaming a branch that's on GitHub
+
+Renaming changes only your local name. GitHub still has `sound`. To finish the job, push the branch under its new name, make that the upstream, and delete the old name on GitHub:
+
+```console run
+$ git push -u origin feature/sound
+To https://github.com/mitu/game.git
+ * [new branch]      feature/sound -> feature/sound
+branch 'feature/sound' set up to track 'origin/feature/sound'.
+$ git push origin --delete sound
+To https://github.com/mitu/game.git
+ - [deleted]         sound
+```
+
+`git push origin --delete NAME` deletes a branch **on GitHub**. Your teammates' copies don't change until they fetch with `--prune` (later in this lesson), and anyone who had `sound` checked out has to switch to the new name.
+
+<Callout kind="gh">
+GitHub can also rename a branch for you: on the repository's <b>Branches</b> page, open the branch's menu and choose to rename it. Doing it there has extra benefits: open pull requests from that branch are moved to the new name, and the old name redirects. GitHub then shows everyone who has a clone the exact commands to update it, which are the ones in this section plus <code>git fetch</code>.
+</Callout>
+
+### Renaming the default branch
+
+Older repositories often call their main branch `master`. Renaming it works the same way: `git branch -m master main`, then `git push -u origin main`. Then, on GitHub, make `main` the **default branch** (the repository's **Settings > General**, in the *Default branch* section), and only after that delete `master` on GitHub. GitHub won't let you delete the branch that's still the default.
+
+## Finding merged branches: --merged and --no-merged
+
+Which branches are finished? A branch is **merged into** `main` when every one of its commits is already part of `main`'s history. Then the branch name adds nothing: `main` already contains its work. `git branch --merged` lists the branches merged into where you are now (HEAD); `--no-merged` lists the rest:
+
+```console run
+$ git branch --merged
+  feature/levels
+  fix/jump
+* main
+  old-menu
+$ git branch --no-merged
+  experiment
+  feature/hud
+  feature/sound
+```
+
+`feature/levels`, `fix/jump` and `old-menu` are safe to delete. `experiment` and `feature/sound` hold work that isn't in `main`. You can name the branch to compare with, so you don't have to switch first: `git branch --merged main` gives the same list from any branch.
+
+But `feature/hud` is in the *unmerged* list, and Mitu knows the HUD *is* in `main`. What happened?
+
+### Squash-merged branches look unmerged
+
+The HUD was added with a **squash merge** (`git merge --squash`, or GitHub's *Squash and merge* button). A squash merge copies the branch's *changes* into one new commit on `main`, but it doesn't make `main` contain the branch's *commits*. So `--merged`, which checks commits, can't see it. The commit `f8081a5` really isn't in `main`; a different commit with the same changes is.
+
+`git cherry` compares changes instead of commits. It lists the commits on a branch that aren't in `main`, with `-` in front of each one whose change is already in `main` and `+` in front of each one that's new:
+
+```console run
+$ git cherry main feature/hud
+- f8081a5e2a2df2ed3b358f238974df710bb627f4
+$ git cherry main feature/sound
++ 7e129abab6f586a00d5eb83c88d73b3e54d34eb4
+```
+
+`feature/hud` only has `-` lines: its change is in `main`, so it's done. `feature/sound` has a `+`: real unfinished work. (`git cherry` only spots single commits that match. After squashing several commits into one, compare the files instead: `git diff main...feature/hud` shows what the branch changed since it split off, and you can check each change is in `main`.)
+
+<Callout kind="gh">
+This catches people on GitHub all the time. If your team uses <b>Squash and merge</b> or <b>Rebase and merge</b>, your local feature branches will never show as merged after their pull requests go in, and <code>git branch -d</code> will refuse to delete them. The pull request page says <i>Merged</i>: that's your proof, and <code>-D</code> is the right tool.
+</Callout>
+
+## Deleting branches: -d and -D
+
+`git branch -d NAME` deletes a branch, but only if its work is safe: merged into the branch you're on, or into the branch's own upstream. Delete the three merged branches:
+
+```console run
+$ git branch -d fix/jump old-menu
+Deleted branch fix/jump (was f9f622a).
+Deleted branch old-menu (was 8309764).
+```
+
+You can name several branches at once. Notice `(was f9f622a)`: Git tells you the commit the name pointed at. Keep it in mind; it matters in a moment.
+
+`feature/levels` was merged too, but leave it for now: it has a twist that the stale-branch section deals with.
+
+### When -d refuses
+
+Now try the experiment:
+
+```console run
+$ git branch -d experiment
+error: the branch 'experiment' is not fully merged.
+If you are sure you want to delete it, run 'git branch -D experiment'
+```
+
+That's the safety catch. `Try a pixel font` exists only on `experiment`; delete the name and nothing would lead to that commit any more. Git won't let that happen by accident. Mitu looks at the commit first (`git log main..experiment` lists commits on `experiment` that aren't on `main`), decides the pixel font was a bad idea, and deletes it for real with `-D`:
+
+```console run
+$ git log --oneline main..experiment
+e5771f8 (experiment) Try a pixel font
+$ git branch -D experiment
+Deleted branch experiment (was e5771f8).
+```
+
+`-D` is short for `--delete --force`. Use it only after you've looked at what you're throwing away.
+
+### Changed your mind? Bring it back
+
+The commit isn't gone at once. It's just unreachable: no branch name leads to it. If you still have the id from the `Deleted branch` message, one command makes a branch at it again:
+
+```console run
+$ git branch experiment e5771f8
+$ git log --oneline -1 experiment
+e5771f8 (experiment) Try a pixel font
+$ git branch -D experiment
+Deleted branch experiment (was e5771f8).
+```
+
+If the message has scrolled away, the reflog finds it (line 4, station 4). Git cleans up unreachable commits eventually, usually after a few weeks, so don't count on this for long.
+
+### Two more refusals
+
+You can't delete the branch you're standing on. Switch to another branch first:
+
+```console run
+$ git branch -d main
+error: cannot delete branch 'main' used by worktree at '/home/mitu/game'
+```
+
+(A *worktree* is a folder with a branch checked out; your project folder is one. Line 7, station 7 shows how one repository can have several.)
+
+And the squash-merged HUD branch: `-d` refuses, because Git checks commits, not changes. You've proved its work is in `main` with `git cherry`, so `-D` is right:
+
+```console run
+$ git branch -d feature/hud
+error: the branch 'feature/hud' is not fully merged.
+If you are sure you want to delete it, run 'git branch -D feature/hud'
+$ git branch -D feature/hud
+Deleted branch feature/hud (was f8081a5).
+```
+
+| Command | Deletes | Refuses when |
+| --- | --- | --- |
+| `git branch -d NAME` | the local name | its commits aren't merged into HEAD or its upstream, or it's checked out |
+| `git branch -D NAME` | the local name, no questions | it's checked out |
+| `git push origin --delete NAME` | the branch on GitHub | GitHub protects it, or it's the default branch |
+| `git fetch --prune` | your `origin/...` copies of branches GitHub no longer has | never |
+
+## Starting a branch from any commit
+
+So far you've made branches from where you are: `git switch -c NAME` starts the new branch at HEAD. But both `git branch` and `git switch -c` take a second argument, the **start point**, which can be any commit:
+
+```console run
+$ git log --oneline -6
+431cfde (HEAD -> main, origin/main) Add a HUD (squashed)
+f9f622a Lower the jump height
+b795f69 Merge branch 'feature/levels'
+5a3d313 (origin/feature/levels, feature/levels) Add level 2
+e52ea03 Add level 1
+c6b553b Merge branch 'old-menu'
+$ git switch -c fix/menu-text c6b553b
+Switched to a new branch 'fix/menu-text'
+$ git log --oneline -2
+c6b553b (HEAD -> fix/menu-text) Merge branch 'old-menu'
+8309764 Draw the start menu
+```
+
+`fix/menu-text` starts at the old commit `c6b553b`, before the levels existed. Any way of naming a commit works as a start point:
+
+| Start point | Example | The new branch starts at |
+| --- | --- | --- |
+| a commit id | `git switch -c fix/menu-text c6b553b` | that commit |
+| a relative name | `git branch try-again HEAD~3` | three commits before HEAD |
+| another branch | `git switch -c feature/sound-2 feature/sound` | that branch's newest commit |
+| a tag | `git switch -c hotfix/1.0.1 v1.0` | the tagged commit (line 3, station 6) |
+| a remote branch | `git switch -c review origin/feature/boss` | where GitHub's branch was at your last fetch |
+
+`git branch NAME START` only makes the branch; `git switch -c NAME START` makes it and switches to it. Station 8 uses this to start a branch from an old release and copy a fix onto it.
+
+<Callout kind="tip" title="Moving a branch that already exists">
+<code>git branch -f NAME START</code> moves an existing branch to a new commit (<code>-f</code> for force). It refuses for the branch you're on. Anything only that branch reached becomes unreachable, so use it with the same care as <code>-D</code>.
+</Callout>
+
+### A local branch for a teammate's branch
+
+To work on Sam's `feature/boss`, just switch to it by name. Git sees there's no local branch called that, finds `origin/feature/boss`, and makes a local branch from it, already linked:
+
+```console run
+$ git switch feature/boss
+Switched to a new branch 'feature/boss'
+branch 'feature/boss' set up to track 'origin/feature/boss'.
+$ git branch -vv
+* feature/boss   e465eef [origin/feature/boss] Add a boss fight
+  feature/levels 5a3d313 [origin/feature/levels] Add level 2
+  feature/sound  7e129ab [origin/feature/sound] Add jump sound
+  fix/menu-text  c6b553b Merge branch 'old-menu'
+  main           431cfde [origin/main] Add a HUD (squashed)
+```
+
+## Stale branches
+
+A **stale** branch is one nobody is working on any more. There are three kinds:
+
+1. **Local branches whose work is merged.** `git branch --merged` finds them; `-d` deletes them. You did that above.
+2. **Remote-tracking branches for branches GitHub has deleted.** When a pull request is merged, GitHub usually deletes its branch. But your `origin/...` copy stays until you **prune**.
+3. **Local branches whose GitHub branch was deleted.** Your local `feature/levels` is linked to `origin/feature/levels`. Once that's pruned, the link points at nothing: the upstream is **gone**.
+
+`feature/levels` is the third kind. Its pull request was merged on GitHub, which deleted the branch there. A plain `git fetch` doesn't notice deletions; `git fetch --prune` (or `-p`) does:
+
+```console run
+$ git switch main
+Switched to branch 'main'
+Your branch is up to date with 'origin/main'.
+$ git fetch --prune
+From https://github.com/mitu/game
+ - [deleted]         (none)     -> origin/feature/levels
+$ git branch -vv
+  feature/boss   e465eef [origin/feature/boss] Add a boss fight
+  feature/levels 5a3d313 [origin/feature/levels: gone] Add level 2
+  feature/sound  7e129ab [origin/feature/sound] Add jump sound
+  fix/menu-text  c6b553b Merge branch 'old-menu'
+* main           431cfde [origin/main] Add a HUD (squashed)
+```
+
+`[deleted]` removed the stale copy `origin/feature/levels`. (You didn't need to prune `origin/sound`: deleting it yourself with `git push origin --delete` removed your copy at the same time.) And `: gone]` marks the local branch whose GitHub branch no longer exists. In a long list, `grep` picks those lines out:
+
+```console run
+$ git branch -vv | grep ': gone]'
+  feature/levels 5a3d313 [origin/feature/levels: gone] Add level 2
+$ git branch -d feature/levels
+Deleted branch feature/levels (was 5a3d313).
+```
+
+`-d` worked because `feature/levels` was merged into `main` (where you are). If its pull request had been squash-merged, it would have refused, and after checking the pull request you would use `-D`.
+
+To prune on every fetch and pull without typing `--prune`, set it once:
+
+```console run
+$ git config --global fetch.prune true
+```
+
+`git remote prune origin` does the same pruning without fetching anything new.
+
+<Callout kind="gh">
+GitHub keeps its own list: the repository's <b>Branches</b> page (click the branch count above the file list) groups branches into tabs such as <i>Yours</i>, <i>Active</i> and <i>Stale</i>. Stale there means no new commits for three months. Each branch has a delete button. If you delete one by mistake, GitHub offers a <b>Restore</b> button straight afterwards, and a merged pull request's page has a <b>Restore branch</b> button too. To stop finished branches piling up at all, turn on <b>Automatically delete head branches</b> in <b>Settings > General</b> (in the <i>Pull Requests</i> section): GitHub then deletes each pull request's branch when it's merged.
+</Callout>
+
+### A tidy-up routine
+
+Once a week or so, in each project you work on:
+
+1. `git switch main` and `git pull`, so `main` is up to date.
+2. `git fetch --prune` (or rely on `fetch.prune`).
+3. `git branch --merged` and delete what's listed (except `main`) with `git branch -d`.
+4. `git branch -vv | grep ': gone]'` and, for each, check the pull request was merged, then `-d` or `-D`.
+5. `git branch --no-merged` and decide about each one: keep it, rename it, or `-D` it.
+
+## Try it
+
+Star Catcher on GitHub, cloned, with a stack of branches: two merged, one not, one with a vague name, and one whose GitHub branch has been deleted. List, sort out and delete, and watch the names vanish from the map while the commits stay.
+
+<Lab title="A repository with branches to tidy"
+  setup={['github create game --readme', 'git clone https://github.com/you/game.git', 'cd game', 'echo "score = 0" > score.txt', 'git add score.txt', 'git commit -m "Add score counter"', 'git push', 'git switch -c old-menu', 'echo "Menu: Play, Quit" > menu.txt', 'git add menu.txt', 'git commit -m "Draw the start menu"', 'git switch main', 'git merge --no-ff old-menu -m "Merge old-menu"', 'git switch -c experiment', 'echo "font = pixel" > font.txt', 'git add font.txt', 'git commit -m "Try a pixel font"', 'git switch main', 'git switch -c feature/levels', 'echo "Level 1" > levels.txt', 'git add levels.txt', 'git commit -m "Add level 1"', 'git push -u origin feature/levels', 'git switch main', 'git switch -c sound', 'echo "jump.wav" > sounds.txt', 'git add sounds.txt', 'git commit -m "Add jump sound"', 'git switch main', 'git push', 'github merge feature/levels --delete']}
+  intro="Try: git branch -vv, git branch --merged, git branch --no-merged, git branch -d old-menu, git branch -d experiment (refused), git branch -m sound feature/sound, git fetch --prune, git pull, then git branch -vv again." />
+
+## Challenges
+
+<Lab id="b4-1" title="Delete what's finished"
+  ask="Two branches are already merged into <b>main</b> and one isn't. Delete every branch that's merged into main (but not main itself), and keep the unmerged one."
+  setup={['git init', 'echo "# Star Catcher" > README.md', 'git add README.md', 'git commit -m "Start Star Catcher"', 'git switch -c old-menu', 'echo "Menu: Play, Quit" > menu.txt', 'git add menu.txt', 'git commit -m "Draw the start menu"', 'git switch main', 'git merge --no-ff old-menu -m "Merge old-menu"', 'git switch -c fix/jump', 'echo "jump = 4" > physics.txt', 'git add physics.txt', 'git commit -m "Lower the jump height"', 'git switch main', 'git merge fix/jump', 'git switch -c experiment', 'echo "font = pixel" > font.txt', 'git add font.txt', 'git commit -m "Try a pixel font"', 'git switch main']}
+  goal={[
+    ['old-menu is deleted', '!g.has("old-menu")'],
+    ['fix/jump is deleted', '!g.has("fix/jump")'],
+    ['experiment still exists, with its commit', 'g.msg("experiment") === "Try a pixel font"'],
+    ['main is unchanged', 'g.msg("main") === "Lower the jump height" && g.count("main") === 4'],
+  ]}
+  hint="git branch --merged lists the merged ones. Delete them with git branch -d (you can name both at once). git branch -d experiment would refuse, which is the point."
+  solution={['git branch --merged', 'git branch -d old-menu fix/jump']} />
+
+<Lab id="b4-2" title="Better names"
+  ask="Rename the branch <b>sound</b> to <b>feature/sound</b>. You're standing on a branch called <b>bug</b>: rename it to <b>fix/jump-height</b> without leaving it."
+  setup={['git init', 'echo "# Star Catcher" > README.md', 'git add README.md', 'git commit -m "Start Star Catcher"', 'git switch -c sound', 'echo "jump.wav" > sounds.txt', 'git add sounds.txt', 'git commit -m "Add jump sound"', 'git switch main', 'git switch -c bug', 'echo "jump = 4" > physics.txt', 'git add physics.txt', 'git commit -m "Lower the jump height"']}
+  goal={[
+    ['feature/sound exists and sound is gone', 'g.has("feature/sound") && !g.has("sound")'],
+    ['feature/sound still has the jump sound commit', 'g.msg("feature/sound") === "Add jump sound"'],
+    ['fix/jump-height exists and bug is gone', 'g.has("fix/jump-height") && !g.has("bug")'],
+    ['You are on fix/jump-height', 'g.head() === "fix/jump-height"'],
+  ]}
+  hint="git branch -m OLD NEW renames any branch. To rename the branch you're on, give only the new name: git branch -m fix/jump-height"
+  solution={['git branch -m sound feature/sound', 'git branch -m fix/jump-height']} />
+
+<Lab id="b4-3" title="Fix an old release"
+  ask="Version 1.0 is tagged <b>v1.0</b>, and main has moved on since. Make a branch <b>fix/score</b> that starts at <b>v1.0</b> (not at main), switch to it, and commit one fix there: add a line <code>reset = true</code> to <code>score.txt</code>."
+  setup={['git init', 'echo "score = 0" > score.txt', 'git add score.txt', 'git commit -m "Add score counter"', 'git tag v1.0', 'echo "lives = 3" > lives.txt', 'git add lives.txt', 'git commit -m "Add lives"', 'echo "Level 1" > levels.txt', 'git add levels.txt', 'git commit -m "Add level 1"']}
+  goal={[
+    ['You are on fix/score', 'g.head() === "fix/score"'],
+    ['fix/score is v1.0 plus exactly one commit', 'g.ancestor("v1.0", "fix/score") && g.only("fix/score", "v1.0") === 1'],
+    ['That commit adds reset = true to score.txt', 'g.file("score.txt", "fix/score") === "score = 0\\nreset = true"'],
+    ['main is unchanged', 'g.msg("main") === "Add level 1" && g.count("main") === 3'],
+  ]}
+  hint="git switch -c fix/score v1.0 starts the branch at the tag. Then echo 'reset = true' >> score.txt and git commit -am with a message."
+  solution={['git switch -c fix/score v1.0', 'echo "reset = true" >> score.txt', 'git commit -am "Reset the score each game"']} />
+
+<Lab id="b4-4" title="Sweep away a stale branch"
+  ask="Your pull request for <b>feature/levels</b> was merged on GitHub, and GitHub deleted the branch. Bring <b>main</b> up to date, remove your stale <code>origin/feature/levels</code>, and delete your local <b>feature/levels</b> safely with <code>-d</code>."
+  setup={['github create game --readme', 'git clone https://github.com/you/game.git', 'cd game', 'git switch -c feature/levels', 'echo "Level 1" > levels.txt', 'git add levels.txt', 'git commit -m "Add level 1"', 'git push -u origin feature/levels', 'git switch main', 'github merge feature/levels --delete']}
+  goal={[
+    ['origin/feature/levels is pruned', 'g.rb("origin/feature/levels") === null'],
+    ['Your feature/levels branch is deleted', '!g.has("feature/levels")'],
+    ['main matches GitHub and holds the levels', 'g.same("main", "origin/main") && g.file("levels.txt", "main") === "Level 1"'],
+  ]}
+  hint="git fetch --prune removes the stale copy. git branch -d refuses until main contains the work, so git pull first, then git branch -d feature/levels."
+  solution={['git fetch --prune', 'git pull', 'git branch -d feature/levels']} />
+
+## When things go wrong
+
+- **`error: the branch 'X' is not fully merged.`** Git is protecting commits that only `X` reaches. Look at them with `git log main..X`. If they're in `main` some other way (a squash merge, a cherry-pick), or you really don't want them, use `-D`. If you're not sure, keep the branch: it costs nothing.
+- **You deleted the wrong branch.** Use the id from `Deleted branch X (was abc1234).`: `git branch X abc1234`. No id? `git reflog` lists where HEAD has been (line 4, station 4).
+- **`fatal: cannot lock ref`... `exists; cannot create`.** A branch name clashes with a folder of branch names, like `feature` and `feature/hud`. Choose another name.
+- **The branch is gone on GitHub, but still in your list.** Deleting on GitHub never touches your clone. `git fetch --prune` cleans the `origin/...` copies; your own local branch you delete yourself.
+- **You deleted a branch on GitHub that someone still needed.** The pull request's page has a *Restore branch* button, and anyone whose clone still has it can push it back: `git push origin NAME`.
+- **`git push origin --delete main` is refused.** GitHub won't delete the default branch. Change the default first, if that's really what you want.
+
+## Quiz
+
+<Quiz q={[
+  {q: 'What does git branch -vv show that git branch -v does not?', o: ['The commit id of each branch', 'Each branch\'s upstream branch on GitHub, and ahead/behind counts', 'Remote-tracking branches', 'Branches sorted by date'], a: 1, w: '-v shows the newest commit; -vv adds the upstream in square brackets, with ahead, behind or gone.'},
+  {q: 'You run git branch -d experiment and Git says it is not fully merged. What does that mean?', o: ['experiment is checked out', 'experiment has a name Git does not allow', 'experiment was already deleted on GitHub', 'Some commits on experiment are not in the current branch (or its upstream), so deleting the name could lose them'], a: 3, w: '-d deletes only names whose commits are safe elsewhere. -D deletes anyway; look at git log main..experiment first.'},
+  {q: 'Your team uses Squash and merge on GitHub. After your pull request is merged, git branch --merged main does not list your branch. Why?', o: ['A squash merge makes a new commit with the same changes, so main does not contain the branch\'s commits', 'You have to fetch first', 'Squash and merge deletes your local branch', 'It is a bug in Git'], a: 0, w: '--merged checks commits, not changes. The pull request page is your proof the work is in; then -D is right.'},
+  {q: 'Which command makes a branch called hotfix starting at the tag v1.0 and switches to it?', o: ['git branch hotfix', 'git switch hotfix v1.0', 'git switch -c hotfix v1.0', 'git tag hotfix v1.0'], a: 2, w: 'git switch -c NAME START makes the branch at START and switches to it. git branch hotfix v1.0 would make it without switching.'},
+  {q: 'A branch was deleted on GitHub after its pull request merged. What does git fetch --prune do in your clone?', o: ['Deletes your local branch too', 'Removes your origin/... copy of it, and git branch -vv then marks your local branch gone', 'Restores the branch on GitHub', 'Nothing: fetch never deletes'], a: 1, w: 'Prune removes remote-tracking branches that no longer exist on GitHub. Your own local branches are yours to delete.'},
+]} />
+
+## Exercises
+
+<details>
+<summary>1. Which can go?</summary>
+
+`git branch -vv` in your project prints:
+
+```console
+  docs/readme   3f1c2aa [origin/docs/readme: gone] Explain install steps
+  feature/map   9b8e771 [origin/feature/map: ahead 2] Draw the world map
+  fix/typo      44a0d19 Fix a typo in the title
+* main          c01d3e2 [origin/main] Merge pull request #12
+```
+
+and `git branch --merged` prints `fix/typo` and `main`. For each branch, say whether to delete it, and with which command.
+
+Answer: `fix/typo` is merged: `git branch -d fix/typo`. `docs/readme` is gone on GitHub, so its pull request was probably merged and the branch deleted; it isn't in the `--merged` list, so it was likely squash-merged. Check the pull request, then `git branch -D docs/readme`. `feature/map` is alive and has two commits you haven't pushed: keep it (and push it). `main` stays.
+</details>
+
+<details>
+<summary>2. Rename everywhere</summary>
+
+Your branch `loginpage` is on GitHub, and you want it called `feature/login-page` both locally and on GitHub. Write the commands.
+
+Answer:
+
+```console
+$ git branch -m loginpage feature/login-page
+$ git push -u origin feature/login-page
+$ git push origin --delete loginpage
+```
+
+The first renames locally, the second publishes the new name and links to it, the third removes the old name from GitHub. (Or rename it on GitHub's Branches page, which also moves open pull requests, then `git fetch --prune` and rename locally.)
+</details>
+
+<details>
+<summary>3. Undo a -D</summary>
+
+You ran `git branch -D experiment` and Git printed `Deleted branch experiment (was 7c4e2f1).` A minute later you realise you needed it. How do you get it back, and how would you find the id if you'd closed the terminal?
+
+Answer: `git branch experiment 7c4e2f1` makes the branch again at that commit. Without the id, `git reflog` lists commits HEAD has been on; if you ever had `experiment` checked out, its last commit is there with a message like `commit: ...` or `checkout: moving from experiment to main`. Act soon: unreachable commits are cleaned up after a while.
+</details>
+
+## Build: a tidy repository
+
+On your own computer, in a repository that has a few branches (your notes repository from earlier stations, or any project; make three practice branches first if you need to):
+
+1. `git switch main` and `git pull` if it has a GitHub remote.
+2. `git branch -vv` and `git for-each-ref --sort=committerdate refs/heads --format='%(committerdate:short) %(refname:short)'`. Write down which branches are old.
+3. `git fetch --prune`, then `git branch -vv` again. Note any `: gone]`.
+4. `git branch --merged`. Delete each merged branch except `main` with `git branch -d`.
+5. For each `gone` branch, check its pull request on GitHub was merged, then delete it (`-d`, or `-D` if it was squash-merged).
+6. `git branch --no-merged`. For each, decide: keep it, rename it to follow a `feature/` or `fix/` pattern with `git branch -m`, or throw it away with `-D` after looking at `git log main..NAME`.
+7. If you renamed a pushed branch, push the new name with `-u` and delete the old one on GitHub.
+8. Turn on `git config --global fetch.prune true`, and on GitHub turn on **Automatically delete head branches**.
+9. Finish with `git branch -vv`: every name left should be one you can explain.
+
+| Command | What it does |
+| --- | --- |
+| `git branch -v` / `-vv` | List branches with their newest commit / plus upstream and ahead/behind |
+| `git branch -r` / `-a` | List remote-tracking branches / both local and remote |
+| `git branch --sort=-committerdate` | List branches, most recently changed first |
+| `git branch -m OLD NEW` | Rename a branch (`-m NEW` renames the current one; `-M` forces) |
+| `git branch -d NAME` | Delete a branch whose work is merged |
+| `git branch -D NAME` | Delete a branch even if unmerged |
+| `git branch --merged [B]` / `--no-merged [B]` | Branches whose commits are / aren't all in B (default HEAD) |
+| `git branch NAME START` | Make a branch at any commit, without switching |
+| `git switch -c NAME START` | Make a branch at any commit and switch to it |
+| `git push origin --delete NAME` | Delete a branch on GitHub |
+| `git fetch --prune` | Fetch, and remove `origin/...` copies of deleted GitHub branches |
+| `git cherry main B` | Show B's commits whose changes are (`-`) or aren't (`+`) already in main |

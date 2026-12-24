@@ -1,0 +1,528 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Ignoring files with .gitignore"
+line: a
+module: a7
+meta: "about 40 minutes · real Git sessions · 1 playground · 3 challenges · 5-question quiz · 3 exercises"
+lede: "Every project makes files that don't belong in Git: build output, logs, editor settings and, worst of all, passwords and keys. A .gitignore file tells Git to leave them alone. Learn its patterns, check which rule matches with git check-ignore, keep personal clutter in a global ignore file, and take out a file that was committed by mistake."
+---
+import Fig from '../../components/Fig.astro';
+import Lab from '../../components/Lab.astro';
+import Quiz from '../../components/Quiz.astro';
+import Callout from '../../components/Callout.astro';
+
+## The picture
+
+<Fig name="a7-patterns" caption="A small game's folder. Each line of <code>.gitignore</code> is a pattern; files that match are ignored, a line starting with <code>!</code> brings a file back, and your own global ignore file handles clutter from your computer and editor." />
+
+Three ideas carry this lesson:
+
+1. **A `.gitignore` file lists patterns of files Git should not track.** Ignored files don't show up in `git status`, and `git add .` skips them. You commit `.gitignore` itself, so everyone on the project shares the same rules.
+2. **Ignore rules only apply to untracked files.** If a file is already committed, adding it to `.gitignore` changes nothing until you untrack it with `git rm --cached`.
+3. **Put each rule in the right place**: project rules in `.gitignore`, rules about *your* computer and editor in a global ignore file, and private one-off rules in `.git/info/exclude`.
+
+## What not to commit
+
+A repository should hold the things a person needs to rebuild your project, and nothing else. Keep these out:
+
+| Kind of file | Examples | Why not |
+| --- | --- | --- |
+| Secrets | `.env`, `credentials.json`, private keys, API tokens | Anyone who can read the repository can use them, and history keeps them forever |
+| Build output | `build/`, `dist/`, `bin/`, `*.exe`, `*.class` | Made from your source by a command, so it's always out of date, and it causes needless conflicts |
+| Dependencies | `node_modules/`, `.venv/`, `vendor/`, Unity's `Library/` | Huge, and reinstalled from a list (`package.json`, `requirements.txt`) |
+| Caches and logs | `__pycache__/`, `*.pyc`, `*.log`, `.cache/` | Change every run; nobody else needs them |
+| Operating system files | `.DS_Store` (macOS), `Thumbs.db` and `desktop.ini` (Windows) | Made by your computer, not by you |
+| Personal editor settings | `.vscode/` (some of it), `.idea/`, `*.swp` | Your preferences, not the project's |
+| Local data | `*.sqlite`, uploaded files, test output | Belongs to your copy, not to the project |
+
+Big media files (videos, large textures) are a special case: they belong to the project, but plain Git handles them badly. Line 7, station 8 covers Git LFS for those.
+
+## A project full of clutter
+
+Mitu is writing a small Python game, *Space Rocks*. After a few runs, the folder has collected all sorts of things:
+
+```console run setup=a7-game
+$ git status
+On branch main
+Untracked files:
+  (use "git add <file>..." to include in what will be committed)
+	.DS_Store
+	.env
+	.vscode/
+	build/
+	logs/
+	src/__pycache__/
+
+nothing added to commit but untracked files present (use "git add" to track)
+```
+
+None of these should be committed, and `.env` holds an API key. Right now one careless `git add .` would put them all in the next commit. Git shows an untracked folder as one line (`build/`) instead of listing every file in it.
+
+## Write a .gitignore
+
+A `.gitignore` is a plain text file, usually in the top folder of the repository. Each line is a pattern; lines starting with `#` are comments and blank lines are ignored. Mitu writes one:
+
+```console run
+$ cat > .gitignore <<'EOF'
+# build output
+build/
+__pycache__/
+
+# logs
+*.log
+
+# secrets
+.env
+EOF
+$ git status
+On branch main
+Untracked files:
+  (use "git add <file>..." to include in what will be committed)
+	.DS_Store
+	.gitignore
+	.vscode/
+
+nothing added to commit but untracked files present (use "git add" to track)
+```
+
+The build folder, the cache, the logs and the secret have gone quiet. `.DS_Store` and `.vscode/` are still there; they come from Mitu's Mac and editor, not from the project, so they'll go in a global ignore file later. The new `.gitignore` shows up as untracked, because it's a file like any other. Commit it:
+
+```console run
+$ git add .gitignore
+$ git commit -m "Ignore build output, logs and secrets"
+[main 09f0adc] Ignore build output, logs and secrets
+ 1 file changed, 9 insertions(+)
+ create mode 100644 .gitignore
+```
+
+<Callout kind="tip" title="Making the file on Windows">
+Windows Explorer used to refuse names that start with a dot. Make the file from Git Bash (<code>touch .gitignore</code>) or from your editor's <i>New File</i> command instead. Make sure it isn't saved as <code>.gitignore.txt</code>.
+</Callout>
+
+## Pattern rules
+
+Patterns look like the wildcards you'd type in a terminal, with a few extra rules about slashes:
+
+| Pattern | Matches | Doesn't match |
+| --- | --- | --- |
+| `.env` | A file or folder called `.env` anywhere in the project | `.env.example` |
+| `*.log` | Any name ending in `.log`, in any folder | `log.txt` |
+| `build/` | A **folder** called `build`, anywhere, with everything in it | A file called `build` |
+| `/todo.txt` | `todo.txt` in the top folder only (a leading `/` anchors it) | `notes/todo.txt` |
+| `docs/*.pdf` | PDFs directly inside the top-level `docs` | `docs/old/a.pdf` |
+| `docs/**/*.pdf` | PDFs anywhere under `docs`, at any depth | `other/a.pdf` |
+| `**/temp` | `temp` in any folder (same as plain `temp`) | |
+| `*.py[cod]` | `.pyc`, `.pyo` and `.pyd` files (`[...]` is one of these characters) | `.py` |
+| `report?.txt` | `report1.txt`, `reportA.txt` (`?` is any one character) | `report10.txt` |
+| `!keep.log` | Un-ignores `keep.log`, which an earlier line ignored | |
+| `\#notes` | A file whose name really starts with `#` | |
+
+The rules behind the table:
+
+- **`*` matches anything except `/`**, so it never crosses into another folder. `**` does cross folders.
+- **A slash at the end** means "only folders".
+- **A slash at the start or in the middle** anchors the pattern to the folder the `.gitignore` is in. With no slash (other than at the end), the pattern matches at any depth.
+- **Later lines beat earlier lines.** That's what makes `!` work.
+- **Patterns are case-sensitive**, unless your computer's file system isn't (Git follows `core.ignorecase`, which is on for Windows and macOS).
+
+A repository can have more than one `.gitignore`: one in a subfolder applies to that folder and below, with paths relative to it. Most projects keep one at the top, which is easier to read.
+
+## Which rule is it? git check-ignore
+
+When a file is ignored and you don't know why, or isn't ignored and you think it should be, ask Git. `git check-ignore -v` prints the file, line number and pattern that decided:
+
+```console run
+$ git check-ignore -v build/game.exe logs/debug.log .env src/__pycache__/game.cpython-312.pyc
+.gitignore:2:build/	build/game.exe
+.gitignore:6:*.log	logs/debug.log
+.gitignore:9:.env	.env
+.gitignore:3:__pycache__/	src/__pycache__/game.cpython-312.pyc
+$ git check-ignore -v src/game.py
+```
+
+Each line reads *source file*`:`*line number*`:`*pattern*, then the path. `src/game.py` prints nothing, because no rule ignores it. Use `-v` every time; without it, `git check-ignore` only prints the names of ignored paths.
+
+## Exceptions with !
+
+Mitu wants all logs ignored except one, `logs/keep.log`, which records the game's high-score format and belongs in the project. A `!` line after the `*.log` line brings it back:
+
+```console run
+$ echo "score format: name,points" > logs/keep.log
+$ git check-ignore -v logs/keep.log
+.gitignore:6:*.log	logs/keep.log
+$ echo '!logs/keep.log' >> .gitignore
+$ git check-ignore -v logs/keep.log
+.gitignore:10:!logs/keep.log	logs/keep.log
+$ git status --short
+ M .gitignore
+?? .DS_Store
+?? .vscode/
+?? logs/
+```
+
+Now the last rule that matches `keep.log` is the `!` rule, so the file isn't ignored: `logs/` reappears in `git status`, because it now holds a file Git would track. (`git check-ignore -v` still shows a `!` rule when it's the one that matched; the `!` tells you it means "not ignored".)
+
+### The folder trap
+
+There's one catch: **you can't bring back a file inside a folder that is itself ignored**. Git doesn't even look inside an ignored folder, so it never sees your `!` rule:
+
+```console run
+$ mkdir cache
+$ echo "data" > cache/data.bin
+$ echo "What this folder is for" > cache/README.md
+$ printf 'cache/\n!cache/README.md\n' >> .gitignore
+$ git check-ignore -v cache/README.md
+.gitignore:11:cache/	cache/README.md
+```
+
+`cache/README.md` is still ignored, by the `cache/` line. The fix is to ignore the folder's **contents** (`cache/*`) instead of the folder itself, so Git still looks inside:
+
+```console run
+$ sed -i 's|^cache/$|cache/*|' .gitignore
+$ git check-ignore -v cache/README.md cache/data.bin
+.gitignore:12:!cache/README.md	cache/README.md
+.gitignore:11:cache/*	cache/data.bin
+```
+
+Now `data.bin` is ignored and `README.md` isn't. The same trick lets you keep an otherwise empty folder in a project: Git tracks files, never empty folders, so people put a small file in it, often called `.gitkeep` (any name works, it's only a convention) and ignore everything else with `folder/*` and `!folder/.gitkeep`.
+
+## Seeing and overriding ignored files
+
+`git status --ignored` lists ignored files too, marked `!!` in the short form:
+
+```console run
+$ git status --short --ignored
+ M .gitignore
+?? .DS_Store
+?? .vscode/
+?? cache/
+?? logs/
+!! .env
+!! build/
+!! cache/data.bin
+!! logs/debug.log
+!! src/__pycache__/
+```
+
+If you name an ignored file in `git add`, Git refuses and tells you how to override it:
+
+```console run
+$ git add logs/debug.log
+The following paths are ignored by one of your .gitignore files:
+logs/debug.log
+hint: Use -f if you really want to add them.
+hint: Turn this message off by running
+hint: "git config advice.addIgnoredFile false"
+```
+
+`git add -f file` (for *force*) adds it anyway. Once it's tracked, Git watches it like any other file, ignore rule or not. That's occasionally useful, for example to commit one sample file from a folder that's otherwise ignored, but a `!` rule says the same thing more clearly to everyone else.
+
+Mitu commits the rules and the two files they brought back:
+
+```console run
+$ git add .gitignore logs/keep.log cache/README.md
+$ git commit -m "Keep the score format and the cache readme"
+[main e587a28] Keep the score format and the cache readme
+ 3 files changed, 5 insertions(+)
+ create mode 100644 cache/README.md
+ create mode 100644 logs/keep.log
+```
+
+## A file that was committed by mistake
+
+<Fig name="a7-tracked" caption="Ignore rules never apply to a file Git already tracks. Untrack it with <code>git rm --cached</code> and commit; from then on the rule keeps it out." />
+
+Back in the first commit, Mitu committed `db.sqlite`, the game's local high-score database. It changes every time someone plays, so it shouldn't be in the project. Adding it to `.gitignore` isn't enough:
+
+```console run
+$ echo "*.sqlite" >> .gitignore
+$ echo "high scores v2" >> db.sqlite
+$ git status --short
+ M .gitignore
+ M db.sqlite
+?? .DS_Store
+?? .vscode/
+```
+
+Git still reports changes to `db.sqlite`, because it's **tracked**: it's in the last commit and in the staging area. Ignore rules only decide what happens to untracked files. To fix it, untrack the file with `git rm --cached` (station 5), which removes it from the staging area but leaves it in your folder, and commit that together with the new rule:
+
+```console run
+$ git rm --cached db.sqlite
+rm 'db.sqlite'
+$ git add .gitignore
+$ git status --short
+M  .gitignore
+D  db.sqlite
+?? .DS_Store
+?? .vscode/
+$ git commit -m "Stop tracking the local database"
+[main e0fc609] Stop tracking the local database
+ 2 files changed, 1 insertion(+), 1 deletion(-)
+ delete mode 100644 db.sqlite
+$ ls
+README.md
+build
+cache
+db.sqlite
+logs
+src
+$ git check-ignore -v db.sqlite
+.gitignore:13:*.sqlite	db.sqlite
+```
+
+The commit says `delete mode` because the newest snapshot no longer has the file, but `ls` shows it's still in the folder, and now the ignore rule applies. For a whole folder, add `-r`: `git rm -r --cached build/`.
+
+<Callout kind="warn" title="When teammates pull this commit">
+To Git, untracking a file looks like deleting it. When Sam pulls Mitu's commit, Git <b>deletes <code>db.sqlite</code> from Sam's folder</b> (the ignore rule then keeps the next one out). For a file people need locally, such as a config file, tell the team first, or commit an example copy (<code>config.example.json</code>) that each person copies to the ignored name.
+</Callout>
+
+If you've just written a `.gitignore` for a repository that already contains a lot of junk, there's a well-known recipe to untrack everything the new rules match in one go. Make sure everything else is committed first, then:
+
+```console
+$ git rm -r --cached .
+$ git add .
+$ git status
+$ git commit -m "Apply .gitignore"
+```
+
+The first command untracks every file (they all stay in your folder), and the second tracks again only the ones that aren't ignored. Read `git status` before committing: the files listed as deleted are the ones that will stop being tracked.
+
+<Callout kind="warn" title="A committed secret is not fixed by untracking it">
+<code>git rm --cached .env</code> keeps the key out of <i>future</i> commits, but every older commit still holds it, and anyone with a clone can read it. If a password or key was ever pushed, treat it as stolen: <b>revoke it and make a new one</b> first, then untrack the file. Rewriting history to remove it (line 4, station 5) is a second step, not a replacement.
+</Callout>
+
+<Callout kind="gh">
+GitHub scans pushed code for known kinds of secrets, such as cloud keys and GitHub tokens. With <b>push protection</b> on (it's on by default for public repositories, and your account has its own setting under <b>Settings > Code security</b>), a push that contains a recognised secret is blocked before it lands, with a message saying which file and line. That's a safety net, not a reason to skip <code>.gitignore</code>.
+</Callout>
+
+## A global ignore file for your own clutter
+
+`.DS_Store` comes from macOS and `.vscode/` from Mitu's editor. Every project on Mitu's computer will collect them, and other people on the team use different systems and editors. Rather than add them to every project's `.gitignore`, put them in a **global ignore file**, which applies to every repository on your computer. Tell Git where it is with `core.excludesFile`:
+
+```console run
+$ git config --global core.excludesFile ~/.gitignore_global
+$ printf '.DS_Store\nThumbs.db\ndesktop.ini\n.vscode/\n.idea/\n*.swp\n' > ~/.gitignore_global
+$ git check-ignore -v .DS_Store .vscode/settings.json
+/home/mitu/.gitignore_global:1:.DS_Store	.DS_Store
+/home/mitu/.gitignore_global:4:.vscode/	.vscode/settings.json
+$ git status
+On branch main
+nothing to commit, working tree clean
+```
+
+`git check-ignore -v` now names the global file as the source. If you don't set `core.excludesFile`, Git still reads a global file at `~/.config/git/ignore` if one exists, so you can also just create that file.
+
+<Callout kind="note" title="Shared editor settings are fine">
+Some teams commit part of <code>.vscode/</code>, such as <code>.vscode/extensions.json</code> (recommended extensions) or shared launch settings, on purpose. That's a project decision. What belongs in your global file is what's personal to you.
+</Callout>
+
+### Private rules for one repository: .git/info/exclude
+
+Sometimes you want to ignore a file in one repository without telling anyone: your own scratch notes, say. Put the pattern in `.git/info/exclude`. It works exactly like `.gitignore`, but it lives inside `.git`, so it's never committed:
+
+```console
+$ echo "my-notes.txt" >> .git/info/exclude
+$ echo "remember to add sound" > my-notes.txt
+$ git check-ignore -v my-notes.txt
+.git/info/exclude:7:my-notes.txt	my-notes.txt
+```
+
+(It's line 7 because `git init` writes a few comment lines at the top of that file.)
+
+| Where | Who it applies to | Committed? | Use it for |
+| --- | --- | --- | --- |
+| `.gitignore` in the project | Everyone who clones the project | Yes | Build output, dependencies, logs, secrets |
+| Global file (`core.excludesFile`) | You, in every repository | No | Your operating system's and editor's files |
+| `.git/info/exclude` | You, in this repository | No | Private, one-off files |
+
+When rules from several places match, Git checks `.gitignore` files first (the one nearest the file wins), then `.git/info/exclude`, then your global file.
+
+## Start from a template
+
+You don't have to work out what to ignore for every language and tool. GitHub keeps a public collection of ready-made `.gitignore` files in the repository **github/gitignore**: one per language or framework (`Python.gitignore`, `Node.gitignore`, `Unity.gitignore`, `Java.gitignore` and many more), plus a `Global/` folder with files for operating systems and editors (`macOS.gitignore`, `Windows.gitignore`, `VisualStudioCode.gitignore`) that suit your global file.
+
+The Python template, for example, has lines like these:
+
+```gitignore
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Environments
+.env
+.venv
+env/
+venv/
+```
+
+And from the Unity template, which keeps out the huge folders Unity rebuilds by itself (the `[Ll]` style lets either case match):
+
+```gitignore
+/[Ll]ibrary/
+/[Tt]emp/
+/[Oo]bj/
+/[Bb]uild/
+/[Bb]uilds/
+/[Ll]ogs/
+/[Uu]ser[Ss]ettings/
+```
+
+<Callout kind="gh">
+When you create a repository on GitHub, the <b>Add .gitignore</b> menu on the new-repository page offers every template from github/gitignore; pick your language and the repository starts with that file. From the terminal, the GitHub CLI does the same: <code>gh repo create space-rocks --public --gitignore Python</code>. Many project tools also write one for you; for example, <code>dotnet new gitignore</code> makes a .NET one.
+</Callout>
+
+Treat a template as a starting point: read it, delete what doesn't apply, and add your project's own rules at the end with a comment saying why.
+
+## Try it
+
+The playground doesn't apply `.gitignore` rules: it treats `.gitignore` as an ordinary file, so ignored files still show as untracked and `git add .` still adds them. Use it to practise the parts that are pure Git: writing a `.gitignore` with `echo`, committing it, and untracking files with `git rm --cached`. Try the pattern rules on your own computer with `git check-ignore -v`.
+
+<Lab title="A project with a secret committed by mistake"
+  setup={['git init', 'echo "print(1)" > game.py', 'echo "API_KEY=sk-test-123" > .env', 'git add .', 'git commit -m "Start the game"', 'echo "started" > debug.log']}
+  intro="game.py and .env are both committed, and debug.log is untracked. Try: echo '.env' > .gitignore, echo '*.log' >> .gitignore, cat .gitignore, git rm --cached .env, git status, git add .gitignore, git commit -m 'Ignore secrets and logs', git log --stat" />
+
+## Challenges
+
+<Lab id="a7-1" title="Untrack the secret"
+  ask="<code>.env</code>, which holds an API key, was committed by mistake. Make a commit with the message <b>Stop tracking .env</b> that stops tracking it (keep the file in your folder) and adds a <code>.gitignore</code> containing the line <code>.env</code>. (The playground doesn't apply ignore rules, so <code>.env</code> will still show as untracked afterwards; in real Git it would vanish from git status.)"
+  setup={['git init', 'echo "print(1)" > game.py', 'echo "API_KEY=sk-test-123" > .env', 'git add .', 'git commit -m "Start the game"']}
+  goal={[
+    ['The new commit has a .gitignore with the line .env', 'g.file(".gitignore", "main") !== null && g.file(".gitignore", "main").split("\\n").includes(".env")'],
+    ['.env is not in the new commit', 'g.file(".env", "main") === null'],
+    ['.env is still in your folder', 'g.file(".env") === "API_KEY=sk-test-123"'],
+    ['game.py is still committed', 'g.file("game.py", "main") === "print(1)"'],
+    ['The message is Stop tracking .env', 'g.msg("main") === "Stop tracking .env"'],
+  ]}
+  hint="git rm --cached .env untracks it without deleting it. Make the ignore file with echo '.env' > .gitignore and stage it with git add .gitignore. Then commit both at once."
+  solution={['git rm --cached .env', 'echo ".env" > .gitignore', 'git add .gitignore', 'git commit -m "Stop tracking .env"']} />
+
+<Lab id="a7-2" title="Take the build folder out"
+  ask="The <code>build</code> folder was committed along with the source. Make one commit, <b>Stop tracking build output</b>, that untracks everything in <code>build</code> (leaving the files in your folder) and adds a <code>.gitignore</code> with the line <code>build/</code>."
+  setup={['git init', 'mkdir src', 'echo "print(1)" > src/main.py', 'mkdir build', 'echo "binary" > build/game.exe', 'echo "built ok" > build/log.txt', 'git add .', 'git commit -m "Start the game"']}
+  goal={[
+    ['.gitignore in the new commit has the line build/', 'g.file(".gitignore", "main") !== null && g.file(".gitignore", "main").split("\\n").includes("build/")'],
+    ['No build files in the new commit', 'g.file("build/game.exe", "main") === null && g.file("build/log.txt", "main") === null'],
+    ['The build files are still in your folder', 'g.file("build/game.exe") !== null && g.file("build/log.txt") !== null'],
+    ['src/main.py is still committed', 'g.file("src/main.py", "main") === "print(1)"'],
+    ['The message is Stop tracking build output', 'g.msg("main") === "Stop tracking build output"'],
+  ]}
+  hint="For a folder, git rm needs -r as well as --cached: git rm -r --cached build. Then write the .gitignore, add it and commit."
+  solution={['git rm -r --cached build', 'echo "build/" > .gitignore', 'git add .gitignore', 'git commit -m "Stop tracking build output"']} />
+
+<Lab id="a7-3" title="A clean first commit"
+  ask="This new project has <code>notes.md</code> plus two junk files, <code>debug.log</code> and <code>.DS_Store</code>. Make the first commit, <b>Start notes</b>, holding <code>notes.md</code> and a <code>.gitignore</code> with the two lines <code>*.log</code> and <code>.DS_Store</code>, and no junk files. (The playground doesn't apply your .gitignore, so stage files by name rather than with git add .)"
+  setup={['git init', 'echo "# Notes" > notes.md', 'echo "started" > debug.log', 'echo "mac junk" > .DS_Store']}
+  goal={[
+    ['The commit has notes.md', 'g.file("notes.md", "main") === "# Notes"'],
+    ['.gitignore has a *.log line and a .DS_Store line', 'g.file(".gitignore", "main") !== null && g.file(".gitignore", "main").split("\\n").includes("*.log") && g.file(".gitignore", "main").split("\\n").includes(".DS_Store")'],
+    ['No junk in the commit', 'g.file("debug.log", "main") === null && g.file(".DS_Store", "main") === null'],
+    ['The message is Start notes', 'g.msg("main") === "Start notes"'],
+  ]}
+  hint="Write the first line with echo '*.log' > .gitignore and the second with >>. Then git add notes.md .gitignore, check git status, and commit."
+  solution={['echo "*.log" > .gitignore', 'echo ".DS_Store" >> .gitignore', 'git add notes.md .gitignore', 'git commit -m "Start notes"']} />
+
+## When things go wrong
+
+- **"I added it to `.gitignore` but Git still shows it."** The file is tracked. Run `git rm --cached file` (or `-r` for a folder) and commit.
+- **"My `!` rule does nothing."** Either it comes *before* the rule it should override (later lines win), or the file sits inside a folder that's ignored as a whole. Use `folder/*` instead of `folder/`. `git check-ignore -v` shows which line won.
+- **"A rule ignores too much."** A pattern without a slash matches at every depth: `build/` also ignores `src/build/`. Anchor it with a leading slash: `/build/`.
+- **"Nothing in my `.gitignore` works."** Check the file's name (`.gitignore`, not `gitignore` or `.gitignore.txt`) and where it is: patterns with a slash are relative to the folder the file is in. A space at the start of a line counts as part of the pattern (spaces at the end are ignored).
+- **"I committed a password."** Revoke it now, at the service that issued it. Then untrack the file, ignore it and commit. Removing it from history is a separate job (line 4, station 5), and line 9, station 2 is all about keeping secrets safe.
+
+## Quiz
+
+<Quiz q={[
+  {q: 'Your .gitignore contains *.log, but git status still shows changes to server.log. Why?', o: ['The pattern needs a slash', 'server.log is already tracked, and ignore rules only apply to untracked files', '.gitignore must be committed before it works', 'Patterns are case-sensitive'], a: 1, w: 'A tracked file is never ignored. Untrack it with git rm --cached server.log and commit.'},
+  {q: 'Which pattern ignores the folder build at the top of the project but not src/build?', o: ['build/', 'build', '*/build', '/build/'], a: 3, w: 'A leading slash anchors the pattern to the folder the .gitignore is in; a trailing slash means folders only.'},
+  {q: 'You have logs/ and then !logs/keep.log. keep.log is still ignored. What fixes it?', o: ['Change logs/ to logs/*', 'Put !logs/keep.log first', 'Use git add keep.log', 'Rename it keep.txt'], a: 0, w: 'Git never looks inside an ignored folder, so the ! rule is never seen. Ignoring the folder\'s contents with logs/* lets the exception work.'},
+  {q: 'Where should .DS_Store and your editor\'s settings folder be ignored?', o: ['In .git/info/exclude of every project', 'Nowhere; commit them', 'In a global ignore file set with core.excludesFile', 'In a .gitignore inside each folder'], a: 2, w: 'They come from your computer, not the project, so one global file covers every repository without bothering your teammates.'},
+  {q: 'Which command tells you which line of which file makes Git ignore a path?', o: ['git status --ignored', 'git ls-files', 'git log -- path', 'git check-ignore -v path'], a: 3, w: 'git check-ignore -v prints the source file, line number and pattern. git status --ignored only lists ignored files.'},
+]} />
+
+## Exercises
+
+<details>
+<summary>1. Predict the result</summary>
+
+A `.gitignore` in the top folder contains:
+
+```gitignore
+*.tmp
+/out/
+docs/*.pdf
+!important.tmp
+```
+
+For each path, is it ignored? `a.tmp`, `src/b.tmp`, `important.tmp`, `out/game.exe`, `src/out/x.txt`, `docs/guide.pdf`, `docs/old/guide.pdf`.
+
+Answer:
+
+- `a.tmp`: ignored (`*.tmp`).
+- `src/b.tmp`: ignored (`*.tmp` has no slash, so it matches at any depth).
+- `important.tmp`: **not** ignored (the later `!important.tmp` wins).
+- `out/game.exe`: ignored (`/out/` is the top-level `out` folder).
+- `src/out/x.txt`: **not** ignored (the leading `/` anchors `out` to the top).
+- `docs/guide.pdf`: ignored.
+- `docs/old/guide.pdf`: **not** ignored (`*` doesn't cross a `/`; `docs/**/*.pdf` would match it).
+
+Check answers like these on your own computer with `git check-ignore -v -n PATH...`; with `-n`, paths that no rule matches are listed too, with empty fields.
+</details>
+
+<details>
+<summary>2. Rescue a Node project</summary>
+
+Someone committed `node_modules/` (thousands of files) and `.env` to a Node.js project. Clean it up.
+
+Answer:
+
+```console
+$ printf 'node_modules/\n.env\n' >> .gitignore
+$ git rm -r --cached node_modules .env
+$ git add .gitignore
+$ git status
+$ git commit -m "Stop tracking dependencies and .env"
+```
+
+Then revoke the keys that were in `.env`, since they're still in the old commits, and add a `.env.example` with the variable names but no values so others know what to set.
+</details>
+
+<details>
+<summary>3. Your global ignore file</summary>
+
+Set up a global ignore file for your own computer and prove it works.
+
+Answer (macOS shown; use `Thumbs.db` and `desktop.ini` on Windows):
+
+```console
+$ git config --global core.excludesFile ~/.gitignore_global
+$ printf '.DS_Store\n.vscode/\n.idea/\n*.swp\n' > ~/.gitignore_global
+$ git config --global core.excludesFile
+$ cd any-repository
+$ git check-ignore -v .DS_Store
+```
+
+The last command prints a line naming `~/.gitignore_global` (as a full path) and the pattern `.DS_Store`. GitHub's templates in `github/gitignore/Global/` are a good source for this file.
+</details>
+
+## Build: a .gitignore that keeps build output, secrets and editor files out
+
+On your own computer, with a real project (or the Space Rocks idea: a `src/` folder, a `build/` folder, a `.env` and a few logs):
+
+1. Run `git status` and write down everything that shouldn't be committed.
+2. Find your language's template in **github/gitignore** (for example `Python.gitignore`, `Node.gitignore` or `Unity.gitignore`) and copy it into a `.gitignore` in your project's top folder. Trim lines that don't apply.
+3. Add your project's own rules at the end, under a comment: build folders, local databases, `.env`.
+4. If one file in an ignored group should be kept, add a `!` rule after the group, and make sure its folder isn't ignored as a whole.
+5. Set up your global ignore file (`core.excludesFile`) for your system's and editor's files, and remove those lines from the project's `.gitignore` if the template added them only for you.
+6. Run `git status` again: only real project files should be left. Use `git check-ignore -v PATH` on anything surprising, and `git status --ignored` to see what's being skipped.
+7. If anything that's now ignored was committed before, untrack it with `git rm --cached` (`-r` for folders). If it was a secret, revoke it.
+8. Commit: `git add .gitignore` and `git commit -m "Add .gitignore"`.
+
+| Command | What it does |
+| --- | --- |
+| `git check-ignore -v path` | Show which file, line and pattern ignore a path |
+| `git status --ignored` | Also list ignored files (`!!` in `--short` form) |
+| `git add -f path` | Add a file even though it's ignored |
+| `git rm --cached file` | Untrack a file but keep it (`-r` for a folder) |
+| `git config --global core.excludesFile ~/.gitignore_global` | Use a global ignore file for every repository |
+| `.git/info/exclude` | Ignore rules for this repository only, never committed |

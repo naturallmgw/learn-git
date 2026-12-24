@@ -1,0 +1,636 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "The three areas: working tree, staging area, repository"
+line: a
+module: a5
+meta: "about 45 minutes · real Git sessions · 1 playground · 3 challenges · 5-question quiz · 3 exercises"
+lede: "Git keeps your work in three places at once: the files in your folder, a staging area where the next commit is packed, and the repository of saved commits. Once you see the three areas, git status, git diff and git add stop being mysterious, and you can build each commit on purpose, even from part of a file."
+---
+import Fig from '../../components/Fig.astro';
+import Lab from '../../components/Lab.astro';
+import Quiz from '../../components/Quiz.astro';
+import Callout from '../../components/Callout.astro';
+
+## The picture
+
+<Fig name="a5-areas" caption="Work moves from your folder to the staging area with <code>git add</code>, and from the staging area into a commit with <code>git commit</code>. <code>git restore</code> moves it back. <code>git diff</code> compares the first two areas, and <code>git diff --staged</code> compares the last two." />
+
+Three ideas carry this lesson:
+
+1. **There are three areas.** The *working tree* is the files you see and edit. The *staging area* (also called the *index*) holds the next commit while you pack it. The *repository* holds the commits you've already made.
+2. **A commit is made from the staging area, not from your folder.** Whatever you staged is what gets saved, even if the file has changed again since. That's how you commit some of your work and leave the rest for later.
+3. **Every command moves work between two areas, or compares two areas.** `git add` and `git commit` move it forward, `git restore` moves it back, and `git diff` shows the difference between two of them.
+
+## Tracked and untracked files
+
+We'll use the notes repository from station 4, with one commit holding a `README.md` and a short dal recipe. `git ls-files` lists the files Git is tracking, which are the files in the staging area:
+
+```console run setup=a5-notes
+$ git status
+On branch main
+nothing to commit, working tree clean
+$ git ls-files
+README.md
+recipe.md
+```
+
+A file is **tracked** if it was in the last commit or you've staged it since. Git watches tracked files for changes. Any other file in the folder is **untracked**: Git sees it but ignores it until you `git add` it. Now Mitu changes one tracked file and makes two new ones:
+
+```console run
+$ echo "- call Nadia about the trip" >> README.md
+$ echo "- buy cardamom" > shopping.md
+$ echo "Ideas for the weekend" > ideas.md
+$ git status
+On branch main
+Changes not staged for commit:
+  (use "git add <file>..." to update what will be committed)
+  (use "git restore <file>..." to discard changes in working directory)
+	modified:   README.md
+
+Untracked files:
+  (use "git add <file>..." to include in what will be committed)
+	ideas.md
+	shopping.md
+
+no changes added to commit (use "git add" and/or "git commit -a")
+```
+
+`git status` sorts what it sees into sections. `README.md` is tracked and **modified**. The two new files are **untracked**. Nothing is staged yet, so a commit now would have nothing in it.
+
+Every tracked file is in one of three states, and untracked files are a fourth:
+
+<Fig name="a5-states" caption="A file starts untracked. <code>git add</code> stages it, <code>git commit</code> saves it, and editing it makes it modified until you stage it again. <code>git rm --cached</code> takes a file out of Git's care but leaves it in your folder." />
+
+| State | Meaning | Where `git status` lists it |
+| --- | --- | --- |
+| Untracked | Git has never been asked to keep this file | Untracked files |
+| Unmodified | The file is the same as in the last commit | Not listed at all |
+| Modified | The file has changed since the last commit, and the change isn't staged | Changes not staged for commit |
+| Staged | The file's current contents will go into the next commit | Changes to be committed |
+
+## Stage on purpose
+
+`git add` copies a file's current contents into the staging area. Mitu wants the shopping list in its own commit, so only that file gets staged:
+
+```console run
+$ git add shopping.md
+$ git status
+On branch main
+Changes to be committed:
+  (use "git restore --staged <file>..." to unstage)
+	new file:   shopping.md
+
+Changes not staged for commit:
+  (use "git add <file>..." to update what will be committed)
+  (use "git restore <file>..." to discard changes in working directory)
+	modified:   README.md
+
+Untracked files:
+  (use "git add <file>..." to include in what will be committed)
+	ideas.md
+$ git status --short
+ M README.md
+A  shopping.md
+?? ideas.md
+```
+
+Now all three kinds show up at once. The short form packs the same facts into two columns. The **left column is the staging area** and the **right column is the working tree**:
+
+| Short status | Left (staged) | Right (working tree) | Meaning |
+| --- | --- | --- | --- |
+| `A ` | added | unchanged since staging | A new file, staged |
+| `M ` | modified | unchanged since staging | A change, staged |
+| ` M` | nothing staged | modified | A change, not staged |
+| `MM` | modified | modified again | Some of the change is staged, and there's more that isn't |
+| `D ` / ` D` | deleted | deleted | A deletion, staged or not |
+| `R ` | renamed | | A rename, staged |
+| `??` | | | Untracked |
+
+### Why have a staging area at all?
+
+Many version control systems commit every change in your folder at once. Git adds a middle step because real work is messy. In one sitting you might fix a typo, start a new feature and add a debug line you'll delete later. The staging area lets you put the typo fix in one commit, the feature in another, and leave the debug line out of both. Each commit then does one thing, which makes history easier to read and easier to undo. Station 8 is about exactly that.
+
+## See what you're about to commit: git diff
+
+Before you commit, look at what you're committing. `git diff` has two everyday forms:
+
+- `git diff` compares the **working tree with the staging area**: changes you've made but not staged.
+- `git diff --staged` compares the **staging area with the last commit**: what the next commit will contain. (`--cached` is an older name for the same thing.)
+
+```console run
+$ git diff
+diff --git a/README.md b/README.md
+index d0c2cc4..1037578 100644
+--- a/README.md
++++ b/README.md
+@@ -1,2 +1,3 @@
+ # My notes
+ Things to remember.
++- call Nadia about the trip
+$ git diff --staged
+diff --git a/shopping.md b/shopping.md
+new file mode 100644
+index 0000000..da2fe51
+--- /dev/null
++++ b/shopping.md
+@@ -0,0 +1 @@
++- buy cardamom
+```
+
+Plain `git diff` shows only the README change, because the shopping list is already staged. `git diff --staged` shows only the shopping list, because that's all the next commit holds. Neither shows `ideas.md`: an untracked file isn't in either area Git compares. Lines starting with `+` were added and lines starting with `-` were removed; station 6 explains every line of this output.
+
+<Callout kind="tip" title="Run git diff --staged before every commit">
+<code>git status</code> tells you <i>which</i> files will be committed. <code>git diff --staged</code> tells you <i>what</i> in them. It's the moment you catch a stray debug line or a password before it's saved forever.
+</Callout>
+
+The commit takes exactly what's staged, and nothing else:
+
+```console run
+$ git commit -m "Add shopping list"
+[main 49a37fd] Add shopping list
+ 1 file changed, 1 insertion(+)
+ create mode 100644 shopping.md
+$ git status --short
+ M README.md
+?? ideas.md
+```
+
+The README change and the ideas file are still waiting, untouched.
+
+## Stage part of a file: git add -p
+
+Sometimes one file holds two unrelated changes. Mitu edits the recipe to feed four people, and while the file is open, adds a garnish step:
+
+```console run
+$ sed -i 's/Serves 2./Serves 4./; s/1 cup red lentils/2 cups red lentils/' recipe.md
+$ echo "4. Top with fried onions." >> recipe.md
+$ git diff recipe.md
+diff --git a/recipe.md b/recipe.md
+index 60b86b3..e0da111 100644
+--- a/recipe.md
++++ b/recipe.md
+@@ -1,8 +1,8 @@
+ # Dal
+-Serves 2.
++Serves 4.
+
+ Ingredients:
+-- 1 cup red lentils
++- 2 cups red lentils
+ - 3 cups water
+ - 1 tsp turmeric
+ - salt
+@@ -11,3 +11,4 @@ Method:
+ 1. Rinse the lentils.
+ 2. Boil with water and turmeric for 20 minutes.
+ 3. Add salt and serve.
++4. Top with fried onions.
+```
+
+The diff has two **hunks**, each starting with `@@`. A hunk is one block of nearby changes, with a few unchanged lines around it for context. Mitu wants the new amounts in one commit and the garnish in another. `git add -p` (short for `--patch`) shows each hunk in turn and asks whether to stage it. Here is the whole exchange, with Mitu's answers, `y` and then `n`:
+
+```console
+$ git add -p recipe.md
+diff --git a/recipe.md b/recipe.md
+index 60b86b3..e0da111 100644
+--- a/recipe.md
++++ b/recipe.md
+@@ -1,8 +1,8 @@
+ # Dal
+-Serves 2.
++Serves 4.
+ 
+ Ingredients:
+-- 1 cup red lentils
++- 2 cups red lentils
+ - 3 cups water
+ - 1 tsp turmeric
+ - salt
+(1/2) Stage this hunk [y,n,q,a,d,j,J,g,/,s,e,?]? y
+@@ -11,3 +11,4 @@ Method:
+ 1. Rinse the lentils.
+ 2. Boil with water and turmeric for 20 minutes.
+ 3. Add salt and serve.
++4. Top with fried onions.
+(2/2) Stage this hunk [y,n,q,a,d,K,g,/,e,?]? n
+```
+
+The letters in the brackets are the answers Git accepts. You only need a few of them:
+
+| Key | What it does |
+| --- | --- |
+| `y` | Yes, stage this hunk |
+| `n` | No, leave it unstaged |
+| `s` | Split this hunk into smaller ones (offered only when the hunk has unchanged lines between its changes, as hunk 1 does) |
+| `e` | Edit the hunk by hand in your editor, to stage only some of its lines |
+| `q` | Quit; hunks you already answered stay as you answered them |
+| `a` / `d` | Stage / skip this hunk and every later hunk in the file |
+| `?` | Print help for every key |
+
+Now `recipe.md` is in **both** sections of `git status`: the new amounts are staged, and the garnish isn't.
+
+```console run before=a5-partial
+$ git status --short
+ M README.md
+MM recipe.md
+?? ideas.md
+$ git diff --staged
+diff --git a/recipe.md b/recipe.md
+index 60b86b3..991c464 100644
+--- a/recipe.md
++++ b/recipe.md
+@@ -1,8 +1,8 @@
+ # Dal
+-Serves 2.
++Serves 4.
+
+ Ingredients:
+-- 1 cup red lentils
++- 2 cups red lentils
+ - 3 cups water
+ - 1 tsp turmeric
+ - salt
+$ git diff recipe.md
+diff --git a/recipe.md b/recipe.md
+index 991c464..e0da111 100644
+--- a/recipe.md
++++ b/recipe.md
+@@ -11,3 +11,4 @@ Method:
+ 1. Rinse the lentils.
+ 2. Boil with water and turmeric for 20 minutes.
+ 3. Add salt and serve.
++4. Top with fried onions.
+```
+
+`MM` means modified in both columns. The staging area now holds a version of `recipe.md` that never existed as a file on disk: the new amounts without the garnish. Commit it, then stage and commit the rest:
+
+```console run
+$ git commit -m "Make the dal recipe serve four"
+[main 40a68fb] Make the dal recipe serve four
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+$ git add recipe.md
+$ git commit -m "Add a garnish step to the dal"
+[main 5a744ed] Add a garnish step to the dal
+ 1 file changed, 1 insertion(+)
+```
+
+`-p` works with other commands too: `git restore -p` throws away changes hunk by hunk, `git restore --staged -p` unstages hunk by hunk, and `git commit -p` stages hunk by hunk and then commits. Editors can do the same with a mouse: in VS Code's Source Control panel, select some lines in a changed file and choose *Stage Selected Ranges*.
+
+<Callout kind="note" title="git add -p only sees tracked files">
+A brand-new file has no earlier version to compare with, so <code>git add -p</code> skips it. Run <code>git add -N newfile</code> first (<i>intent to add</i>: Git starts tracking the name with empty contents), and then <code>git add -p</code> offers its lines as hunks.
+</Callout>
+
+## Staging takes a copy
+
+`git add` copies a file into the staging area **as it is at that moment**. Change the file again afterwards and the staged copy doesn't follow:
+
+```console run
+$ git add README.md
+$ echo "- pick up the bike" >> README.md
+$ git status --short
+MM README.md
+?? ideas.md
+$ git diff
+diff --git a/README.md b/README.md
+index 1037578..034b97f 100644
+--- a/README.md
++++ b/README.md
+@@ -1,3 +1,4 @@
+ # My notes
+ Things to remember.
+ - call Nadia about the trip
++- pick up the bike
+```
+
+The Nadia line is staged; the bike line isn't. If Mitu committed now, the commit would hold the README **without** the bike line. That surprises everyone once. When you change a file after staging it, run `git add` again to stage the new version.
+
+## Unstage with git restore --staged
+
+Staged something by mistake? `git restore --staged` copies the file from the last commit back into the staging area, so it's no longer staged. Your working tree isn't touched, so your edits are safe:
+
+```console run
+$ git restore --staged README.md
+$ git status --short
+ M README.md
+?? ideas.md
+$ git add .
+$ git status --short
+M  README.md
+A  ideas.md
+$ git restore --staged ideas.md
+$ git status --short
+M  README.md
+?? ideas.md
+```
+
+`git add .` staged everything in the folder, including `ideas.md`, which Mitu didn't want yet. Unstaging a new file makes it untracked again, and the file is still there.
+
+<Callout kind="note" title="Older advice: git reset HEAD file">
+Before Git 2.23 the command to unstage was <code>git reset HEAD &lt;file&gt;</code>, and you'll still see it in older tutorials and answers online. It does the same job. <code>git restore --staged</code> is clearer, and it's what <code>git status</code> suggests today.
+</Callout>
+
+| You want to | Command | Your edits in the folder |
+| --- | --- | --- |
+| Unstage a file, keep the edits | `git restore --staged file` | Kept |
+| Throw away unstaged edits | `git restore file` | **Lost** (they come back from the staging area) |
+| Throw away staged and unstaged edits | `git restore --staged --worktree file` | **Lost** (the file comes back from the last commit) |
+
+Line 4, station 1 covers `git restore` in depth.
+
+## Skip the staging area: git commit -a
+
+When every change to your tracked files belongs in one commit, staging them one by one is tedious. `git commit -a` (or `--all`) stages every modified and deleted **tracked** file, then commits:
+
+```console run
+$ git commit -am "Add two reminders"
+[main 2ec8352] Add two reminders
+ 1 file changed, 2 insertions(+)
+$ git status --short
+?? ideas.md
+```
+
+The commit has both README lines: the staged one and the unstaged one. It doesn't have `ideas.md`, because `-a` never adds untracked files. That's a safety feature (you won't commit a new file by accident), but it also means a new file you meant to include is quietly left out. Check `git status` afterwards.
+
+<Callout kind="warn" title="-a defeats careful staging">
+If you staged part of a file with <code>git add -p</code> and then run <code>git commit -a</code>, the rest of the file is staged too, and your careful split is gone. Use plain <code>git commit</code> when you've staged on purpose.
+</Callout>
+
+## Choosing what git add stages
+
+`git add` takes file names, folder names and a few options:
+
+| Command | Stages |
+| --- | --- |
+| `git add file1 file2` | Just those files (new, modified or deleted) |
+| `git add folder/` | Every change inside that folder |
+| `git add .` | Every change in the current folder and below, including new files |
+| `git add -A` | Every change in the whole repository, including new files and deletions |
+| `git add -u` | Changes to tracked files only (modified and deleted), never new files; this is what `commit -a` does |
+| `git add '*.md'` | Every matching file; the quotes let Git, not your shell, expand the pattern |
+
+In Git 2.x, `git add .` run from the top folder and `git add -A` do the same thing. They differ only when you're in a subfolder: `.` means "here and below", while `-A` means the whole repository.
+
+## Removing files: git rm
+
+Deleting a tracked file is a change like any other, and it has to be staged. `git rm` deletes the file from your folder **and** stages the deletion in one step:
+
+```console run
+$ git add ideas.md
+$ git commit -m "Add weekend ideas"
+[main ebfae66] Add weekend ideas
+ 1 file changed, 1 insertion(+)
+ create mode 100644 ideas.md
+$ git rm ideas.md
+rm 'ideas.md'
+$ git status
+On branch main
+Changes to be committed:
+  (use "git restore --staged <file>..." to unstage)
+	deleted:    ideas.md
+$ git commit -m "Remove weekend ideas"
+[main f2d26f8] Remove weekend ideas
+ 1 file changed, 1 deletion(-)
+ delete mode 100644 ideas.md
+```
+
+The file is gone from the folder and from the newest snapshot, but it's still in the older commit, so you can always get it back (line 4 shows how). If you delete a file the ordinary way, with `rm` or your file manager, Git notices: it shows the file as ` D` (deleted, not staged), and `git add file` or `git rm file` stages the deletion. `git commit -a` stages deletions too.
+
+Git refuses to `git rm` a file that has changes you haven't committed, so you can't lose work by accident. `git rm -f` overrides that, and loses the changes.
+
+### Stop tracking a file but keep it: git rm --cached
+
+`--cached` removes the file from the staging area only. Git stops tracking it, but the file stays in your folder:
+
+```console run
+$ git rm --cached shopping.md
+rm 'shopping.md'
+$ git status --short
+D  shopping.md
+?? shopping.md
+$ ls
+README.md
+recipe.md
+shopping.md
+```
+
+The same name now appears twice: `D ` (the next commit will no longer contain it) and `??` (it's an untracked file in your folder). This is how you take out a file that should never have been committed, such as a password file or a big build folder; station 7 does it together with `.gitignore`. Mitu didn't mean it this time, so it gets undone the usual way:
+
+```console run
+$ git restore --staged shopping.md
+$ git status --short
+```
+
+No output means a clean working tree: everything matches the last commit again.
+
+## Renaming and moving files: git mv
+
+`git mv` renames or moves a file and stages the change:
+
+```console run
+$ git mv recipe.md dal.md
+$ git status
+On branch main
+Changes to be committed:
+  (use "git restore --staged <file>..." to unstage)
+	renamed:    recipe.md -> dal.md
+$ git commit -m "Rename the recipe to dal.md"
+[main 6e44357] Rename the recipe to dal.md
+ 1 file changed, 0 insertions(+), 0 deletions(-)
+ rename recipe.md => dal.md (100%)
+```
+
+<Callout kind="core">
+Git doesn't record renames. A commit is a snapshot, and this snapshot simply has <code>dal.md</code> and no <code>recipe.md</code>. When Git shows you a commit, it notices that a deleted file and an added file have the same or nearly the same contents and calls that a rename. The <code>(100%)</code> is how similar the two are. Files that are at least 50% alike count as renamed.
+</Callout>
+
+Because renames are worked out afterwards, `git mv` is only a shortcut. Renaming with plain `mv` and then staging both sides gives exactly the same result:
+
+```console run
+$ mv shopping.md groceries.md
+$ git status --short
+ D shopping.md
+?? groceries.md
+$ git add -A
+$ git status --short
+R  shopping.md -> groceries.md
+$ git commit -m "Rename the shopping list"
+[main b0266cc] Rename the shopping list
+ 1 file changed, 0 insertions(+), 0 deletions(-)
+ rename shopping.md => groceries.md (100%)
+```
+
+Before staging, Git sees a deleted file and a new file. Once both are staged, it pairs them up as a rename. To keep history easy to follow, rename a file in one commit and change its contents in the next: if you change too much at once, Git may not recognise the rename.
+
+<Callout kind="tip" title="Renaming only the case of a letter">
+On Windows and macOS, file names usually ignore case, so renaming <code>readme.md</code> to <code>README.md</code> in your file manager may not register with Git. <code>git mv readme.md README.md</code> does it properly.
+</Callout>
+
+Here is the history now, newest first:
+
+```console run
+$ git log --oneline
+b0266cc Rename the shopping list
+6e44357 Rename the recipe to dal.md
+f2d26f8 Remove weekend ideas
+ebfae66 Add weekend ideas
+2ec8352 Add two reminders
+5a744ed Add a garnish step to the dal
+40a68fb Make the dal recipe serve four
+49a37fd Add shopping list
+0d0bac4 Start notes
+```
+
+## Try it
+
+This repository has a committed `notes.md` and `recipe.md`, one change already staged, one change not staged, and an untracked file. Look around with `git status`, `git status -s`, `git diff` and `git diff --staged`, then move things between the areas. The files panel shows each file's state. (The playground can't do `git add -p`; practise that on your own computer.)
+
+<Lab title="A repository with something in every area"
+  setup={['git init', 'echo "# Notes" > notes.md', 'echo "# Dal" > recipe.md', 'echo "Serves 2." >> recipe.md', 'git add .', 'git commit -m "Start notes"', 'echo "- call Nadia" >> notes.md', 'git add notes.md', 'sed -i "s/Serves 2./Serves 4./" recipe.md', 'echo "half an idea" > draft.md']}
+  intro="notes.md is staged, recipe.md is modified but not staged, and draft.md is untracked. Try: git status -s, git diff, git diff --staged, git restore --staged notes.md, git add ., git mv recipe.md dal.md, git rm --cached notes.md" />
+
+## Challenges
+
+<Lab id="a5-1" title="Unstage the mistake"
+  ask="Someone ran <code>git add .</code> and staged everything, including <code>draft.md</code>, which isn't ready. Commit the other changes with the message <b>Update notes and add todo</b>, but keep <code>draft.md</code> out of the commit and still in the folder."
+  setup={['git init', 'echo "# Notes" > notes.md', 'git add notes.md', 'git commit -m "Start notes"', 'echo "- call Nadia" >> notes.md', 'echo "- buy rice" > todo.md', 'echo "half an idea" > draft.md', 'git add .']}
+  goal={[
+    ['main has 2 commits', 'g.count("main") === 2'],
+    ['The commit has the new notes and todo.md', 'g.file("notes.md", "main") === "# Notes\\n- call Nadia" && g.file("todo.md", "main") === "- buy rice"'],
+    ['draft.md is not in the commit', 'g.file("draft.md", "main") === null'],
+    ['draft.md is still in the folder, unstaged', 'g.file("draft.md") === "half an idea" && g.staged("draft.md") === null'],
+    ['The message is Update notes and add todo', 'g.msg("main") === "Update notes and add todo"'],
+  ]}
+  hint="git status shows what's staged. git restore --staged draft.md unstages it without touching the file. Then commit."
+  solution={['git restore --staged draft.md', 'git commit -m "Update notes and add todo"']} />
+
+<Lab id="a5-2" title="Commit only the staged version"
+  ask="The staging area holds <code>recipe.md</code> with <b>Serves 4.</b> After staging, a line <b>Top with fried onions.</b> was added to the file. Commit the staged version only, with the message <b>Serve four</b>, and leave the onion line uncommitted in your folder."
+  setup={['git init', 'echo "# Dal" > recipe.md', 'echo "Serves 2." >> recipe.md', 'git add recipe.md', 'git commit -m "Add dal recipe"', 'sed -i "s/Serves 2./Serves 4./" recipe.md', 'git add recipe.md', 'echo "Top with fried onions." >> recipe.md']}
+  goal={[
+    ['main has 2 commits', 'g.count("main") === 2'],
+    ['The commit says Serves 4. and has no onion line', 'g.file("recipe.md", "main") === "# Dal\\nServes 4."'],
+    ['The onion line is still in your folder', 'g.file("recipe.md") === "# Dal\\nServes 4.\\nTop with fried onions."'],
+    ['The message is Serve four', 'g.msg("main") === "Serve four"'],
+  ]}
+  hint="git diff --staged shows what will be committed and git diff shows what won't. A plain git commit takes only what's staged; git commit -a would stage the onion line too."
+  solution={['git commit -m "Serve four"']} />
+
+<Lab id="a5-3" title="Delete and rename in one commit"
+  ask="Tidy this repository: delete <code>old.txt</code> and rename <code>notes.txt</code> to <code>journal.txt</code>, both in one commit with the message <b>Tidy up</b>. Leave nothing uncommitted."
+  setup={['git init', 'echo "Monday: rain" > notes.txt', 'echo "nothing useful" > old.txt', 'git add .', 'git commit -m "Start"']}
+  goal={[
+    ['main has 2 commits', 'g.count("main") === 2'],
+    ['old.txt is gone from the newest commit', 'g.file("old.txt", "main") === null'],
+    ['journal.txt is in the commit with the old contents of notes.txt', 'g.file("journal.txt", "main") === "Monday: rain" && g.file("notes.txt", "main") === null'],
+    ['The message is Tidy up', 'g.msg("main") === "Tidy up"'],
+    ['Nothing is left uncommitted', 'g.clean()'],
+  ]}
+  hint="git rm old.txt deletes and stages in one go; git mv notes.txt journal.txt renames and stages. Check git status, then commit once."
+  solution={['git rm old.txt', 'git mv notes.txt journal.txt', 'git commit -m "Tidy up"']} />
+
+## Mistakes everyone makes
+
+- **Editing after `git add` and expecting the commit to have the edit.** The staging area keeps the version you added. Run `git status`: if a file shows as `MM`, stage it again.
+- **Trusting `git commit -a` to include a new file.** It never does. New files need `git add` first.
+- **Using `git add .` without looking.** It stages everything, including files you didn't mean to share. Run `git status` first, and use `.gitignore` (station 7) so junk never shows up.
+- **Thinking `git restore --staged` deletes your work.** It doesn't touch your folder. Plain `git restore file`, without `--staged`, does throw away edits.
+- **Running `git rm` when you meant `git rm --cached`.** Plain `git rm` deletes the file from your folder too. If you've done it and haven't committed, `git restore --staged file` and then `git restore file` bring it back.
+
+## Quiz
+
+<Quiz q={[
+  {q: 'You changed README.md and ran git add README.md, then changed it again. What does git commit -m "Update" save?', o: ['README.md with both changes', 'README.md with only the first change', 'Nothing, because the file changed after staging', 'Only the second change'], a: 1, w: 'git add copies the file as it was at that moment. The later change stays in the working tree until you stage it again.'},
+  {q: 'Which command shows the changes that will go into the next commit?', o: ['git diff', 'git log', 'git status --short', 'git diff --staged'], a: 3, w: 'git diff --staged compares the staging area with the last commit. Plain git diff shows changes you have NOT staged.'},
+  {q: 'You staged secret.txt by mistake and want it unstaged, with the file left as it is. What do you run?', o: ['git restore --staged secret.txt', 'git restore secret.txt', 'git rm secret.txt', 'git commit -a'], a: 0, w: 'git restore --staged moves the file out of the staging area without touching your folder. A new file becomes untracked again.'},
+  {q: 'git status --short shows ?? plan.md. What does git commit -am "Save" do with plan.md?', o: ['Commits it', 'Deletes it', 'Leaves it out, because -a never adds untracked files', 'Stages it but does not commit it'], a: 2, w: 'The -a flag stages changes to tracked files only. A new file needs git add first.'},
+  {q: 'What does git rm --cached notes.log do?', o: ['Deletes notes.log from the folder and from Git', 'Stops tracking notes.log but keeps the file in your folder', 'Clears Git\'s cache', 'Unstages notes.log but keeps tracking it'], a: 1, w: 'It removes the file from the staging area, so the next commit no longer has it, but leaves it on disk as an untracked file.'},
+]} />
+
+## Exercises
+
+<details>
+<summary>1. Read the short status</summary>
+
+What does each line mean?
+
+```console
+M  index.html
+ M style.css
+MM app.js
+A  logo.svg
+?? notes.txt
+ D old.css
+```
+
+Answer:
+
+- `index.html`: modified and staged; nothing more since.
+- `style.css`: modified, not staged.
+- `app.js`: some changes staged, then changed again; the newer changes aren't staged.
+- `logo.svg`: a new file, staged.
+- `notes.txt`: untracked.
+- `old.css`: deleted from the folder, and the deletion isn't staged yet (`git rm old.css` or `git add old.css` stages it).
+</details>
+
+<details>
+<summary>2. Two changes, two commits</summary>
+
+You fixed a typo in `README.md` and also added a section to `guide.md`. Make them two separate commits.
+
+Answer:
+
+```console
+$ git status --short
+ M README.md
+ M guide.md
+$ git add README.md
+$ git diff --staged
+$ git commit -m "Fix typo in README"
+$ git add guide.md
+$ git commit -m "Add a section on setup to the guide"
+```
+
+Running `git diff --staged` before the first commit confirms that only the typo fix is in it.
+</details>
+
+<details>
+<summary>3. Undo each step</summary>
+
+For each situation, give the command that puts things right without losing work.
+
+1. You ran `git add .` and it staged `debug.log`.
+2. You ran `git rm notes.md` but meant to keep the file tracked.
+3. You ran `git mv a.txt b.txt` and changed your mind.
+
+Answer:
+
+1. `git restore --staged debug.log` (it becomes untracked again).
+2. `git restore --staged notes.md` puts it back in the staging area, then `git restore notes.md` brings the file back into your folder.
+3. `git mv b.txt a.txt` renames it back. (Alternatively, `git restore --staged a.txt b.txt` and then rename the file back with `mv`.)
+</details>
+
+## Build: a commit that holds only some of your changes
+
+On your own computer, in the notes repository from station 4 (or any repository):
+
+1. Run `git status` and make sure the working tree is clean.
+2. Open one file and make **two unrelated changes** far apart: say, fix something near the top and add something at the bottom. Also create a new file, `later.md`.
+3. Run `git status --short` (you'll see ` M` and `??`) and `git diff` to see both changes as two hunks.
+4. Run `git add -p` with the file's name. Answer `y` for the first hunk and `n` for the second.
+5. Run `git status --short` again. The file shows `MM`. Check `git diff --staged` (only the first change) and `git diff` (only the second).
+6. Commit with plain `git commit -m "..."`, not `-a`, and a message that describes only the first change.
+7. Run `git show --stat` to see what the commit holds, and `git status` to see the second change and `later.md` still waiting.
+8. Stage and commit the second change on its own. Decide whether `later.md` belongs in a commit; if not, leave it, or delete it.
+
+| Command | What it does |
+| --- | --- |
+| `git status` / `git status -s` | Show each file's state; short form: left column staged, right column not staged |
+| `git add <file>` | Copy a file's current contents into the staging area |
+| `git add -p` | Choose hunk by hunk what to stage |
+| `git diff` | Changes in the working tree that aren't staged |
+| `git diff --staged` | Changes that are staged: what the next commit holds |
+| `git restore --staged <file>` | Unstage a file; your edits stay |
+| `git commit -a` | Stage every change to tracked files, then commit |
+| `git rm <file>` | Delete a file and stage the deletion |
+| `git rm --cached <file>` | Stop tracking a file but keep it in your folder |
+| `git mv <old> <new>` | Rename or move a file and stage the rename |

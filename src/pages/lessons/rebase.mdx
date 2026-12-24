@@ -1,0 +1,580 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Rebase: replaying your commits"
+line: b
+module: b6
+meta: "about 50 minutes · real Git sessions · 1 playground · 4 challenges · 5-question quiz · 3 exercises"
+lede: "Merging joins two lines of history. Rebasing does something different: it lifts your commits off their old starting point and replays them, one by one, on top of a new one, so your branch looks as if you'd started it today. Learn what rebase really does, when to choose it over merge, how to get through conflicts with --continue, --skip and --abort, the handy --onto, and the one rule that keeps rebasing safe."
+---
+import Fig from '../../components/Fig.astro';
+import Lab from '../../components/Lab.astro';
+import Quiz from '../../components/Quiz.astro';
+import Callout from '../../components/Callout.astro';
+
+## The picture
+
+<Fig name="b6-rebase" caption="Top: both branches moved on. Middle: <code>git merge main</code> keeps both lines and joins them with a merge commit. Bottom: <code>git rebase main</code> copies Search and Style onto the tip of main as new commits (Search′ and Style′) and moves the branch name to the copies. The originals are left behind, faded." />
+
+Three ideas carry this lesson:
+
+1. **Rebase replays your commits on a new base.** Git takes each commit on your branch that isn't on the target, and makes it again, in order, on top of the target. The **base** of your branch, the commit it starts from, changes. Hence the name.
+2. **Replayed commits are new commits.** Same changes, same messages, same author, but a different parent, so a different id. The old commits are no longer on your branch.
+3. **Never rebase commits other people already have.** Rewriting shared history forces everyone else to untangle it. Rebase your own, unshared work freely; leave shared branches like `main` alone.
+
+## Two branches that have both moved on
+
+Mitu is adding a search box to the recipe site, on `feature/search`, and has pushed it to GitHub. Meanwhile Sam has pushed two recipes to `main`. Mitu pulls them:
+
+```console run setup=b6-recipes
+$ git log --oneline --graph --all
+* c62f9b5 (origin/feature/search, feature/search) Style the search box
+* 925a508 Add a search box
+* d54dded (HEAD -> main, origin/main) Add index page
+* c7994cd Start recipe site
+$ git pull
+From https://github.com/mitu/recipes
+   d54dded..89c0d29  main       -> origin/main
+Updating d54dded..89c0d29
+Fast-forward
+ lassi.md | 1 +
+ soup.md  | 1 +
+ 2 files changed, 2 insertions(+)
+ create mode 100644 lassi.md
+ create mode 100644 soup.md
+$ git log --oneline --graph --all
+* 89c0d29 (HEAD -> main, origin/main) Add mango lassi
+* f4f62f6 Add tomato soup
+| * c62f9b5 (origin/feature/search, feature/search) Style the search box
+| * 925a508 Add a search box
+|/
+* d54dded Add index page
+* c7994cd Start recipe site
+```
+
+The branches have **diverged**, as in the top of the picture. Before the search box goes into `main`, Mitu wants to bring Sam's recipes into `feature/search`, so the feature is tested with the latest `main`. There are two ways.
+
+## The merge way
+
+You already know one (station 2): merge `main` into the feature branch.
+
+```console run setup=b6-recipes before=b6-pull
+$ git switch feature/search
+Switched to branch 'feature/search'
+Your branch is up to date with 'origin/feature/search'.
+$ git merge main -m "Merge main into feature/search"
+Merge made by the 'ort' strategy.
+ lassi.md | 1 +
+ soup.md  | 1 +
+ 2 files changed, 2 insertions(+)
+ create mode 100644 lassi.md
+ create mode 100644 soup.md
+$ git log --oneline --graph
+*   f80ab20 (HEAD -> feature/search) Merge main into feature/search
+|\
+| * 89c0d29 (origin/main, main) Add mango lassi
+| * f4f62f6 Add tomato soup
+* | c62f9b5 (origin/feature/search) Style the search box
+* | 925a508 Add a search box
+|/
+* d54dded Add index page
+* c7994cd Start recipe site
+```
+
+Nothing was changed or lost: Mitu's two commits keep their ids, and a merge commit joins the lines. That's the middle of the picture. It's safe and honest, but every catch-up adds a merge commit, and on a long-lived branch the graph fills up with them.
+
+## The rebase way
+
+Now the same starting point again, rebased instead. Stand on the branch you want to move, and name the branch to move it onto:
+
+```console run setup=b6-recipes before=b6-pull
+$ git switch feature/search
+Switched to branch 'feature/search'
+Your branch is up to date with 'origin/feature/search'.
+```
+
+```console
+$ git rebase main
+Successfully rebased and updated refs/heads/feature/search.
+```
+
+(While it works you'll also see progress lines such as `Rebasing (1/2)` flash past. Later sessions in this lesson add `-q`, quiet, which hides those lines and the final message.) Now look at the result:
+
+```console run before=b6-rebase-search
+$ git log --oneline --graph --all
+* 5b5c602 (HEAD -> feature/search) Style the search box
+* c172802 Add a search box
+* 89c0d29 (origin/main, main) Add mango lassi
+* f4f62f6 Add tomato soup
+| * c62f9b5 (origin/feature/search) Style the search box
+| * 925a508 Add a search box
+|/
+* d54dded Add index page
+* c7994cd Start recipe site
+```
+
+Read it carefully. `feature/search` now sits on top of `Add mango lassi`, in one straight line. Its two commits have the same messages as before, but **new ids**: they're copies. The originals (`925a508`, `c62f9b5`) still exist, and only `origin/feature/search` points at them now, because GitHub still has the old version of the branch. That matters in a moment.
+
+### What Git actually did
+
+`git rebase main` works in four steps:
+
+1. Find the commits on your branch that aren't on `main`: here `Add a search box` and `Style the search box` (everything since the merge base, station 2).
+2. Move HEAD to the tip of `main` (a detached HEAD, station 1).
+3. **Replay** each of your commits there, one at a time, oldest first: work out the change that commit made, apply it, and commit it with the original message, author and date. Each replay is like a cherry-pick (station 8).
+4. Move your branch name to the last new commit and switch back to the branch.
+
+The reflog (line 4, station 4) records every step:
+
+```console run
+$ git reflog -5
+5b5c602 (HEAD -> feature/search) HEAD@{0}: rebase (finish): returning to refs/heads/feature/search
+5b5c602 (HEAD -> feature/search) HEAD@{1}: rebase (pick): Style the search box
+c172802 HEAD@{2}: rebase (pick): Add a search box
+89c0d29 (origin/main, main) HEAD@{3}: rebase (start): checkout main
+c62f9b5 (origin/feature/search) HEAD@{4}: checkout: moving from main to feature/search
+```
+
+`rebase (start): checkout main`, then one `pick` per commit, then `finish`. If you regret a rebase, Git also keeps `ORIG_HEAD`, the branch's position before it: `git reset --hard ORIG_HEAD` undoes the rebase (line 4, station 2), as long as you haven't done another rebase, merge or reset since.
+
+<Callout kind="core">
+Why new ids? A commit's id is a hash of everything in it, including its parent's id (line 1, station 4). <code>Add a search box</code> used to have <code>Add index page</code> as its parent; now its parent is <code>Add mango lassi</code>. Different parent, different snapshot (it includes Sam's recipes now), different id. A commit can never be moved; it can only be copied.
+</Callout>
+
+### Finishing the feature: a fast-forward
+
+After a rebase, `main` is an ancestor of your branch, so merging the feature into `main` is a fast-forward, with no merge commit at all:
+
+```console run
+$ git switch main
+Switched to branch 'main'
+Your branch is up to date with 'origin/main'.
+$ git merge feature/search
+Updating 89c0d29..5b5c602
+Fast-forward
+ search.css  | 1 +
+ search.html | 1 +
+ 2 files changed, 2 insertions(+)
+ create mode 100644 search.css
+ create mode 100644 search.html
+$ git push -q
+```
+
+(`git push -q` then sends the new `main` to GitHub, quietly.) "Rebase, then fast-forward" gives a perfectly straight `main`: each feature's commits in a row, as if everyone had worked one after another. Many teams like that history because `git log` reads like a story and tools like bisect (line 5, station 4) work more simply on it.
+
+## Rebase or merge?
+
+Both get the same *files*. They differ in the *history* they leave.
+
+| | `git merge main` | `git rebase main` |
+| --- | --- | --- |
+| Your commits | Kept exactly, same ids | Copied, new ids |
+| New commits made | One merge commit | None extra |
+| Shape of history | Branches and joins: what really happened | One straight line: a tidy story |
+| Conflicts | All at once, in the merge | One commit at a time, as each is replayed |
+| Safe on shared branches? | Yes | No: only on commits nobody else has |
+| Undo | `git reset --hard ORIG_HEAD`, or revert the merge | `git reset --hard ORIG_HEAD`, or the reflog |
+
+A common team habit: **rebase your own feature branch onto `main` to keep it up to date, then merge it into `main`** (with a merge commit, or a fast-forward, or a squash; line 7 compares the styles). Your private history stays tidy, and the shared history is never rewritten.
+
+<Callout kind="gh">
+GitHub supports both. On a pull request that has fallen behind, the <b>Update branch</b> button can bring in the base branch with a merge commit or, from its drop-down, by rebasing. And the merge button's <b>Rebase and merge</b> option replays the pull request's commits onto the base branch, like <code>git rebase</code> followed by a fast-forward (GitHub makes new copies even when they aren't strictly needed, so the ids change).
+</Callout>
+
+## Pushing a rebased branch: the golden rule
+
+`feature/search` was on GitHub before the rebase. Now Mitu's local branch and GitHub's branch have different commits. A plain push is refused:
+
+```console run
+$ git switch feature/search
+Switched to branch 'feature/search'
+Your branch and 'origin/feature/search' have diverged,
+and have 4 and 2 different commits each, respectively.
+  (use "git pull" if you want to integrate the remote branch with yours)
+$ git push
+To https://github.com/mitu/recipes.git
+ ! [rejected]        feature/search -> feature/search (non-fast-forward)
+error: failed to push some refs to 'https://github.com/mitu/recipes.git'
+hint: Updates were rejected because the tip of your current branch is behind
+hint: its remote counterpart. If you want to integrate the remote changes,
+hint: use 'git pull' before pushing again.
+hint: See the 'Note about fast-forwards' in 'git push --help' for details.
+```
+
+Git sees that GitHub's branch has commits (the two originals) that your branch doesn't, and refuses to throw them away. **Don't follow the hint and pull here**: pulling would merge the old copies back in, and you'd have every commit twice. You *meant* to replace them, so you force the push, the careful way:
+
+```console run
+$ git push --force-with-lease
+To https://github.com/mitu/recipes.git
+ + c62f9b5...5b5c602 feature/search -> feature/search (forced update)
+```
+
+`--force-with-lease` replaces GitHub's branch only if it's still where you last saw it (at `origin/feature/search`). If a teammate pushed to the branch in the meantime, it refuses instead of deleting their work. Plain `--force` doesn't check. Line 3, station 4 covers both in depth.
+
+That is the price of rebasing, and why there's a rule:
+
+<Callout kind="warn" title="The golden rule of rebasing">
+<b>Don't rebase commits that exist outside your own repository and that other people may have built on.</b> Rebasing <code>main</code>, or a branch your teammates also commit to, replaces commits they already have. Their next pull mixes old and new copies, duplicates commits, or stops with confusing divergence errors. Rebasing <i>your own</i> feature branch is fine, even if it's on GitHub for a pull request, as long as nobody else works on it: you then push it with <code>--force-with-lease</code>.
+</Callout>
+
+## Conflicts during a rebase
+
+Because a rebase replays commits one by one, a conflict stops it at one particular commit. You fix that commit, then tell Git to carry on with the rest.
+
+Mitu starts `feature/about`, with three commits. One of them credits Grandma in the README:
+
+```console run
+$ git switch -c feature/about main
+Switched to a new branch 'feature/about'
+$ echo "<p>Recipes from our family kitchen.</p>" > about.html
+$ git add about.html
+$ git commit -qm "Add an about page"
+$ sed -i 's/Family recipes, written/Family recipes from Grandma, written/' README.md
+$ git commit -qam "Credit Grandma in README"
+$ echo '<a href="about.html">About</a>' >> index.html
+$ git commit -qam "Link the about page"
+```
+
+Meanwhile, Sam changes the same README line on `main`, and Mitu pulls it:
+
+```console run before=b6-sam-readme
+$ git switch main
+Switched to branch 'main'
+Your branch is up to date with 'origin/main'.
+$ git pull -q
+$ git switch feature/about
+Switched to branch 'feature/about'
+$ git rebase -q main
+Auto-merging README.md
+CONFLICT (content): Merge conflict in README.md
+error: could not apply e0d42f2... Credit Grandma in README
+hint: Resolve all conflicts manually, mark them as resolved with
+hint: "git add/rm <conflicted_files>", then run "git rebase --continue".
+hint: You can instead skip this commit: run "git rebase --skip".
+hint: To abort and get back to the state before "git rebase", run "git rebase --abort".
+Could not apply e0d42f2... Credit Grandma in README
+```
+
+The first commit, `Add an about page`, replayed fine. The second, `Credit Grandma in README`, didn't. Git stopped in the middle of the rebase, and the hint lists your three choices. `git status` shows where you are:
+
+```console run
+$ git status
+interactive rebase in progress; onto b891f8b
+Last commands done (2 commands done):
+   pick fcb78e3 Add an about page
+   pick e0d42f2 Credit Grandma in README
+Next command to do (1 remaining command):
+   pick 18c9b17 Link the about page
+  (use "git rebase --edit-todo" to view and edit)
+You are currently rebasing branch 'feature/about' on 'b891f8b'.
+  (fix conflicts and then run "git rebase --continue")
+  (use "git rebase --skip" to skip this patch)
+  (use "git rebase --abort" to check out the original branch)
+
+Unmerged paths:
+  (use "git restore --staged <file>..." to unstage)
+  (use "git add <file>..." to mark resolution)
+	both modified:   README.md
+
+no changes added to commit (use "git add" and/or "git commit -a")
+```
+
+Git calls it an *interactive rebase in progress* even though you didn't ask for one: modern Git runs every rebase through the same machinery as `git rebase -i` (station 7), with a to-do list of `pick` lines. Two are done; one is still to do.
+
+### --abort: back to where you started
+
+If the conflict is more than you want to deal with now, `--abort` puts everything back exactly as it was before `git rebase`:
+
+```console run
+$ git rebase --abort
+$ git log --oneline -3
+18c9b17 (HEAD -> feature/about) Link the about page
+e0d42f2 Credit Grandma in README
+fcb78e3 Add an about page
+```
+
+Same ids as before: nothing happened. Mitu takes a breath and tries again.
+
+### Resolve, add, --continue
+
+```console run
+$ git rebase -q main
+Auto-merging README.md
+CONFLICT (content): Merge conflict in README.md
+error: could not apply e0d42f2... Credit Grandma in README
+hint: Resolve all conflicts manually, mark them as resolved with
+hint: "git add/rm <conflicted_files>", then run "git rebase --continue".
+hint: You can instead skip this commit: run "git rebase --skip".
+hint: To abort and get back to the state before "git rebase", run "git rebase --abort".
+Could not apply e0d42f2... Credit Grandma in README
+$ cat README.md
+Recipe site
+
+<<<<<<< HEAD
+Family recipes from Dhaka, written down at last.
+=======
+Family recipes from Grandma, written down at last.
+>>>>>>> e0d42f2 (Credit Grandma in README)
+```
+
+Notice the labels. `HEAD` is the commit being built on, which is `main` plus your commits replayed so far. The other side is **your** commit being replayed. That's the opposite of a merge, where `HEAD` is your branch (station 3 warned about this): during a rebase, *ours* means the branch you're rebasing onto, and *theirs* means your own commit.
+
+Both facts are true, so Mitu keeps both, then marks the file resolved and continues:
+
+```console run
+$ printf 'Recipe site\n\nFamily recipes from Grandma in Dhaka, written down at last.\n' > README.md
+$ git add README.md
+$ git rebase --continue
+[detached HEAD 75b2236] Credit Grandma in README
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+$ git log --oneline --graph -5
+* 95565d6 (HEAD -> feature/about) Link the about page
+* 75b2236 Credit Grandma in README
+* 71a1cb7 Add an about page
+* b891f8b (origin/main, main) Say where the recipes come from
+* 5b5c602 (origin/feature/search, feature/search) Style the search box
+```
+
+`--continue` committed the resolved version (normally it opens your editor so you can adjust the message; save and close to keep it), then replayed the last commit, which applied cleanly. If more commits had conflicted, Git would have stopped again at each one. The loop is always:
+
+1. Fix the conflicted files and remove the markers.
+2. `git add` them.
+3. `git rebase --continue`.
+
+Never use `git commit` yourself in the middle of a rebase to "finish" a conflict: `--continue` makes the commit for you, with the original message.
+
+### --skip: drop the commit being replayed
+
+Sometimes the commit that conflicts isn't needed any more, because `main` already does the same job. Then `--skip` leaves it out and carries on with the next.
+
+Mitu has a small branch that fixes the index heading and adds a recipe; meanwhile Sam fixed the heading on `main` a different way:
+
+```console run before=b6-sam-typo
+$ git switch -c fix/index main
+Switched to a new branch 'fix/index'
+$ sed -i 's/<h1>Recipes<\/h1>/<h1>Our recipes<\/h1>/' index.html
+$ git commit -qam "Fix the index heading"
+$ sed -i 's/<li>Dal<\/li>/<li>Dal<\/li>\n  <li>Tomato soup<\/li>/' index.html
+$ git commit -qam "List tomato soup"
+$ git switch main
+Switched to branch 'main'
+Your branch is up to date with 'origin/main'.
+$ git pull -q
+$ git switch fix/index
+Switched to branch 'fix/index'
+$ git rebase -q main
+Auto-merging index.html
+CONFLICT (content): Merge conflict in index.html
+error: could not apply 2d487a0... Fix the index heading
+hint: Resolve all conflicts manually, mark them as resolved with
+hint: "git add/rm <conflicted_files>", then run "git rebase --continue".
+hint: You can instead skip this commit: run "git rebase --skip".
+hint: To abort and get back to the state before "git rebase", run "git rebase --abort".
+Could not apply 2d487a0... Fix the index heading
+$ git rebase --skip
+$ git log --oneline -3
+7a46130 (HEAD -> fix/index) List tomato soup
+64e8ac6 (origin/main, main) Give the index a better heading
+b891f8b Say where the recipes come from
+$ grep h1 index.html
+<h1>Family recipes</h1>
+```
+
+Sam's heading wins, Mitu's heading commit is gone from the branch, and `List tomato soup` was replayed on top. Use `--skip` only when you're sure you don't want that commit: its change is dropped.
+
+If one of your commits makes *exactly* the same change as a commit already on `main` (say, you both fixed the same typo the same way), you don't even need `--skip`: Git notices before it starts and leaves that commit out by itself, with a message saying it skipped a previously applied commit.
+
+| During a rebase | What it does |
+| --- | --- |
+| `git status` | Shows the commit that stopped, what's done and what's left |
+| fix files, `git add`, `git rebase --continue` | Commit the resolved version and replay the rest |
+| `git rebase --skip` | Leave out the commit that stopped, and carry on |
+| `git rebase --abort` | Give up: put the branch back exactly as before |
+
+## --onto: move only some commits
+
+Plain `git rebase main` moves every commit that's on your branch but not on `main`. Sometimes that's too many. Mitu goes back to `feature/about` to check something, then starts a print button there, forgetting to switch to `main` first:
+
+```console run
+$ git switch feature/about
+Switched to branch 'feature/about'
+$ git switch -c feature/print
+Switched to a new branch 'feature/print'
+$ echo '<button onclick="print()">Print</button>' > print.html
+$ git add print.html
+$ git commit -qm "Add a print button"
+$ git log --oneline --graph -5
+* 3dfe8f2 (HEAD -> feature/print) Add a print button
+* 95565d6 (feature/about) Link the about page
+* 75b2236 Credit Grandma in README
+* 71a1cb7 Add an about page
+* b891f8b Say where the recipes come from
+```
+
+`feature/print` contains the three about-page commits too. `git rebase main` would move all four. Mitu only wants the print commit, on top of `main`. That's what `--onto` is for:
+
+```console run
+$ git rebase -q --onto main feature/about feature/print
+$ git log --oneline --graph -3
+* f25ceb6 (HEAD -> feature/print) Add a print button
+* 64e8ac6 (origin/main, main) Give the index a better heading
+* b891f8b Say where the recipes come from
+```
+
+Read `git rebase --onto NEWBASE OLDBASE BRANCH` as: *take the commits on BRANCH that come after OLDBASE, and replay them onto NEWBASE.* Here: the commits of `feature/print` after `feature/about` (just the print button), onto `main`. The last argument is optional; without it, Git uses the current branch.
+
+`--onto` has other uses too:
+
+- **Drop commits from the middle of a branch:** `git rebase --onto HEAD~3 HEAD~1` replays only the newest commit onto `HEAD~3`, which drops the two commits between. (Interactive rebase, next station, does this more visibly.)
+- **Follow a branch that was rebased under you:** if you built on a teammate's branch and they rebased it, `git rebase --onto their-branch OLD-TIP` moves just your commits across.
+
+## Keeping up to date with rebase
+
+You'll rebase most often for one reason: to bring the latest `main` under your feature branch. The routine:
+
+```console
+$ git switch main
+$ git pull
+$ git switch feature/x
+$ git rebase main
+$ git push --force-with-lease     # only if the branch was already on GitHub
+```
+
+Two shortcuts help:
+
+- **`git pull --rebase`** rebases your local commits onto what you fetched, instead of making a merge commit. Use it when you and a teammate both committed to the same branch (that's still safe: you only rebase *your* unpushed commits). `git config --global pull.rebase true` makes it the default; line 3, station 3 explains the setting.
+- **`git rebase --autostash`** stashes uncommitted changes first and pops them afterwards (station 5), because Git won't start a rebase with a dirty working tree. `git config --global rebase.autoStash true` makes that the default.
+
+## Try it
+
+The recipe site with `main` and two feature branches: `feature/search` (two commits, behind main) and `feature/print` built by mistake on top of `feature/about`. Try `git rebase main` on one, `--onto` on the other, and watch the old stations fade as the copies appear.
+
+<Lab title="Feature branches to rebase"
+  setup={['git init', 'echo "Recipe site" > README.md', 'git add README.md', 'git commit -m "Start recipe site"', 'echo "Dal" > index.html', 'git add index.html', 'git commit -m "Add index page"', 'git switch -c feature/search', 'echo "search box" > search.html', 'git add search.html', 'git commit -m "Add a search box"', 'echo "input { width: 20em; }" > search.css', 'git add search.css', 'git commit -m "Style the search box"', 'git switch main', 'echo "Tomato soup" > soup.md', 'git add soup.md', 'git commit -m "Add tomato soup"', 'git switch -c feature/about', 'echo "About us" > about.html', 'git add about.html', 'git commit -m "Add an about page"', 'git switch -c feature/print', 'echo "Print button" > print.html', 'git add print.html', 'git commit -m "Add a print button"', 'git switch main', 'echo "Mango lassi" > lassi.md', 'git add lassi.md', 'git commit -m "Add mango lassi"', 'git switch feature/search']}
+  intro="You are on feature/search. Try: git rebase main, git log --oneline --all, git switch main, git merge feature/search (a fast-forward). Then: git rebase --onto main feature/about feature/print." />
+
+## Challenges
+
+<Lab id="b6-1" title="Catch up by rebasing"
+  ask="<b>main</b> has a new recipe that <b>feature/search</b> doesn't have. Rebase feature/search onto main, so it starts from main's newest commit and has no merge commit. Don't change main."
+  setup={['git init', 'echo "Recipe site" > README.md', 'git add README.md', 'git commit -m "Start recipe site"', 'git switch -c feature/search', 'echo "search box" > search.html', 'git add search.html', 'git commit -m "Add a search box"', 'echo "input { width: 20em; }" > search.css', 'git add search.css', 'git commit -m "Style the search box"', 'git switch main', 'echo "Tomato soup" > soup.md', 'git add soup.md', 'git commit -m "Add tomato soup"', 'git switch feature/search']}
+  goal={[
+    ['feature/search contains main', 'g.ancestor("main", "feature/search")'],
+    ['There is no merge commit', 'g.merges("feature/search") === 0'],
+    ['Its two commits sit on top of main, in order', 'JSON.stringify(g.msgs("feature/search").slice(0, 3)) === JSON.stringify(["Style the search box", "Add a search box", "Add tomato soup"])'],
+    ['main is unchanged', 'g.msg("main") === "Add tomato soup" && g.count("main") === 2'],
+  ]}
+  hint="You're on feature/search. git rebase main."
+  solution={['git rebase main']} />
+
+<Lab id="b6-2" title="Rebase, then fast-forward"
+  ask="Bring <b>feature/about</b> into <b>main</b> so that main's history is one straight line with no merge commit: first rebase the feature onto main, then merge it into main."
+  setup={['git init', 'echo "Recipe site" > README.md', 'git add README.md', 'git commit -m "Start recipe site"', 'git switch -c feature/about', 'echo "About us" > about.html', 'git add about.html', 'git commit -m "Add an about page"', 'echo "Link: about" >> README.md', 'git commit -am "Link the about page"', 'git switch main', 'echo "Tomato soup" > soup.md', 'git add soup.md', 'git commit -m "Add tomato soup"']}
+  goal={[
+    ['main contains the about page work', 'g.ancestor("feature/about", "main")'],
+    ['main has no merge commits', 'g.linear("main")'],
+    ['main and feature/about point at the same commit', 'g.same("main", "feature/about")'],
+    ['main has all four commits', 'g.count("main") === 4'],
+  ]}
+  hint="git switch feature/about, git rebase main, git switch main, git merge feature/about (it will fast-forward)."
+  solution={['git switch feature/about', 'git rebase main', 'git switch main', 'git merge feature/about']} />
+
+<Lab id="b6-3" title="A conflict on the way"
+  ask="Rebase <b>feature/search</b> onto <b>main</b>. One commit conflicts on the second line of <code>README.md</code>. Resolve it so README.md reads <code>Recipe site</code> then <code>Family recipes from Dhaka, now searchable</code>, and finish the rebase."
+  setup={['git init', 'printf "Recipe site\\nFamily recipes\\n" > README.md', 'git add README.md', 'git commit -m "Start recipe site"', 'git switch -c feature/search', 'echo "search box" > search.html', 'git add search.html', 'git commit -m "Add a search box"', 'sed -i "s/Family recipes/Family recipes, now searchable/" README.md', 'git commit -am "Mention search in README"', 'git switch main', 'sed -i "s/Family recipes/Family recipes from Dhaka/" README.md', 'git commit -am "Say where the recipes come from"', 'git switch feature/search']}
+  goal={[
+    ['The rebase is finished', 'g.busy() === null && g.head() === "feature/search"'],
+    ['feature/search is main plus your two commits, no merges', 'JSON.stringify(g.msgs("feature/search")) === JSON.stringify(["Mention search in README", "Add a search box", "Say where the recipes come from", "Start recipe site"])'],
+    ['README.md has both changes', 'g.file("README.md", "feature/search") === "Recipe site\\nFamily recipes from Dhaka, now searchable"'],
+    ['Nothing is left uncommitted', 'g.cleanTracked()'],
+  ]}
+  hint="git rebase main stops at Mention search in README. Write the file: echo 'Recipe site' > README.md, then echo 'Family recipes from Dhaka, now searchable' >> README.md. Then git add README.md and git rebase --continue. (Show solution takes a shortcut that never stops at the conflict: an interactive rebase that drops the clashing commit, then the commit made again by hand.)"
+  solution={['git rebase -i main', 'todo: pick Add a search box | drop Mention search in README', 'echo "Recipe site" > README.md', 'echo "Family recipes from Dhaka, now searchable" >> README.md', 'git commit -am "Mention search in README"']} />
+
+<Lab id="b6-4" title="Move just one commit with --onto"
+  ask="<b>feature/print</b> was started from <b>feature/about</b> by mistake, so it carries the about page commit too. Move feature/print so it holds only its own commit, on top of <b>main</b>. Leave feature/about as it is."
+  setup={['git init', 'echo "Recipe site" > README.md', 'git add README.md', 'git commit -m "Start recipe site"', 'git switch -c feature/about', 'echo "About us" > about.html', 'git add about.html', 'git commit -m "Add an about page"', 'git switch -c feature/print', 'echo "Print button" > print.html', 'git add print.html', 'git commit -m "Add a print button"', 'git switch main', 'echo "Tomato soup" > soup.md', 'git add soup.md', 'git commit -m "Add tomato soup"', 'git switch feature/print']}
+  goal={[
+    ['feature/print is main plus exactly one commit', 'g.ancestor("main", "feature/print") && g.only("feature/print", "main") === 1'],
+    ['That commit is the print button', 'g.msg("feature/print") === "Add a print button"'],
+    ['The about page is not on feature/print', 'g.file("about.html", "feature/print") === null'],
+    ['feature/about is unchanged', 'g.msg("feature/about") === "Add an about page" && g.count("feature/about") === 2'],
+  ]}
+  hint="git rebase --onto NEWBASE OLDBASE BRANCH: the commits of feature/print after feature/about, onto main."
+  solution={['git rebase --onto main feature/about feature/print']} />
+
+## When things go wrong
+
+- **"I'm in the middle of a rebase and lost."** `git status` says which commit stopped and what's left. If in doubt, `git rebase --abort` puts everything back as it was.
+- **"I finished a rebase and want it undone."** `git reset --hard ORIG_HEAD` straight away, or find the branch's old position in `git reflog` (the line just before `rebase (start)`) and `git reset --hard` to it.
+- **"Push was rejected after rebasing."** Expected, if the branch was on GitHub. If it's your own branch, `git push --force-with-lease`. Don't pull first: that merges the old copies back in.
+- **"Every commit is in my history twice."** Someone pulled (merged) a rebased branch's old and new copies together. Reset your branch to the clean version (for example `git reset --hard origin/feature/x` if GitHub has the right one) or start again from the reflog, and agree as a team who rebases which branches.
+- **"I rebased main."** If you haven't pushed, `git reset --hard ORIG_HEAD` or `git reset --hard origin/main`. If you have, tell your team at once; it may be simplest to force-push the old tip back from the reflog before anyone pulls.
+- **`error: cannot rebase: You have unstaged changes.`** Commit or stash first, or use `git rebase --autostash`.
+- **The same conflict, again and again.** With a long branch you may resolve similar conflicts at several commits. `git config --global rerere.enabled true` makes Git remember how you resolved a conflict and reuse that resolution next time (`git help rerere` explains it); or squash the branch first (station 7) so there are fewer commits to replay.
+
+## Quiz
+
+<Quiz q={[
+  {q: 'You run git rebase main while on feature. What happens to feature\'s commits?', o: ['They are moved, keeping their ids', 'They are copied onto the tip of main as new commits with new ids, and feature points at the copies', 'They are merged into main', 'They are deleted'], a: 1, w: 'A commit can\'t move, because its id depends on its parent. Rebase makes new copies; the originals are left behind (the reflog still finds them).'},
+  {q: 'A rebase stops with a conflict. You fix the file. What next?', o: ['git commit -m "Fix conflict"', 'git merge --continue', 'git rebase --skip', 'git add the file, then git rebase --continue'], a: 3, w: 'Mark it resolved with git add, then --continue makes the commit (with its original message) and replays the rest.'},
+  {q: 'During a rebase, which side does --ours (and HEAD in the conflict markers) refer to?', o: ['The branch you are rebasing onto, plus the commits replayed so far', 'Your own commit being replayed', 'The merge base', 'GitHub\'s copy of the branch'], a: 0, w: 'It\'s the reverse of a merge: Git is building on the target, so HEAD is that, and your commit is the one coming in.'},
+  {q: 'Which situation breaks the golden rule of rebasing?', o: ['Rebasing your unpushed local commits onto main', 'Rebasing your own pull request branch, then pushing with --force-with-lease', 'Rebasing main, which your whole team pulls from, and force-pushing it', 'Using git pull --rebase'], a: 2, w: 'Rewriting commits other people already have causes duplicated commits and divergence for everyone. Your own branches are fine.'},
+  {q: 'What does git rebase --onto main feature/a feature/b do?', o: ['Rebases feature/a and feature/b onto main', 'Replays the commits of feature/b that come after feature/a onto main', 'Merges feature/a into feature/b, then into main', 'Moves main onto feature/b'], a: 1, w: '--onto NEWBASE OLDBASE BRANCH: take BRANCH\'s commits after OLDBASE and replay them onto NEWBASE.'},
+]} />
+
+## Exercises
+
+<details>
+<summary>1. Predict the graph</summary>
+
+`main` is `A - B - C`. `feature` was made at `B` and has commits `D - E`. You run `git switch feature` then `git rebase main`. Draw the result. Which commits does `feature` contain, and which commits does nothing point at?
+
+Answer: `feature` is `A - B - C - D' - E'`, where `D'` and `E'` are new copies of `D` and `E` with new ids. `main` still points at `C`. The original `D` and `E` are left behind: no branch points at them, though the reflog (and `ORIG_HEAD`) still does for a while. If `feature` had been pushed, `origin/feature` would still point at `E`.
+</details>
+
+<details>
+<summary>2. Merge or rebase?</summary>
+
+For each case, say whether you'd merge or rebase, and why:
+
+1. Your unpushed feature branch is behind `main` and you want the latest code under it.
+2. Your feature branch is on GitHub in an open pull request that only you push to, and it's behind `main`.
+3. `main` on your computer has one unpushed commit, and `git pull` says the branches have diverged.
+4. A long-lived `release/2.0` branch, which three people commit to, needs the fixes from `main`.
+
+Answer: 1: rebase, freely: nobody else has those commits. 2: rebase is fine (your own branch), then `git push --force-with-lease`; merging is fine too if your team prefers. 3: `git pull --rebase`, which replays just your one unpushed commit on top of what you fetched. 4: merge: the branch is shared, so rewriting it would break everyone's clones.
+</details>
+
+<details>
+<summary>3. Undo a rebase</summary>
+
+You rebased `feature` onto `main`, resolved three conflicts, and now the tests fail. You want the branch exactly as it was before. What do you type, and what if you'd already run another rebase since?
+
+Answer: `git reset --hard ORIG_HEAD` (with `feature` checked out and nothing uncommitted you care about). If `ORIG_HEAD` has moved on, look in `git reflog`: find the line `rebase (start)` for that rebase; the entry just below it is where the branch was before, for example `HEAD@{7}`. Then `git reset --hard HEAD@{7}` (in backticks in your notes: `HEAD@{7}`). Or use the branch's own reflog: `git reflog feature`.
+</details>
+
+## Build: a feature branch replayed onto the latest main
+
+On your own computer, with any repository that has a `main` branch (push it to a GitHub repository of your own to practise the last steps):
+
+1. `git switch -c feature/rebase-practice` and make two commits that change two different files.
+2. `git switch main` and make two commits there: one that changes a third file, and one that changes a line also changed on your feature branch.
+3. `git log --oneline --graph --all`: the branches have diverged.
+4. Push the feature branch: `git push -u origin feature/rebase-practice`.
+5. `git switch feature/rebase-practice` and `git rebase main`. It stops at the conflicting commit: read `git status`, look at the markers (remember: `HEAD` is main's side), resolve, `git add`, `git rebase --continue`.
+6. `git log --oneline --graph --all`: one straight line, and the old commits still shown under `origin/feature/rebase-practice`. Compare the ids.
+7. `git push` (rejected), then `git push --force-with-lease`.
+8. `git switch main` and `git merge feature/rebase-practice`: it says `Fast-forward`. Push `main`.
+9. Bonus: start a branch from your feature branch by mistake, commit once, and move just that commit onto `main` with `git rebase --onto main feature/rebase-practice NEW-BRANCH`.
+
+| Command | What it does |
+| --- | --- |
+| `git rebase main` | Replay the current branch's own commits onto the tip of main |
+| `git rebase --continue` | After fixing a conflict and `git add`: commit it and carry on |
+| `git rebase --skip` | Drop the commit that stopped, and carry on |
+| `git rebase --abort` | Cancel the rebase; everything goes back as before |
+| `git rebase --onto NEW OLD [BRANCH]` | Replay BRANCH's commits after OLD onto NEW |
+| `git reset --hard ORIG_HEAD` | Undo the last rebase (or merge, or reset) |
+| `git push --force-with-lease` | Push a rewritten branch, unless someone else pushed to it |
+| `git pull --rebase` | Fetch, then rebase your unpushed commits onto what arrived |
+| `git rebase --autostash` | Stash uncommitted changes before, pop them after |

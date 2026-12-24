@@ -1,31 +1,31 @@
 from lib import *
-c = Canvas(880, 380)
-c.text(20, 30, 'Three areas, and the commands that move work between them', size=17, font='hd')
-W, H, Y = 210, 130, 80
-xs = [20, 335, 650]
-titles = [('Working tree', 'the files in your folder', ORANGE), ('Staging area', 'the next commit, being packed', BLUE), ('Repository', 'commits in .git', GREEN)]
+c = Canvas(880, 350)
+c.text(20, 28, 'Three areas, and the commands that move work between them', size=17, font='hd')
+W, H, Y = 200, 140, 95
+xs = [20, 350, 680]
+titles = [('Working tree', 'the files in your folder', ORANGE), ('Staging area', 'the next commit, packed', BLUE), ('Repository', 'commits saved in .git', GREEN)]
 for x, (t, sub, col) in zip(xs, titles):
     c.box(x, Y, W, H, title=t, body=[sub], colour=col, size=13)
-c.lines(34, Y + 84, ['README.md (edited)', 'ideas.md (new)'], size=12, font='mono')
-c.lines(349, Y + 84, ['README.md (staged)'], size=12, font='mono')
-c.rail(700, Y + 92, [('c1', 0, 0, [], GREEN), ('c2', 1, 0, ['c1'], GREEN)], dx=60, ids=False)
+c.lines(34, Y + 86, ['README.md  edited', 'ideas.md   new'], size=12, font='mono')
+c.lines(364, Y + 86, ['README.md  staged'], size=12, font='mono')
+c.rail(730, Y + 96, [('c1', 0, 0, [], GREEN), ('c2', 1, 0, ['c1'], GREEN), ('c3', 2, 0, ['c2'], GREEN)], dx=48, ids=False)
 # forward arrows
-c.arrow(236, Y + 40, 329, Y + 40, stroke=BLUE, sw=2.5)
-c.text(282, Y + 30, 'git add', size=13, font='mono', anchor='middle')
-c.arrow(551, Y + 40, 644, Y + 40, stroke=GREEN, sw=2.5)
-c.text(597, Y + 30, 'git commit', size=13, font='mono', anchor='middle')
+c.arrow(224, Y + 42, 346, Y + 42, stroke=BLUE, sw=2.5)
+c.text(285, Y + 32, 'git add', size=13, font='mono', anchor='middle')
+c.arrow(554, Y + 42, 676, Y + 42, stroke=GREEN, sw=2.5)
+c.text(615, Y + 32, 'git commit', size=13, font='mono', anchor='middle')
 # back arrows
-c.arrow(329, Y + 105, 236, Y + 105, cls='s-mute', sw=2)
-c.lines(236, Y + 158, ['git restore --staged', '(unstage)'], size=12, font='mono', cls='f-mute')
-c.arrow(644, Y + 105, 551, Y + 105, cls='s-mute', sw=2)
-c.lines(470, Y + 158, ['git restore <file>  (throw away edits in the working', 'tree: the staged version comes back)'], size=12, font='mono', cls='f-mute')
+c.arrow(346, Y + 100, 224, Y + 100, cls='s-mute', sw=2)
+c.arrow(676, Y + 100, 554, Y + 100, cls='s-mute', sw=2)
+c.lines(285, Y + 162, ['git restore', '(throw away edits)'], size=12, font='mono', cls='f-mute', anchor='middle')
+c.lines(615, Y + 162, ['git restore --staged', '(unstage)'], size=12, font='mono', cls='f-mute', anchor='middle')
+# git commit -a, over the top
+c.arrow(120, Y - 2, 780, Y - 2, stroke=GREEN, sw=2, dash='5 4', curve=-0.075, label=None)
+c.text(450, 58, 'git commit -a  (tracked files only: add and commit in one go)', size=12, font='mono', anchor='middle', fill=GREEN)
 # diff brackets
-yb = 318
-c.path('M%g %g v8 H%g v-8' % (125, yb, 430), cls='s-mute', sw=1.5)
-c.text(277, yb + 28, 'git diff', size=13, font='mono', anchor='middle')
-c.path('M%g %g v8 H%g v-8' % (450, yb, 755), cls='s-mute', sw=1.5)
-c.text(600, yb + 28, 'git diff --staged', size=13, font='mono', anchor='middle')
-c.text(20, 238, 'git commit -a', size=13, font='mono', fill=GREEN)
-c.text(20, 256, 'stages every tracked file,', size=12, cls='f-mute')
-c.text(20, 272, 'then commits', size=12, cls='f-mute')
+yb = 296
+c.path('M120 %g v8 H442 v-8' % yb, cls='s-mute', sw=1.5)
+c.text(281, yb + 30, 'git diff', size=13, font='mono', anchor='middle')
+c.path('M458 %g v8 H780 v-8' % yb, cls='s-mute', sw=1.5)
+c.text(619, yb + 30, 'git diff --staged', size=13, font='mono', anchor='middle')
 c.save('a5-areas')
