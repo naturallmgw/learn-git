@@ -1,0 +1,593 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Refs, HEAD and the index"
+line: k
+module: k2
+meta: "about 50 minutes · real Git sessions · 1 playground · 3 challenges · 5-question quiz · 3 exercises"
+lede: "Objects are only half of Git. The other half is a handful of small files that give the objects names and say where you are: refs, HEAD and the index. Take a tour of the .git folder, read and write branches by hand with git update-ref, watch refs get packed, open the index with git ls-files --stage, and see exactly how git status decides what to tell you."
+---
+import Fig from '../../components/Fig.astro';
+import Lab from '../../components/Lab.astro';
+import Quiz from '../../components/Quiz.astro';
+import Callout from '../../components/Callout.astro';
+
+## The picture
+
+<Fig name="k2-refs" caption="Mitu's notes repository from the inside. <code>HEAD</code> names a branch, a branch file holds a commit id, and an annotated tag's ref points at a tag object, which points at a commit. The index sits between the last commit and the working tree, holding the next commit's file list." />
+
+Three ideas carry this lesson:
+
+1. **A ref is a name for an id, kept in a tiny file.** A branch is the file `.git/refs/heads/main` holding 40 hex digits and a newline. A tag is the same thing under `refs/tags`. Moving a branch means writing a new id into its file, which is why branches cost nothing.
+2. **HEAD is usually a ref to a ref.** The file `.git/HEAD` normally says `ref: refs/heads/main`: a **symbolic ref**. When it holds a bare commit id instead, you're in "detached HEAD".
+3. **The index is the next commit, written down.** It's a binary file listing every tracked path with its mode and blob id. `git status` is nothing more than two comparisons: HEAD against the index, and the index against your files.
+
+## A tour of the .git folder
+
+Line 6, station 1 opened `.git/objects`. Now look at everything else. Mitu's notes repository has four commits, a branch called `ideas`, two tags (`v0.1` and the annotated `v1.0`) and a remote on GitHub:
+
+```console run setup=k2-notes
+$ cd notes
+$ git log --oneline --all
+e69d50d Add goals
+a276bf6 Add tea
+e8b68be Add shopping list
+efc0db5 Start notes
+$ ls -F .git
+COMMIT_EDITMSG
+HEAD
+branches/
+config
+description
+hooks/
+index
+info/
+logs/
+objects/
+refs/
+```
+
+Here is what each of those does. You'll meet most of them again in this lesson.
+
+| Entry | What it holds |
+| --- | --- |
+| `HEAD` | Where you are: normally the name of the current branch |
+| `config` | This repository's settings: remotes, branch upstreams, anything set with `git config` (no `--global`) |
+| `refs/` | Branches (`refs/heads`), tags (`refs/tags`) and remote-tracking branches (`refs/remotes`), one small file each |
+| `objects/` | Every blob, tree, commit and tag object (line 6, station 1), loose or in packs (station 3) |
+| `index` | The staging area: a binary list of every tracked file for the next commit |
+| `logs/` | The reflogs: a diary of where `HEAD` and each branch have pointed (line 4, station 4) |
+| `hooks/` | Scripts Git can run at certain moments; new repositories get disabled samples (line 7, station 4) |
+| `info/exclude` | Ignore patterns for this clone only, never committed (line 1, station 7) |
+| `description` | Only used by the old GitWeb viewer; safe to ignore |
+| `COMMIT_EDITMSG` | The message of the last commit you made, kept so a failed commit doesn't lose it |
+| `branches/` | A very old way of naming remotes; always empty today |
+
+Some files only appear while something is going on: `ORIG_HEAD` (where HEAD was before a reset, merge or rebase), `MERGE_HEAD` (the commit being merged, during a merge), `FETCH_HEAD` (what the last fetch brought), and folders like `rebase-merge/` during a rebase. That's how `git status` knows you're "in the middle of" something: it checks whether those files exist.
+
+<Callout kind="warn" title="Look, but write with commands">
+Everything in <code>.git</code> except the objects is plain text or close to it, and reading it is a great way to learn. Changing it is another matter: use the commands in this lesson (<code>git update-ref</code>, <code>git symbolic-ref</code>, <code>git config</code>) rather than an editor. They lock the file while they write, keep the reflog, and check what they're doing.
+</Callout>
+
+## Refs: names for commits
+
+A **ref** (short for reference) is a file under `.git/refs` whose content is an object id. That's all a branch is:
+
+```console run
+$ cat .git/refs/heads/main
+e69d50d2f170c1f4c0a7185a28098fc98846aca1
+$ git rev-parse main
+e69d50d2f170c1f4c0a7185a28098fc98846aca1
+$ find .git/refs -type f | sort
+.git/refs/heads/ideas
+.git/refs/heads/main
+.git/refs/remotes/origin/HEAD
+.git/refs/remotes/origin/main
+.git/refs/tags/v0.1
+.git/refs/tags/v1.0
+```
+
+`git rev-parse` turns any name into an id, and for `main` it reads the very same file. Refs live in three families, told apart only by the folder they're in:
+
+| Ref | Folder | Moves when |
+| --- | --- | --- |
+| Branch `main` | `refs/heads/main` | You commit, merge, reset or rebase on it |
+| Tag `v1.0` | `refs/tags/v1.0` | Never, unless you force it (line 3, station 6) |
+| Remote-tracking `origin/main` | `refs/remotes/origin/main` | Only when you fetch, pull or push (line 3, station 2) |
+
+When you type a short name like `main`, Git tries `.git/main`, then `refs/main`, `refs/tags/main`, `refs/heads/main`, `refs/remotes/main` and `refs/remotes/main/HEAD`, in that order, and takes the first that exists. So if a tag and a branch share a name, the tag wins (with a warning), which is one reason never to give them the same name. A full name like `refs/heads/main` is never ambiguous.
+
+### Tag refs and tag objects
+
+The two tags look alike from outside, but not inside:
+
+```console run
+$ cat .git/refs/tags/v0.1
+e8b68bef16e32e14b57b5956f49934e8fc858749
+$ cat .git/refs/tags/v1.0
+9d8bb466978b5efd56aac8b98135ba22a7b554fa
+$ git cat-file -t v0.1
+commit
+$ git cat-file -t v1.0
+tag
+$ git rev-parse v1.0^{}
+a276bf6432bfe83931d6382556f14b978aa08513
+$ git show-ref --tags -d
+e8b68bef16e32e14b57b5956f49934e8fc858749 refs/tags/v0.1
+9d8bb466978b5efd56aac8b98135ba22a7b554fa refs/tags/v1.0
+a276bf6432bfe83931d6382556f14b978aa08513 refs/tags/v1.0^{}
+```
+
+`v0.1` is a lightweight tag: its ref holds a commit id directly. `v1.0` is annotated: its ref holds the id of a **tag object** (with the tagger and message), and that object points at the commit. The suffix `^{}` means "keep following until you reach something that isn't a tag", called **peeling**. `git show-ref` lists refs with their ids, and `-d` adds the peeled commit for each annotated tag.
+
+### The config file
+
+```console run
+$ cat .git/config
+[core]
+	repositoryformatversion = 0
+	filemode = true
+	bare = false
+	logallrefupdates = true
+[remote "origin"]
+	url = https://github.com/mitu/notes.git
+	fetch = +refs/heads/*:refs/remotes/origin/*
+[branch "main"]
+	remote = origin
+	merge = refs/heads/main
+```
+
+The `fetch` line is a **refspec**: "copy every ref under `refs/heads/` on the remote into `refs/remotes/origin/` here" (the `+` allows non-fast-forward updates). That one line is why GitHub's `main` shows up as your `origin/main`. The `[branch "main"]` section is the upstream that `git push` and `git pull` use. `logallrefupdates = true` turns on reflogs for branches.
+
+### The reflogs
+
+Every time a ref moves, Git appends a line to its file under `.git/logs`:
+
+```console run
+$ tail -2 .git/logs/HEAD
+e8b68bef16e32e14b57b5956f49934e8fc858749 a276bf6432bfe83931d6382556f14b978aa08513 Mitu Akter <mitu@example.com> 1767236820 +0600	commit: Add tea
+a276bf6432bfe83931d6382556f14b978aa08513 e69d50d2f170c1f4c0a7185a28098fc98846aca1 Mitu Akter <mitu@example.com> 1767237240 +0600	commit: Add goals
+$ git reflog -2
+e69d50d HEAD@{0}: commit: Add goals
+a276bf6 HEAD@{1}: commit: Add tea
+```
+
+Each line is: old id, new id, who, when, and why. `git reflog` reads the same file and prints it newest first. Line 4, station 4 is all about using it to rescue lost commits.
+
+## HEAD and symbolic refs
+
+```console run
+$ cat .git/HEAD
+ref: refs/heads/main
+$ git symbolic-ref HEAD
+refs/heads/main
+$ git symbolic-ref --short HEAD
+main
+```
+
+`.git/HEAD` doesn't hold a commit id. It holds `ref: ` and the name of another ref. A ref that points at another ref is a **symbolic ref**, and `git symbolic-ref` reads (or writes) one. When you commit, Git follows HEAD to `refs/heads/main`, writes the new commit, and moves *main*; HEAD itself doesn't change, it still says "main". That's how "the current branch moves forward" works.
+
+Switching branches rewrites this one line. Detaching HEAD replaces it with a bare id:
+
+```console run
+$ git switch -q ideas
+$ cat .git/HEAD
+ref: refs/heads/ideas
+$ git switch -q --detach v0.1
+$ cat .git/HEAD
+e8b68bef16e32e14b57b5956f49934e8fc858749
+$ git symbolic-ref HEAD
+fatal: ref HEAD is not a symbolic ref
+$ git switch -q main
+$ git symbolic-ref refs/remotes/origin/HEAD
+refs/remotes/origin/main
+```
+
+In detached HEAD (line 2, station 1), HEAD holds a commit id, so a new commit moves HEAD alone and no branch remembers it. Scripts use `git symbolic-ref -q HEAD` to ask "am I on a branch?": it prints the branch, or fails quietly when detached. The last command shows the other symbolic ref most clones have: `origin/HEAD`, which records the remote's default branch. That's what lets you type `origin` to mean `origin/main`.
+
+<Callout kind="core" title="Why switching is more than one line">
+<code>git switch ideas</code> writes <code>ref: refs/heads/ideas</code> into HEAD, and also rewrites the index and your files to match the commit <code>ideas</code> points at. If you only rewrite HEAD (with <code>git symbolic-ref HEAD refs/heads/ideas</code>), the index and files still hold <code>main</code>'s snapshot, and <code>git status</code> suddenly reports the difference between the two commits as staged changes. Some tools do this on purpose; you almost never should.
+</Callout>
+
+## Make and move a branch by hand
+
+Since a branch is a file holding an id, you can make one with `echo`:
+
+```console run
+$ git rev-parse HEAD~1 > .git/refs/heads/by-hand
+$ git branch -v
+  by-hand a276bf6 Add tea
+  ideas   a276bf6 Add tea
+* main    e69d50d [ahead 1] Add goals
+```
+
+It works: Git sees a branch called `by-hand` at "Add tea". But writing ref files yourself skips everything that keeps refs safe: no lock against another Git command writing at the same moment, no reflog entry, no check that the id is a real commit, and deleting the file later can leave the branch behind if it's also packed (see below). The proper tool is the plumbing command **`git update-ref`**:
+
+```console run
+$ git update-ref -m "by hand: move to main" refs/heads/by-hand main
+$ git branch -v
+  by-hand e69d50d Add goals
+  ideas   a276bf6 Add tea
+* main    e69d50d [ahead 1] Add goals
+$ git update-ref refs/heads/by-hand v0.1 HEAD~2
+fatal: update_ref failed for ref 'refs/heads/by-hand': cannot lock ref 'refs/heads/by-hand': is at e69d50d2f170c1f4c0a7185a28098fc98846aca1 but expected e8b68bef16e32e14b57b5956f49934e8fc858749
+$ git update-ref -m "by hand: back to v0.1" refs/heads/by-hand v0.1 main
+$ git reflog by-hand
+e8b68be by-hand@{0}: by hand: back to v0.1
+e69d50d by-hand@{1}: by hand: move to main
+$ git update-ref -d refs/heads/by-hand
+$ git branch
+  ideas
+* main
+```
+
+`git update-ref REF NEWVALUE` points a ref at a commit. Three things make it better than `echo`:
+
+- **A safety check.** Give an optional third argument, the value you expect the ref to have now, and Git refuses to move it if it has changed. Above, the ref was at `main`, not at `HEAD~2`, so the update failed. Scripts use this to avoid overwriting someone else's update, just like `push --force-with-lease` (line 3, station 4).
+- **A reflog line.** `-m` gives the reason that `git reflog` shows. The `echo` that created the branch left no reflog line at all.
+- **Locking.** Git writes `by-hand.lock`, then renames it over the real file, so a reader never sees half a ref.
+
+`git update-ref -d REF` deletes a ref. Since `NEWVALUE` can be any revision (`main`, `v0.1`, `HEAD~2`, an id), it's what `git branch`, `git reset` and `git commit` use underneath. Note one thing it does *not* do: it never touches HEAD, the index or your files. Moving the branch you're on with `update-ref` is like `git reset --soft`.
+
+<Callout kind="tip" title="Listing refs in scripts: for-each-ref">
+<code>git for-each-ref</code> lists refs with any fields you choose, sorted and filtered, for example <code>git for-each-ref --sort=-committerdate refs/heads</code> for branches newest first. Prefer it to reading <code>.git/refs</code> yourself, for the reason in the next section.
+</Callout>
+
+## packed-refs: many refs in one file
+
+A big project can have tens of thousands of tags and remote branches. One file each would be slow to read and wasteful on disk, so Git can **pack** refs into a single file, `.git/packed-refs`. `git gc` does it for you (line 6, station 3); `git pack-refs --all` does it now:
+
+```console run
+$ git pack-refs --all
+$ find .git/refs -type f
+.git/refs/remotes/origin/HEAD
+$ head -1 .git/packed-refs | cut -c3-
+pack-refs with: peeled fully-peeled sorted
+$ tail -n +2 .git/packed-refs
+a276bf6432bfe83931d6382556f14b978aa08513 refs/heads/ideas
+e69d50d2f170c1f4c0a7185a28098fc98846aca1 refs/heads/main
+a276bf6432bfe83931d6382556f14b978aa08513 refs/remotes/origin/main
+e8b68bef16e32e14b57b5956f49934e8fc858749 refs/tags/v0.1
+9d8bb466978b5efd56aac8b98135ba22a7b554fa refs/tags/v1.0
+^a276bf6432bfe83931d6382556f14b978aa08513
+$ git show-ref
+a276bf6432bfe83931d6382556f14b978aa08513 refs/heads/ideas
+e69d50d2f170c1f4c0a7185a28098fc98846aca1 refs/heads/main
+a276bf6432bfe83931d6382556f14b978aa08513 refs/remotes/origin/HEAD
+a276bf6432bfe83931d6382556f14b978aa08513 refs/remotes/origin/main
+e8b68bef16e32e14b57b5956f49934e8fc858749 refs/tags/v0.1
+9d8bb466978b5efd56aac8b98135ba22a7b554fa refs/tags/v1.0
+```
+
+The loose ref files are gone (only the symbolic ref `origin/HEAD` stays loose: symbolic refs are never packed). The first line of `packed-refs` is a header comment (`head` printed it above without its leading `# `) saying how the file was written: `sorted` means the lines are in order, so Git can search it quickly. After it comes one ref per line, id then full name. A line starting with `^` is the peeled commit of the annotated tag above it, saved so Git needn't open the tag object. Every command still finds every ref, because Git always reads both places.
+
+Now Mitu commits:
+
+```console run
+$ echo "- milk" >> shopping.md
+$ git commit -qam "Add milk"
+$ find .git/refs -type f
+.git/refs/heads/main
+.git/refs/remotes/origin/HEAD
+$ grep main .git/packed-refs
+e69d50d2f170c1f4c0a7185a28098fc98846aca1 refs/heads/main
+a276bf6432bfe83931d6382556f14b978aa08513 refs/remotes/origin/main
+$ git rev-parse main
+687f912f735d189f6892f903426bd53eb449a070
+```
+
+Moving `main` wrote a fresh loose file, `refs/heads/main`, and left the old line in `packed-refs` alone. The rule: **a loose ref beats its packed line.** `packed-refs` now holds a stale id for `main` that nothing uses until the next pack. This is why `cat .git/refs/heads/NAME` is a bad way to read a branch in a script (the file may not exist; the ref may be packed) and `echo` a bad way to write one (deleting a ref has to remove its packed line too, which `git update-ref -d` and `git branch -d` do). `git rev-parse`, `git show-ref` and `git for-each-ref` always give the true answer.
+
+<Callout kind="note" title="reftable: a new way to store refs">
+Git 2.45 and later can store refs in a new binary format called <b>reftable</b> instead of loose files plus <code>packed-refs</code>. You choose it when you create a repository, with <code>git init --ref-format=reftable</code>. It's faster for huge numbers of refs and updates many refs at once safely. In a reftable repository there is no <code>refs/heads/main</code> file to <code>cat</code> at all, which is one more reason to read and write refs only through Git commands.
+</Callout>
+
+## The index, opened up
+
+The index (also called the staging area or the cache) is the file `.git/index`. It's binary, but its first four bytes are a signature you can read, and `git ls-files --stage` prints the rest:
+
+```console run
+$ head -c 4 .git/index; echo
+DIRC
+$ git ls-files --stage
+100644 325863902c56fe4ef5e1e5ce3df3d11a8ab7a6e6 0	README.md
+100644 049a15ae8661da315855eef7bc60df6521f31349 0	goals.md
+100644 1829bea858632dc6a22aec8183eeea3289f34520 0	shopping.md
+$ git rev-parse HEAD:shopping.md
+1829bea858632dc6a22aec8183eeea3289f34520
+```
+
+`DIRC` stands for "directory cache", the index's original name. Each line of `ls-files --stage` (or `-s`) is one entry:
+
+| Column | Example | Means |
+| --- | --- | --- |
+| Mode | `100644` | Normal file (`100755` executable, `120000` symlink, `160000` submodule) |
+| Blob id | `1829bea…` | The exact contents that will go into the next commit |
+| Stage | `0` | 0 normally; 1, 2 or 3 during a merge conflict (below) |
+| Path | `shopping.md` | The full path from the top of the repository |
+
+Two things surprise most people:
+
+- **The index is a full list, not a list of changes.** Right after a commit, it lists every tracked file, with the same blob ids as the commit's tree (compare `1829bea` with `HEAD:shopping.md`). "Nothing staged" doesn't mean the index is empty; it means the index equals HEAD. `git commit` simply turns the index into trees with `git write-tree` (line 6, station 1).
+- **`git add` stores the blob straight away.** Staging a file writes its contents into `.git/objects` and puts the new blob id in the index. The commit later only has to write trees and the commit object. That's why `git add` on a huge file is the slow step, not `git commit`.
+
+There's no folder entry in the index, only files with full paths; trees are made from the paths when you commit. That's another reason Git can't track an empty folder.
+
+Each entry also stores facts about the file on disk when it was last added or checked: its size, its modification and change times, and its inode number (`git ls-files --debug` prints them). These are a **cache**. They let Git skip reading files that haven't been touched since, which is why `git status` is fast even with a hundred thousand files.
+
+## How git status is computed
+
+`git status` makes three lists, from two comparisons and a search:
+
+1. **HEAD's tree against the index.** Paths whose blob ids differ are "Changes to be committed".
+2. **The index against the working tree.** Paths whose files differ from their index entry are "Changes not staged for commit". Thanks to the cache, Git only hashes a file when its size or times have changed.
+3. **Files in the working tree that aren't in the index** (and aren't ignored) are "Untracked files".
+
+<Fig name="k2-status" caption="git status compares three versions of every path. The first letter of <code>git status -s</code> is HEAD against the index, the second is the index against the working tree. <code>shopping.md</code> differs in both places, so it shows <code>MM</code>." />
+
+Mitu stages one change to the shopping list, then makes another without staging it, edits `goals.md`, and starts a new file:
+
+```console run
+$ echo "- sugar" >> shopping.md
+$ git add shopping.md
+$ echo "- biscuits" >> shopping.md
+$ echo "Read a book" >> goals.md
+$ echo "draft" > ideas.md
+$ git status -s
+ M goals.md
+MM shopping.md
+?? ideas.md
+```
+
+Now look at the three versions of `shopping.md`, one from each place:
+
+```console run
+$ git rev-parse HEAD:shopping.md
+1829bea858632dc6a22aec8183eeea3289f34520
+$ git ls-files --stage shopping.md
+100644 8f8c053f3e34d96c9f0336704bb9e369d934e226 0	shopping.md
+$ git hash-object shopping.md
+7c2bd08dfdb3939c98944d3e222ce55324407403
+```
+
+Three different ids, so both letters are `M`. `goals.md` is the same in HEAD and the index (first letter blank) but different on disk (second letter `M`). `ideas.md` isn't in the index at all, so it's `??`. The plumbing commands that do each comparison show exactly this:
+
+```console run
+$ git diff-index --cached --name-status HEAD
+M	shopping.md
+$ git diff-files --name-status
+M	goals.md
+M	shopping.md
+$ git ls-files --others --exclude-standard
+ideas.md
+```
+
+`git diff-index --cached HEAD` compares HEAD's tree with the index; `git diff-files` compares the index with the working tree; `git ls-files --others --exclude-standard` lists untracked files, skipping ignored ones. The porcelain versions are `git diff --cached` (or `--staged`) and plain `git diff`. Now every message from `git status` and every undo command makes sense:
+
+| You want to | Change | Command |
+| --- | --- | --- |
+| Stage a change | index := working tree | `git add FILE` |
+| Unstage | index := HEAD | `git restore --staged FILE` |
+| Throw away unstaged edits | working tree := index | `git restore FILE` |
+| Throw away everything | index and working tree := HEAD | `git reset --hard` |
+
+Mitu tidies up before the next part:
+
+```console run
+$ git reset -q --hard
+$ rm ideas.md
+$ git status -s
+```
+
+## Stage numbers: the index during a conflict
+
+Normally each path has one index entry, at stage 0. During a merge conflict, a conflicted path has up to three, one for each side of the three-way merge (line 6, station 4):
+
+| Stage | Holds the version from |
+| --- | --- |
+| 1 | the **base**: the merge base, the common ancestor |
+| 2 | **ours**: HEAD, the branch you're merging into |
+| 3 | **theirs**: the branch you're merging in (`MERGE_HEAD`) |
+
+Make a conflict and look:
+
+```console run
+$ git switch -q -c cheap
+$ sed -i 's/- tea/- green tea/' shopping.md
+$ git commit -qam "Green tea is cheaper"
+$ git switch -q main
+$ sed -i 's/- tea/- black tea/' shopping.md
+$ git commit -qam "Black tea"
+$ git merge cheap
+Auto-merging shopping.md
+CONFLICT (content): Merge conflict in shopping.md
+Automatic merge failed; fix conflicts and then commit the result.
+$ git ls-files --stage
+100644 325863902c56fe4ef5e1e5ce3df3d11a8ab7a6e6 0	README.md
+100644 049a15ae8661da315855eef7bc60df6521f31349 0	goals.md
+100644 1829bea858632dc6a22aec8183eeea3289f34520 1	shopping.md
+100644 363bf3e34dbd8864c379005ae1204d0bc1fd6240 2	shopping.md
+100644 9ef8796c433cc6961e0ce50960aa8269a8103146 3	shopping.md
+$ git ls-files -u
+100644 1829bea858632dc6a22aec8183eeea3289f34520 1	shopping.md
+100644 363bf3e34dbd8864c379005ae1204d0bc1fd6240 2	shopping.md
+100644 9ef8796c433cc6961e0ce50960aa8269a8103146 3	shopping.md
+```
+
+The file on disk has conflict markers, but the index keeps all three clean versions. `git ls-files -u` (unmerged) lists only the conflicted entries; it's how `git status` knows to say "both modified". Read any stage with `:N:path`:
+
+```console run
+$ git show :1:shopping.md
+- rice
+- lentils
+- tea
+- milk
+$ git show :2:shopping.md
+- rice
+- lentils
+- black tea
+- milk
+$ git show :3:shopping.md
+- rice
+- lentils
+- green tea
+- milk
+```
+
+This is what `git checkout --ours` and `--theirs` read from: stage 2 and stage 3. Mitu takes the cheaper tea. Adding the file replaces the three entries with one at stage 0, and that is exactly what "marking it resolved" means:
+
+```console run
+$ git checkout --theirs shopping.md
+Updated 1 path from the index
+$ git add shopping.md
+$ git ls-files --stage shopping.md
+100644 9ef8796c433cc6961e0ce50960aa8269a8103146 0	shopping.md
+$ git commit -q --no-edit
+$ git log --oneline -1
+099535d Merge branch 'cheap'
+```
+
+`git commit` refuses to run while any entry is above stage 0, because `git write-tree` can't make a tree from a path with three versions. With `:path` (no number), Git means stage 0, so `git show :shopping.md` shows the staged version of a file at any time.
+
+## Try it
+
+This playground models branches, tags, HEAD and the index. It has no `update-ref` or `symbolic-ref`, but `git branch NAME REV`, `git branch -f`, `git switch --detach` and `git rev-parse` do the same jobs, and `git status -s`, `git diff --staged` and `git diff` show the three-way comparison.
+
+<Lab title="Mitu's notes, with tags and a branch"
+  setup={['git init', 'echo "My notes" > README.md', 'git add README.md', 'git commit -m "Start notes"', 'echo "- rice" > shopping.md', 'echo "- lentils" >> shopping.md', 'git add shopping.md', 'git commit -m "Add shopping list"', 'git tag v0.1', 'echo "- tea" >> shopping.md', 'git commit -am "Add tea"', 'git tag -a v1.0 -m "Version 1.0"', 'git branch ideas', 'echo "Learn Git properly" > goals.md', 'git add goals.md', 'git commit -m "Add goals"']}
+  intro="Try: git rev-parse main, git rev-parse v0.1, git switch --detach v1.0, git switch main, then echo '- sugar' >> shopping.md and compare git status -s before and after git add." />
+
+## Challenges
+
+<Lab id="k2-1" title="Make and move branches without switching"
+  ask="Without leaving <b>main</b>: create a branch <b>old-list</b> at the commit <b>Add shopping list</b>, then move the existing branch <b>ideas</b> so it points where <b>main</b> points. (In real Git you could do both with <code>git update-ref</code>.)"
+  setup={['git init', 'echo "My notes" > README.md', 'git add README.md', 'git commit -m "Start notes"', 'echo "- rice" > shopping.md', 'echo "- lentils" >> shopping.md', 'git add shopping.md', 'git commit -m "Add shopping list"', 'git tag v0.1', 'echo "- tea" >> shopping.md', 'git commit -am "Add tea"', 'git tag -a v1.0 -m "Version 1.0"', 'git branch ideas', 'echo "Learn Git properly" > goals.md', 'git add goals.md', 'git commit -m "Add goals"']}
+  goal={[
+    ['A branch old-list exists', 'g.has("old-list")'],
+    ['old-list points at Add shopping list', 'g.msg("old-list") === "Add shopping list"'],
+    ['ideas points where main points', 'g.same("ideas", "main")'],
+    ['You are still on main, which still ends with Add goals', 'g.head() === "main" && g.msg("main") === "Add goals"'],
+  ]}
+  hint="git log --oneline shows which commit is Add shopping list (main~2). git branch NAME REV makes a branch anywhere; git branch -f NAME REV moves one that exists."
+  solution={['git log --oneline', 'git branch old-list main~2', 'git branch -f ideas main']} />
+
+<Lab id="k2-2" title="Detach HEAD at a tag"
+  ask="Put HEAD directly on the commit tagged <b>v0.1</b>, so that HEAD holds a commit id instead of a branch name. Don't create or move any branch."
+  setup={['git init', 'echo "My notes" > README.md', 'git add README.md', 'git commit -m "Start notes"', 'echo "- rice" > shopping.md', 'echo "- lentils" >> shopping.md', 'git add shopping.md', 'git commit -m "Add shopping list"', 'git tag v0.1', 'echo "- tea" >> shopping.md', 'git commit -am "Add tea"', 'git tag -a v1.0 -m "Version 1.0"', 'git branch ideas', 'echo "Learn Git properly" > goals.md', 'git add goals.md', 'git commit -m "Add goals"']}
+  goal={[
+    ['HEAD is detached', 'g.detached()'],
+    ['HEAD is at the commit tagged v0.1', 'g.same("HEAD", "v0.1")'],
+    ['main and ideas have not moved', 'g.msg("main") === "Add goals" && g.msg("ideas") === "Add tea"'],
+    ['Only the branches main and ideas exist', 'g.branches().join(",") === "ideas,main"'],
+  ]}
+  hint="git switch refuses to put you on a tag unless you say you mean it: git switch --detach v0.1 (or git checkout v0.1)."
+  solution={['git switch --detach v0.1', 'git rev-parse HEAD']} />
+
+<Lab id="k2-3" title="Make HEAD, the index and the file all differ"
+  ask="Make <code>shopping.md</code> show as <code>MM</code> in <code>git status -s</code>: stage a new last line <b>- sugar</b>, then add <b>- biscuits</b> after it in the file without staging that. Don't commit."
+  setup={['git init', 'echo "My notes" > README.md', 'git add README.md', 'git commit -m "Start notes"', 'echo "- rice" > shopping.md', 'echo "- lentils" >> shopping.md', 'git add shopping.md', 'git commit -m "Add shopping list"', 'echo "- tea" >> shopping.md', 'git commit -am "Add tea"']}
+  goal={[
+    ['HEAD still has the list ending in tea', 'g.file("shopping.md", "HEAD") === "- rice\\n- lentils\\n- tea" && g.msg("main") === "Add tea"'],
+    ['The index has sugar but not biscuits', 'g.staged("shopping.md") === "- rice\\n- lentils\\n- tea\\n- sugar"'],
+    ['The file has sugar and then biscuits', 'g.file("shopping.md") === "- rice\\n- lentils\\n- tea\\n- sugar\\n- biscuits"'],
+  ]}
+  hint="echo '- sugar' >> shopping.md, then git add shopping.md. Then echo '- biscuits' >> shopping.md and stop. Check with git status -s, git diff --staged and git diff."
+  solution={['echo "- sugar" >> shopping.md', 'git add shopping.md', 'echo "- biscuits" >> shopping.md', 'git status -s']} />
+
+## When things go wrong
+
+- **`fatal: ref HEAD is not a symbolic ref`.** You're in detached HEAD; there's no branch to name. `git switch -` or `git switch main` puts you back on one, and `git switch -c NAME` keeps where you are as a new branch.
+- **`cannot lock ref '...': ... .lock: File exists`.** Another Git command is running, or one crashed and left its lock file behind. Wait and try again. If no Git is running (check your editor and other terminals), delete that one `.lock` file. Never delete lock files while Git is working.
+- **`cannot lock ref 'refs/heads/a/b': 'refs/heads/a' exists`.** A branch can't be both a file and a folder: if `a` exists, `a/b` can't, and the other way round. Rename one. After a teammate deletes such a branch on GitHub, `git fetch --prune` clears your old remote-tracking ref so the new name fits.
+- **A branch you made with `echo` "comes back" after you delete it.** You deleted the loose file, but an old line in `packed-refs` still names it. Use `git branch -d` or `git update-ref -d`, which remove both.
+- **`warning: refname 'v1.0' is ambiguous`.** A branch and a tag share a name. Rename the branch (`git branch -m v1.0 release-1.0`) or use full names like `refs/heads/v1.0`.
+- **`fatal: index file corrupt` or `bad signature 0x00000000`.** The index was damaged (a crash, a full disk, a sync tool). Your commits are safe in `objects`. Move the index aside (`mv .git/index .git/index.bad`) and rebuild it from HEAD with `git reset`; your working files aren't touched, but anything you'd staged must be added again.
+
+## Quiz
+
+<Quiz q={[
+  {q: 'What does the file .git/refs/heads/main contain?', o: ['A list of every commit on main', 'The id of the commit main points at', 'The name of the current branch', 'A compressed tree object'], a: 1, w: 'A branch is a tiny file holding one object id (or a line in packed-refs). Commits on the branch are found by following parents from that id.'},
+  {q: 'You are in detached HEAD. What is in .git/HEAD?', o: ['ref: refs/heads/main', 'Nothing: the file is deleted', 'The word detached', 'A commit id'], a: 3, w: 'Normally HEAD is a symbolic ref (ref: refs/heads/NAME). Detached means it holds a bare commit id, so new commits move HEAD only.'},
+  {q: 'Why use git update-ref instead of writing an id into a ref file with echo?', o: ['It locks the ref, writes a reflog entry, handles packed refs, and can check the old value first', 'echo cannot write 40 characters', 'update-ref also updates the index and working tree', 'update-ref pushes the change to GitHub'], a: 0, w: 'update-ref is the safe way to move a ref. It never touches HEAD, the index or the working tree, and it never talks to a remote.'},
+  {q: 'git status -s prints MM shopping.md. What does that mean?', o: ['The file has a merge conflict', 'The file was modified twice in the last commit', 'HEAD, the index and the working tree each have a different version', 'The file was moved and modified'], a: 2, w: 'The first letter compares HEAD with the index (staged change), the second compares the index with the working tree (unstaged change). M in both means three different versions.'},
+  {q: 'During a merge conflict, git ls-files --stage shows a file at stages 1, 2 and 3. Which stage is the version from the branch you are merging in?', o: ['Stage 1', 'Stage 2', 'Stage 3', 'Stage 0'], a: 2, w: 'Stage 1 is the merge base, stage 2 is ours (HEAD), stage 3 is theirs. git add collapses them into one stage 0 entry, which marks the file resolved.'},
+]} />
+
+## Exercises
+
+<details>
+<summary>1. Read a branch without git branch</summary>
+
+In any repository, find the id that `main` points at in three different ways, and explain why one of them sometimes fails.
+
+Answer:
+
+```console
+$ git rev-parse main
+$ git show-ref refs/heads/main
+$ cat .git/refs/heads/main
+```
+
+The first two always work. The third fails with `No such file or directory` when `main` is packed into `.git/packed-refs` (after `git gc` or `git pack-refs`), or in a repository that uses the reftable format. Then the id is a line in `packed-refs`, and the first two commands find it there.
+</details>
+
+<details>
+<summary>2. Undo a branch move with the reflog</summary>
+
+You ran `git update-ref -m "oops" refs/heads/ideas main` and moved `ideas` to the wrong place. How do you put it back where it was, safely, using only plumbing?
+
+Answer: the reflog of `ideas` remembers the old position as `ideas@{1}`. Move it back, checking that it's still where the mistake put it:
+
+```console
+$ git reflog ideas
+$ git update-ref -m "undo oops" refs/heads/ideas ideas@{1} main
+```
+
+The third argument (`main`) makes Git refuse if `ideas` has moved again in the meantime. `git branch -f ideas ideas@{1}` does the same with porcelain, without the check.
+</details>
+
+<details>
+<summary>3. Predict git status from the ids</summary>
+
+For three files you're given: the blob id in HEAD, in the index and of the file on disk.
+
+- `a.txt`: `111`, `111`, `222`
+- `b.txt`: `333`, `444`, `444`
+- `c.txt`: not in HEAD, `555`, `555`
+
+What does `git status -s` print?
+
+Answer:
+
+```console
+ M a.txt
+M  b.txt
+A  c.txt
+```
+
+`a.txt` differs only between index and disk (unstaged). `b.txt` differs only between HEAD and index (staged). `c.txt` is in the index but not in HEAD, so it's a new file, staged (`A`). Had `c.txt` been on disk but not in the index, it would be `??`.
+</details>
+
+## Build: a branch created and moved by editing refs directly
+
+On your own computer, in a practice repository with at least four commits (make one with a few `git commit --allow-empty -m "..."` if you like):
+
+1. Look around: `cat .git/HEAD`, `ls .git/refs/heads`, `cat .git/refs/heads/main`. Check that `git rev-parse main` prints the same id.
+2. Create a branch by writing a ref: `git update-ref -m "made by hand" refs/heads/experiment HEAD~2`. Run `git branch -v` and `git log --oneline --all` to see it at the commit two below `main`.
+3. Move it forward one commit, with a safety check: `git update-ref -m "forward one" refs/heads/experiment HEAD~1 HEAD~2`. Then try the same command again; it should fail, because `experiment` is no longer at `HEAD~2`.
+4. Read its story: `git reflog experiment` shows your two messages.
+5. Point HEAD at it without touching your files: `git symbolic-ref HEAD refs/heads/experiment`, then `git status`. The "Changes to be committed" are the difference between `main` and `experiment`, because the index still holds `main`'s snapshot. Put HEAD back with `git symbolic-ref HEAD refs/heads/main` and check `git status` is clean again.
+6. Pack your refs: `git pack-refs --all`, then `ls .git/refs/heads` (empty) and `cat .git/packed-refs`. Make a commit and see `refs/heads/main` reappear as a loose file.
+7. Delete the branch properly: `git update-ref -d refs/heads/experiment`, and check that `grep experiment .git/packed-refs` finds nothing.
+
+| Command | What it does |
+| --- | --- |
+| `git rev-parse NAME` | Print the id a name points at (`^{}` peels tags) |
+| `git show-ref [-d]`, `git for-each-ref` | List refs from loose files and `packed-refs` |
+| `git symbolic-ref [--short] HEAD` | Read which branch HEAD names (fails when detached) |
+| `git symbolic-ref HEAD refs/heads/NAME` | Point HEAD at a branch without touching index or files |
+| `git update-ref [-m MSG] REF NEW [OLD]` | Create or move a ref safely, with a reflog line and optional check |
+| `git update-ref -d REF` | Delete a ref (loose and packed) |
+| `git pack-refs --all` | Pack loose refs into `.git/packed-refs` |
+| `git ls-files --stage` (`-s`), `-u` | Show the index: mode, blob id, stage, path (`-u`: conflicts only) |
+| `git show :N:PATH` | Show a file's index entry at stage N (`:PATH` for stage 0) |
+| `git diff-index --cached HEAD`, `git diff-files` | Plumbing for HEAD vs index, and index vs working tree |

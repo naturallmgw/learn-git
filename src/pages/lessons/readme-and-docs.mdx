@@ -1,0 +1,583 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "READMEs, Markdown and your repository's front door"
+line: w
+module: w6
+meta: "about 45 minutes · real Git sessions · 1 playground · 3 challenges · 5-question quiz · 3 exercises"
+lede: "The first thing anyone sees in your repository is its README. Learn GitHub-flavoured Markdown properly, write a README that answers a visitor's questions in the first screen, add badges, a contributing guide, a code of conduct and the right licence, make a profile README, and know when docs belong in a docs folder, a wiki or a website."
+---
+import Fig from '../../components/Fig.astro';
+import Lab from '../../components/Lab.astro';
+import Quiz from '../../components/Quiz.astro';
+import Callout from '../../components/Callout.astro';
+
+## The picture
+
+<Fig name="w6-frontdoor" caption="A repository's page on GitHub. Under the file list, GitHub shows <code>README.md</code> rendered from Markdown. The <b>About</b> box reads your files too: it names the licence it found in <code>LICENSE</code> and links the code of conduct and contributing guide." />
+
+Three ideas carry this lesson:
+
+1. **A README is the front door.** Most visitors read only its first screen. It should say what the project is, whether it's for them, and how to start, before anything else.
+2. **Markdown is plain text with a few marks.** `#` for headings, `-` for lists, backticks for code. GitHub adds its own extras (tables, task lists, alerts, mentions) and renders `.md` files, issues, pull requests and comments with them.
+3. **A few standard files make a project welcoming and legal.** `LICENSE` says what others may do with your code, `CONTRIBUTING.md` says how to help, `CODE_OF_CONDUCT.md` says how people treat each other. GitHub knows these names and shows them in the right places.
+
+## Markdown in five minutes
+
+**Markdown** is a way of writing formatted text with ordinary characters, so the file stays readable as plain text and looks good when rendered. GitHub uses its own version, **GitHub-flavoured Markdown** (GFM), everywhere: in `.md` files, issues, pull requests, comments and Discussions.
+
+### Headings, paragraphs and emphasis
+
+````markdown
+# Timetable
+## Quick start
+### On Windows
+
+A paragraph is lines of text. A blank line starts a new paragraph.
+
+*italic* or _italic_, **bold**, ~~struck through~~, and `code`.
+A backslash shows a mark as itself: \*not italic\*.
+````
+
+One `#` is the page title (use one per file), `##` a section, `###` a smaller section, and so on down to `######`. GitHub gives every heading an anchor, so you can link to a section: `[see Usage](#usage)` (lower case, spaces become `-`). For any Markdown file with headings, GitHub shows an outline button at the top of the rendered file that lists them, a table of contents for free.
+
+### Lists and task lists
+
+````markdown
+- A bullet (also * or +)
+- Another
+  - Indented two spaces: a sub-item
+
+1. Numbered
+2. Lists
+3. Count themselves
+
+- [x] Week view
+- [ ] Exam dates
+- [ ] Dark mode
+````
+
+The last list is a **task list**. In an issue or pull request description, GitHub draws real checkboxes that people with write access can tick, and the issue list shows progress such as "1 of 3 tasks". In a `.md` file the boxes are drawn but can't be ticked.
+
+### Links and images
+
+````markdown
+[GitHub's Markdown guide](https://docs.github.com/get-started/writing-on-github)
+[How to contribute](CONTRIBUTING.md)
+[Usage](#usage)
+
+![The week view on a phone](docs/week-view.png)
+<img src="docs/logo.png" alt="Timetable logo" width="120">
+````
+
+The first link goes to a web page, the second to a file in the same repository, and the third to a heading on the same page. An **image** is a link with `!` in front; the `<img>` HTML tag works too when you need to set a size. The text in square brackets is the **alt text**: what a screen reader says, and what shows if the image is missing. Write what the picture shows, not "image".
+
+Use **relative links** (`docs/week-view.png`, not a full `https://github.com/...` address) for files in your repository. They keep working on every branch, in forks and in clones. You can upload an image by dragging it into an issue or comment box; for a README, commit the image (in `docs/` or `images/`) and link to it.
+
+### Code
+
+````markdown
+Inline: run `git status` before you commit.
+
+```bash
+git clone https://github.com/mitu/timetable.git
+cd timetable
+```
+
+```diff
+- return list[0].name;
++ if (list.length === 0) return null;
+```
+````
+
+A **code block** is fenced with three backticks. The word after the opening fence names the language for colouring: `bash`, `python`, `js`, `json`, `yaml`, `diff` and hundreds more. (To show a fence inside a fence, as this page does, use four backticks for the outer one.)
+
+### Tables
+
+````markdown
+| Day     | Subject | Room |
+| ------- | :------ | ---: |
+| Monday  | Maths   |    4 |
+| Tuesday | Bangla  |   12 |
+````
+
+The second row separates the header. Colons set alignment: `:---` left, `:---:` centred, `---:` right. The pipes don't have to line up, but it's kinder to the next reader if they do.
+
+### Alerts, quotes and collapsed sections
+
+````markdown
+> A plain quote starts with >.
+
+> [!NOTE]
+> Useful things a skimming reader should still see.
+
+> [!TIP]
+> Helpful advice for doing things better.
+
+> [!IMPORTANT]
+> Key information needed to succeed.
+
+> [!WARNING]
+> Urgent information that needs attention right away.
+
+> [!CAUTION]
+> The risks or bad results of an action.
+
+<details>
+<summary>Building on Windows</summary>
+
+Long instructions that most readers don't need.
+
+</details>
+````
+
+**Alerts** are quotes whose first line is one of those five words in `[! ]`. GitHub draws each with its own colour and icon. Use them sparingly: one or two on a page stand out; ten are noise. `<details>` is plain HTML that GitHub allows, and folds long sections away (leave a blank line after `<summary>`).
+
+### Mentions, references and emoji
+
+| You write | GitHub shows |
+| --- | --- |
+| `@sam` | A link to Sam's profile; in issues and PRs Sam is notified |
+| `@school-apps/designers` | A team mention in an organisation |
+| `#12` or `mitu/timetable#12` | A link to issue or pull request 12, with its title on hover |
+| A commit id such as `2c7b6de` | A link to that commit |
+| `:tada:` `:bug:` `:rocket:` | 🎉 🐛 🚀 (emoji shortcodes; type `:` in a comment box for a list) |
+
+Mentions and references work best in issues, pull requests and comments (station 7·5). In a `.md` file they become links, but nobody is notified.
+
+<Callout kind="gh" title="More GitHub extras">
+GitHub also renders footnotes (<code>text[^1]</code> and a line <code>[^1]: the note</code>), maths between dollar signs, and diagrams in a code block whose language is <code>mermaid</code>. Any Markdown file can be previewed before you commit: on github.com, edit it and press <b>Preview</b>; in VS Code, open the preview beside the editor.
+</Callout>
+
+## A README people read
+
+When someone opens your repository, GitHub shows `README.md` under the file list (it also accepts `README`, `README.txt` and other names, and looks in the `.github` folder, the top folder and `docs/`, in that order). The visitor has questions, and the README should answer them in order:
+
+| The visitor asks | The README answers with |
+| --- | --- |
+| What is this? | The name and **one sentence** that says what it does and for whom |
+| Does it work? Is it alive? | Badges: tests passing, latest version |
+| What does it look like? | A screenshot or short GIF |
+| Is it for me? | A short feature list, or what it does *not* do |
+| How do I start? | **Quick start**: the fewest commands to see it working |
+| How do I use it properly? | Usage, with real examples |
+| Can I help? Can I use it? | Contributing and licence, linked to their files |
+
+Here's the README Mitu writes for the team's timetable app. It's long enough to be useful and short enough to read in a minute:
+
+````markdown
+# Timetable
+
+A small web app that shows your school week at a glance, with rooms and exam dates.
+
+[![Tests](https://github.com/mitu/timetable/actions/workflows/test.yml/badge.svg)](https://github.com/mitu/timetable/actions/workflows/test.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+
+![The week view on a phone, with Monday's classes and a red exam date](docs/week-view.png)
+
+## Features
+
+- Week and day views
+- Rooms and teachers for every class
+- Exam dates highlighted in red
+
+## Quick start
+
+```bash
+git clone https://github.com/mitu/timetable.git
+cd timetable
+python3 -m http.server 8000
+```
+
+Then open http://localhost:8000 in your browser.
+
+## Usage
+
+Add your classes to `data/week.json`, one line per class:
+
+```json
+{ "day": "Monday", "subject": "Maths", "room": "4" }
+```
+
+> [!NOTE]
+> The app saves nothing online. Your timetable stays in your browser.
+
+## Contributing
+
+Bug reports and ideas are welcome: open an [issue](https://github.com/mitu/timetable/issues).
+Read [CONTRIBUTING.md](CONTRIBUTING.md) before you send a pull request.
+
+## License
+
+[MIT](LICENSE) © 2026 Mitu Akter
+````
+
+Habits that make a README work:
+
+- **Lead with the one sentence.** "A small web app that shows your school week" beats "This repository contains the source code for the project".
+- **Make Quick start copy-pasteable.** Every command in a code block, in order, tested on a fresh clone. If a step needs something installed first, say so above it.
+- **Show, don't describe.** One screenshot says more than a paragraph about the interface.
+- **Keep it current.** A README that describes last year's commands is worse than a short one. Update it in the same pull request that changes the behaviour.
+- **Move long material out.** Detailed guides go in `docs/` and the README links to them.
+
+Mitu's `timetable` repository only has a one-line README so far. They write the new one, and the screenshot it shows, on a branch:
+
+```console run setup=w6-timetable
+$ git clone https://github.com/mitu/timetable.git
+Cloning into 'timetable'...
+done.
+$ cd timetable
+$ cat README.md
+# timetable
+$ git switch -c docs
+Switched to a new branch 'docs'
+```
+
+With the README above saved as `README.md` and the screenshot as `docs/week-view.png`:
+
+```console run before=w6-readme
+$ git status -s
+ M README.md
+?? docs/
+$ git add README.md docs/week-view.png
+$ git commit -m "Write a README people can use"
+[docs 6194c2e] Write a README people can use
+ 2 files changed, 47 insertions(+), 1 deletion(-)
+ create mode 100644 docs/week-view.png
+```
+
+## Badges
+
+A **badge** is a small image in a README that shows a fact at a glance: tests passing, the latest version, the licence, downloads. It's just a Markdown image, usually wrapped in a link:
+
+```markdown
+[![Tests](https://github.com/mitu/timetable/actions/workflows/test.yml/badge.svg)](https://github.com/mitu/timetable/actions/workflows/test.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+```
+
+- **GitHub Actions badges** show whether a workflow's latest run passed. Every workflow has one at `https://github.com/OWNER/REPO/actions/workflows/FILE.yml/badge.svg`. On a workflow's page in the **Actions** tab, the **⋯** menu has **Create status badge**, which writes the Markdown for you (line 8 builds workflows).
+- **Shields.io** makes badges for almost anything. A static badge is `https://img.shields.io/badge/LABEL-MESSAGE-COLOUR`; dynamic ones read live numbers such as the latest release or open issues.
+
+Two or three honest badges help. A row of fifteen pushes the description off the first screen, and a badge for a check that always fails tells visitors the project is neglected.
+
+## The licence: what others may do with your code
+
+Code on GitHub with **no licence** is not free to use. Copyright law gives the author every right by default, so others may look at it (and, under GitHub's terms, view and fork it on GitHub) but may not legally copy it into their own projects. If you want people to use your code, add a licence. It's a file called `LICENSE` (or `LICENSE.md`, `COPYING`) in the top folder.
+
+<Fig name="w6-licences" caption="What three common licences let people do, and what they ask in return. All three let anyone use, change and share the code. Apache-2.0 adds patent terms and asks for changed files to be marked; GPL-3.0 adds copyleft: if you give out a changed version, you must share its source under the GPL too." />
+
+| Licence | In plain words | Good for |
+| --- | --- | --- |
+| **MIT** | Do almost anything with this, including in paid, closed products. Just keep this notice. No warranty. | Small libraries, tools, learning projects: when you want the most people to use it |
+| **Apache-2.0** | Like MIT, plus: contributors grant you a licence to any of their patents the code uses; mark files you change; keep a `NOTICE` file if there is one. | Bigger projects and companies that care about patents |
+| **GPL-3.0** | Use and change it freely, but if you **distribute** a changed version (or a program built on it), you must share its source code under GPL-3.0 too. | When you want every improved version to stay open ("copyleft") |
+
+If you're not sure, **choosealicense.com** (made by GitHub) walks you through the choice in plain words and shows each licence's rules. For text, images or music rather than code, Creative Commons licences such as CC BY 4.0 fit better.
+
+### Adding one
+
+- **When you create a repository**, the **Add license** menu puts a `LICENSE` file in the first commit.
+- **Later on GitHub:** **Add file > Create new file**, type the name `LICENSE`, and a **Choose a license template** button appears. Pick one, fill in the year and your name, and commit.
+- **On your computer:** paste the licence text into a file. This is the MIT licence, with Mitu's name and year:
+
+```text
+MIT License
+
+Copyright (c) 2026 Mitu Akter
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+Saved as `LICENSE`, it's committed like anything else:
+
+```console run before=w6-license
+$ head -3 LICENSE
+MIT License
+
+Copyright (c) 2026 Mitu Akter
+$ git add LICENSE
+$ git commit -m "Add the MIT licence"
+[docs 2e39eed] Add the MIT licence
+ 1 file changed, 21 insertions(+)
+ create mode 100644 LICENSE
+```
+
+GitHub recognises standard licence texts and shows the licence's name in the **About** box and at the top of the file, with a summary of its permissions, limitations and conditions. If you change the wording, GitHub may no longer recognise it, so only change the year and the name.
+
+<Callout kind="warn" title="Licences are legal documents">
+This lesson explains licences so you can choose sensibly; it isn't legal advice. Don't write your own licence or mix rules from several. If your project is for a company or school, ask whoever looks after such things there. And remember the code you copy in from elsewhere has its own licence, which you must follow.
+</Callout>
+
+## CONTRIBUTING.md: how to help
+
+A contributing guide tells people how to get a change accepted, so they don't waste an afternoon on a pull request you can't merge. GitHub links it in the **About** box, and shows a link to it when someone opens an issue or pull request. Put it in the top folder, `docs/` or `.github/`.
+
+Answer what a first-time contributor needs: how to report a bug, how to set up the project, how to make a change (branch names, commit messages, tests), and what happens after they open a pull request. Mitu writes it straight from the terminal:
+
+```console run
+$ cat > CONTRIBUTING.md <<'EOF'
+# Contributing to Timetable
+
+Thanks for helping! Here's how to get a change in.
+
+## Reporting a bug
+Search the issues first. If it's new, open one with the Bug report form.
+
+## Making a change
+1. Fork the repository and clone your fork.
+2. Make a branch from main, named after the issue: `git switch -c 12-short-name`.
+3. Keep each pull request to one change. Write commit messages that say what they do.
+4. Open a pull request, fill in the template, and link the issue with `Closes #12`.
+5. Someone from the team reviews it within a week. Push fixes to the same branch.
+
+## Code of conduct
+By taking part you agree to follow our [Code of Conduct](CODE_OF_CONDUCT.md).
+EOF
+$ git add CONTRIBUTING.md
+$ git commit -m "Explain how to contribute"
+[docs 4bfc132] Explain how to contribute
+ 1 file changed, 16 insertions(+)
+ create mode 100644 CONTRIBUTING.md
+```
+
+## CODE_OF_CONDUCT.md: how people treat each other
+
+A **code of conduct** sets out what behaviour is expected in the project's issues, pull requests and chats, what isn't acceptable (harassment, insults, personal attacks), and **who to contact** if something goes wrong. It tells newcomers the project is a safe place, and gives maintainers something to point to when they have to act.
+
+Don't write one from scratch. The **Contributor Covenant** is the one most projects use. On GitHub: **Add file > Create new file**, name it `CODE_OF_CONDUCT.md`, and press **Choose a code of conduct template** to pick it. Fill in a real contact (an email address someone reads), then commit. A code of conduct with no working contact, or that nobody enforces, does more harm than none.
+
+<Callout kind="gh" title="Community standards">
+For public repositories, <b>Insights > Community standards</b> is a checklist of the files GitHub looks for: description, README, code of conduct, contributing guide, licence, security policy, issue templates and a pull request template, with buttons to add missing ones. A <code>SECURITY.md</code> tells people how to report a security problem privately (line 9 covers it).
+</Callout>
+
+Push the branch, open a pull request, and the team reviews the docs like code:
+
+```console run
+$ git push -u origin docs
+To https://github.com/mitu/timetable.git
+ * [new branch]      docs -> docs
+branch 'docs' set up to track 'origin/docs'.
+$ git log --oneline main..docs
+4bfc132 (HEAD -> docs, origin/docs) Explain how to contribute
+2e39eed Add the MIT licence
+6194c2e Write a README people can use
+```
+
+Three commits, one per file: easy to review, and easy to revert one if the team disagrees about it.
+
+<Callout kind="tip" title="Defaults for every repository">
+A public repository named <code>.github</code> in your account (or organisation) can hold default community files: <code>CODE_OF_CONDUCT.md</code>, <code>CONTRIBUTING.md</code>, <code>SECURITY.md</code>, issue templates and more. Any of your repositories without its own copy uses the default. Write the files once, use them everywhere.
+</Callout>
+
+## Your profile README
+
+Your GitHub profile page can show a README too. Make a **public repository with exactly the same name as your username**: for Mitu, `mitu/mitu`. GitHub notices the special name when you create it. Its `README.md` appears at the top of `github.com/mitu`.
+
+Mitu creates `mitu/mitu` on GitHub (empty: no README yet), then:
+
+```console run setup=w6-profile
+$ git clone https://github.com/mitu/mitu.git
+Cloning into 'mitu'...
+warning: You appear to have cloned an empty repository.
+done.
+$ cd mitu
+$ cat > README.md <<'EOF'
+### Hi, I'm Mitu 👋
+
+I'm learning web development and Git, and I build small tools for students.
+
+- 🔭 Working on [timetable](https://github.com/mitu/timetable), a school week planner
+- 🌱 Learning JavaScript and GitHub Actions
+- 💬 Ask me about Git, Bangla typing and cricket stats
+- 📫 Reach me at mitu@example.com
+EOF
+$ git add README.md
+$ git commit -m "Add profile README"
+[main (root-commit) 1885a39] Add profile README
+ 1 file changed, 8 insertions(+)
+ create mode 100644 README.md
+$ git push -u origin main
+To https://github.com/mitu/mitu.git
+ * [new branch]      main -> main
+branch 'main' set up to track 'origin/main'.
+```
+
+Git's warning about an empty repository is expected: there was nothing to clone yet, and the first push created `main` on GitHub.
+
+Keep a profile README short and true: who you are, what you're working on, and how to reach you. Pin your best repositories under it (**Customize your pins** on your profile) so visitors see your work, not just your words. An organisation's profile README lives in a public repository called `.github`, in `profile/README.md`.
+
+## Docs folders, wikis and websites
+
+A README can't hold everything. When the docs outgrow it, there are three places to put them:
+
+| Where | What it is | Good for |
+| --- | --- | --- |
+| **`docs/` folder** | Markdown files in the repository, linked from the README | Docs that change with the code: reviewed in the same pull requests, versioned with the same tags |
+| **Wiki** | The repository's **Wiki** tab: pages anyone with access can edit in the browser | Notes, how-tos and FAQs that change often and don't need review |
+| **A docs website** | The `docs/` folder (or a generator such as MkDocs or Docusaurus) published with **GitHub Pages** | Big projects whose users never open the repository |
+
+- A **`docs/` folder** is usually the best start. GitHub renders every `.md` file in it, relative links between them work, and the docs can't drift from the code because changes to both go through the same pull request.
+- A **wiki** is switched on in **Settings > General > Features > Wikis** (for private repositories it depends on your plan). You can let only collaborators edit it. Behind the scenes it's its own Git repository: `git clone https://github.com/mitu/timetable.wiki.git` gives you every page as a Markdown file. But wiki pages aren't reviewed and aren't tied to versions of the code, so they easily go stale.
+- **GitHub Pages** (station 8·4) turns a branch or a `docs/` folder into a website at `https://mitu.github.io/timetable/`, either directly or by building it with GitHub Actions.
+
+## Try it
+
+A pretend GitHub repository, `you/timetable`, has a one-line README. Write a better one with `echo` and `>>`, add a `LICENSE` and a `CONTRIBUTING.md`, commit and push. Use `cat README.md` to read what you've written.
+
+<Lab title="A repository whose front door needs work"
+  setup={['github create timetable --readme', 'github commit main "Add the app" index.html="<h1>Timetable</h1>"', 'git clone https://github.com/you/timetable.git', 'cd timetable']}
+  intro="You're in your clone. Try: echo 'A small web app that shows your school week.' >> README.md, echo '## Quick start' >> README.md, cat README.md, git commit -am 'Describe the app', git push." />
+
+## Challenges
+
+The playground can't render Markdown or show GitHub's About box, but it can check the files and how they got there.
+
+<Lab id="w6-1" title="A README with the right sections"
+  ask="The README in your clone of <code>you/timetable</code> is just a title. Add a one-line description and the headings <code>## Quick start</code> and <code>## License</code> (each on its own line, with anything you like under them). Commit and push to <code>main</code>."
+  setup={['github create timetable --readme', 'github commit main "Add the app" index.html="<h1>Timetable</h1>"', 'git clone https://github.com/you/timetable.git', 'cd timetable']}
+  goal={[
+    ['GitHub\'s README still starts with the title', '(g.ghFile("README.md", "main") || "").split("\\n")[0] === "# timetable"'],
+    ['It has a Quick start heading', '(g.ghFile("README.md", "main") || "").split("\\n").indexOf("## Quick start") > 0'],
+    ['It has a License heading', '(g.ghFile("README.md", "main") || "").split("\\n").indexOf("## License") > 0'],
+    ['It has at least four lines', '(g.ghFile("README.md", "main") || "").split("\\n").length >= 4'],
+    ['Your main matches GitHub\'s', 'g.pushed("main")'],
+  ]}
+  hint="echo 'A small web app that shows your school week.' >> README.md, then echo '## Quick start' >> README.md, echo 'Open index.html' >> README.md, echo '## License' >> README.md, echo 'MIT' >> README.md. Then git commit -am 'Write the README' and git push."
+  solution={['echo "A small web app that shows your school week." >> README.md', 'echo "## Quick start" >> README.md', 'echo "Open index.html in a browser." >> README.md', 'echo "## License" >> README.md', 'echo "MIT, see LICENSE" >> README.md', 'git commit -am "Write the README"', 'git push']} />
+
+<Lab id="w6-2" title="Licence and contributing guide, through a pull request"
+  ask="On a new branch <b>community-files</b>, add a <code>LICENSE</code> file whose first line is <code>MIT License</code> and a <code>CONTRIBUTING.md</code> (any text), in one or two commits. Push the branch, merge it with <b>Squash and merge</b> and delete it on GitHub (<code>github merge community-files --squash --delete</code>), then update your <code>main</code>."
+  setup={['github create timetable --readme', 'git clone https://github.com/you/timetable.git', 'cd timetable']}
+  goal={[
+    ['GitHub\'s LICENSE starts with MIT License', '(g.ghFile("LICENSE", "main") || "").split("\\n")[0] === "MIT License"'],
+    ['GitHub has a CONTRIBUTING.md', 'g.ghFile("CONTRIBUTING.md", "main") !== null'],
+    ['They arrived as one squashed commit', 'g.ghCount("main") === 2 && g.ghMerges("main") === 0'],
+    ['The branch is gone on GitHub', '!g.ghHas("community-files")'],
+    ['Your main matches GitHub\'s', 'g.pushed("main")'],
+  ]}
+  hint="git switch -c community-files, echo 'MIT License' > LICENSE, echo '# Contributing' > CONTRIBUTING.md, git add LICENSE CONTRIBUTING.md, git commit -m 'Add licence and contributing guide', git push -u origin community-files, github merge community-files --squash --delete, git switch main, git pull."
+  solution={['git switch -c community-files', 'echo "MIT License" > LICENSE', 'echo "Copyright (c) 2026 Mitu Akter" >> LICENSE', 'git add LICENSE', 'git commit -m "Add the MIT licence"', 'echo "# Contributing" > CONTRIBUTING.md', 'git add CONTRIBUTING.md', 'git commit -m "Explain how to contribute"', 'git push -u origin community-files', 'github merge community-files --squash --delete', 'git switch main', 'git pull']} />
+
+<Lab id="w6-3" title="Your profile README"
+  ask="In the playground your username is <b>you</b>, so your profile repository is <code>you/you</code>. It has just been created on GitHub, empty. Clone it, add a <code>README.md</code> whose first line is <code>### Hi, I'm Mitu</code>, commit, and push it to <code>main</code>."
+  setup={['github create you']}
+  goal={[
+    ['You cloned you/you', 'g.remote("origin") !== null'],
+    ['GitHub\'s README.md starts with the greeting', '(g.ghFile("README.md", "main") || "").split("\\n")[0] === "### Hi, I\'m Mitu"'],
+    ['Your main matches GitHub\'s', 'g.pushed("main")'],
+  ]}
+  hint="git clone https://github.com/you/you.git, cd you, then printf with the greeting into README.md (or echo with double quotes around text that has an apostrophe), git add README.md, git commit -m 'Add profile README', git push -u origin main."
+  solution={['git clone https://github.com/you/you.git', 'cd you', 'echo "### Hi, I\'m Mitu" > README.md', 'echo "I build small tools for students." >> README.md', 'git add README.md', 'git commit -m "Add profile README"', 'git push -u origin main']} />
+
+## Mistakes that keep people away
+
+- **A README that starts with installation details.** Say what the project *is* first. Nobody installs something they don't understand.
+- **Broken images and links.** Absolute links to `blob/main/...` break on other branches and forks, and images linked from someone else's site disappear. Use relative paths to files in the repository.
+- **No licence.** Without one, nobody may legally reuse your code, however public it is. If you want it used, add `LICENSE`.
+- **Markdown that doesn't render.** A heading needs a space after `#` (`## Usage`, not `##Usage`); a table needs its separator row; a list or code block often needs a blank line before it. Check **Preview** before committing.
+- **Docs that describe last year.** Make "update the README" part of the pull request that changes behaviour, and reviewers can check it.
+- **A code of conduct with no contact.** Fill in an address someone reads, and be ready to act on reports.
+- **A huge wall of badges or alerts.** They push the one important sentence off the screen.
+
+## Quiz
+
+<Quiz q={[
+  {q: 'You publish a repository with code but no LICENSE file. What may other people legally do?', o: ['Anything: public code is free', 'Use it in personal projects only', 'Look at it (and view and fork it on GitHub), but not reuse it in their own projects', 'Use it if they credit you'], a: 2, w: 'Without a licence, copyright keeps every right with the author. GitHub\'s terms let others view and fork on GitHub, but copying it into their own work needs a licence.'},
+  {q: 'Which licence requires people who distribute a changed version to share its source under the same licence?', o: ['MIT', 'Apache-2.0', 'Neither of the others; only Creative Commons does that', 'GPL-3.0'], a: 3, w: 'GPL-3.0 is copyleft. MIT and Apache-2.0 are permissive: changed versions can be closed.'},
+  {q: 'How do you get a README on your GitHub profile page as user mitu?', o: ['Make a public repository called mitu (so mitu/mitu) with a README.md', 'Add PROFILE.md to any repository', 'Settings > Profile > Bio, then switch on Markdown', 'Make a repository called profile'], a: 0, w: 'A public repository with the same name as your username is special: its README.md is shown on your profile.'},
+  {q: 'Which Markdown makes GitHub draw a highlighted Warning box with an icon?', o: ['!!! warning', '> [!WARNING] on the first line of a quote, then > lines with the text', '<warning>text</warning>', '**WARNING**: in bold'], a: 1, w: 'Alerts are quotes whose first line is [!NOTE], [!TIP], [!IMPORTANT], [!WARNING] or [!CAUTION].'},
+  {q: 'Why use a relative link like docs/week-view.png for an image in your README?', o: ['GitHub refuses absolute links', 'Relative links load faster', 'It keeps working on every branch, in forks and in clones', 'Only relative links show alt text'], a: 2, w: 'A relative path points at the file in whatever copy of the repository you are looking at, so it never points at the wrong branch or a deleted site.'},
+]} />
+
+## Exercises
+
+<details>
+<summary>1. Fix the Markdown</summary>
+
+This renders badly on GitHub. Find four problems and fix them.
+
+```markdown
+#Timetable
+A school planner.
+|Day|Room|
+|Monday|4|
+- [] Exam dates
+![](week.png)
+```
+
+Answer:
+
+```markdown
+# Timetable
+
+A school planner.
+
+| Day | Room |
+| --- | --- |
+| Monday | 4 |
+
+- [ ] Exam dates
+
+![The week view on a phone](docs/week.png)
+```
+
+A heading needs a space after `#`. A table needs its `| --- |` separator row (and a blank line before it). A task list box needs a space inside: `[ ]`. The image needs alt text (and the path should point to where the file really is). Blank lines between blocks keep each one separate.
+</details>
+
+<details>
+<summary>2. Choose a licence</summary>
+
+Which licence would you suggest, and why? (a) Rafi's small JavaScript date library: he wants as many people as possible to use it, in any project. (b) Nadia's school-management app: she wants anyone who sells an improved version to share their improvements. (c) A company's open source SDK whose lawyers worry about patents.
+
+Answer: (a) **MIT**: shortest and most permissive, so nobody hesitates to use it. (b) **GPL-3.0**: anyone who distributes a changed version must share its source under the GPL. (If people use it only as a website, without distributing it, the GPL doesn't make them share; the AGPL-3.0 closes that gap, and choosealicense.com explains it.) (c) **Apache-2.0**: permissive like MIT, with an explicit patent licence from contributors.
+</details>
+
+<details>
+<summary>3. Review a README's first screen</summary>
+
+A README begins: "## Installation", then twenty lines of setup for three operating systems, then "## About: This is my project for class." What would you change?
+
+Answer: Put the name and one-sentence description first (`# Name`, then what it does and for whom), add a screenshot, and replace the twenty setup lines with a short **Quick start** for the most common case. Move the per-system details into `docs/install.md` (or a `<details>` section) and link to it. Then add Contributing and License sections at the end.
+</details>
+
+## Build: a repository with a README, a licence and a contributing guide
+
+Use a repository of yours on GitHub (the notes or timetable repository from earlier lines, or a new one).
+
+1. **Update and branch:** `git switch main`, `git pull`, `git switch -c docs`.
+2. **README:** rewrite `README.md` with: title, one-sentence description, a screenshot in `docs/` (relative link), Features, Quick start (test it on a fresh clone), Usage, Contributing and License sections. Commit.
+3. **Badges:** add a licence badge from shields.io. If the repository has a GitHub Actions workflow, add its status badge (Actions > the workflow > **⋯** > **Create status badge**). Commit.
+4. **Licence:** pick one on choosealicense.com, paste it into `LICENSE` with your name and the year. Commit: `git commit -m "Add the MIT licence"`.
+5. **Contributing guide:** write `CONTRIBUTING.md` with how to report bugs, set up, make a change and what happens after a pull request. Commit.
+6. **Push and open a pull request:** `git push -u origin docs`, then open the pull request. Read the rendered files in the **Files changed** tab (the "rich diff" view shows Markdown rendered). Merge it.
+7. **Code of conduct on GitHub:** **Add file > Create new file**, name `CODE_OF_CONDUCT.md`, **Choose a code of conduct template**, Contributor Covenant, fill in your contact, commit to `main`. Then `git pull`.
+8. **About box:** press the gear next to **About** and add a description, a website (if any) and a few topics.
+9. **Check:** **Insights > Community standards** should tick README, licence, code of conduct and contributing.
+10. **Profile README (bonus):** create the public repository named after your username, add a short `README.md`, push, and look at your profile.
+
+| Command or file | What it's for |
+| --- | --- |
+| `README.md` | The front door: what, why, quick start, usage, contributing, licence |
+| `LICENSE` | What others may do with your code (MIT, Apache-2.0, GPL-3.0...) |
+| `CONTRIBUTING.md` | How to report bugs and get changes accepted |
+| `CODE_OF_CONDUCT.md` | Expected behaviour and who to contact |
+| `docs/` | Longer docs, reviewed and versioned with the code |
+| `OWNER/OWNER` repository | Your profile README |
+| `.github` repository | Default community files for all your repositories |
+| `git clone https://github.com/OWNER/REPO.wiki.git` | Edit a wiki's pages locally |
+| `> [!NOTE]`, `- [ ]`, `@name`, `#12`, `:tada:` | Alerts, task lists, mentions, references, emoji |

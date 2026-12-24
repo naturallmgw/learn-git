@@ -18,7 +18,8 @@ Meta words (after `run`):
     show=N          keep only the first N lines of each command's output, then a "..." line
 
 Lines starting with `$ ` are commands; a command ending in `\\` or opening a heredoc (<<'EOF')
-continues on the next lines. Lines starting with `# ` before a command are kept as comments.
+continues on the next lines. Lines starting with `# ` above the first command are kept as comments; further down, write
+a comment as `$ # text` (it runs as a shell comment and is shown as a comment).
 Everything else is output, and is replaced.
 
 Every lesson gets its own sandbox: a home folder for "Mitu Akter" (mitu@example.com) with
@@ -95,7 +96,9 @@ def parse_block(body):
                 while cmd[-1].endswith('\\') and i + 1 < len(lines):
                     i += 1; cmd.append(lines[i])
             items.append((comments, cmd)); comments = []
-        elif l.startswith('# ') or l == '#':
+        elif (l.startswith('# ') or l == '#') and not items:
+            # comment lines are only recognised above the first command; later in a block,
+            # write a comment as a command: `$ # like this` (shown as a comment)
             comments.append(l)
         i += 1
     return items

@@ -1,0 +1,598 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Submodules, subtrees, worktrees and sparse checkout"
+line: w
+module: w7
+meta: "about 55 minutes · real Git sessions · 1 playground · 3 challenges · 5-question quiz · 3 exercises"
+lede: "Sometimes one repository isn't the right shape: your project uses another repository's code, you need two branches open at once, or the repository is so big you only want one folder of it. Learn submodules and subtrees for projects inside projects, worktrees for several checkouts of one repository, and sparse checkout for huge monorepos."
+---
+import Fig from '../../components/Fig.astro';
+import Lab from '../../components/Lab.astro';
+import Quiz from '../../components/Quiz.astro';
+import Callout from '../../components/Callout.astro';
+
+## The picture
+
+<Fig name="w7-gitlink" caption="The timetable app uses Nadia's <code>ui-kit</code> as a submodule. Its tree doesn't hold ui-kit's files: it holds a <b>gitlink</b>, an entry of type <code>commit</code> with one commit id from the other repository. The file <code>.gitmodules</code> records where that repository lives. Nadia's later commits change nothing for the timetable until someone moves the pointer and commits." />
+
+Three ideas carry this lesson:
+
+1. **A submodule is a pinned pointer, not a copy.** The outer repository records *which commit* of the inner one to use. Everyone gets exactly that version, and updating it is a deliberate commit. A **subtree** does the opposite: it copies the other project's files into yours.
+2. **A worktree is a second folder for the same repository.** One `.git`, several checked-out branches side by side, so you can fix a bug on `main` without touching your half-done work.
+3. **Sparse checkout shows only the folders you need.** The repository's history is all there, but your working folder holds just the parts you work on, which keeps huge repositories fast.
+
+## Projects inside projects
+
+The timetable app wants to use `ui-kit`, a small library of buttons and cards that Nadia keeps in her own repository, `nadia/ui-kit`. The school's other apps use it too. How should the timetable get ui-kit's files?
+
+| Way | How it works | Good when | Watch out |
+| --- | --- | --- | --- |
+| **Package manager** (npm, pip, Cargo, NuGet...) | A file lists the library and its version; a tool downloads it | The library is published as a package. **Prefer this whenever it exists.** | Nothing Git-specific |
+| **Copy the files in** ("vendoring") | Paste them into `vendor/ui-kit` and commit | Small, rarely updated code | No record of where it came from or which version |
+| **Submodule** | A pointer to a commit in the other repository | You need an exact version of another Git repository, and may change it yourself | Everyone must learn a few extra commands |
+| **Subtree** | Git copies the other repository's files in, and can pull updates later | You want a plain copy that just works for everyone, with a way to update it | History and updates are less obvious |
+
+This lesson covers the last two. They're also how you handle things that aren't packages: a shared theme, a dataset, game assets, a website's design system.
+
+## Submodules
+
+### Add one
+
+`git submodule add URL PATH` clones the other repository into a folder and records it:
+
+```console run setup=w7-repos
+$ git clone https://github.com/mitu/timetable.git
+Cloning into 'timetable'...
+done.
+$ cd timetable
+$ git submodule add https://github.com/nadia/ui-kit.git vendor/ui-kit
+Cloning into '/home/mitu/timetable/vendor/ui-kit'...
+done.
+$ git status
+On branch main
+Your branch is up to date with 'origin/main'.
+
+Changes to be committed:
+  (use "git restore --staged <file>..." to unstage)
+	new file:   .gitmodules
+	new file:   vendor/ui-kit
+$ cat .gitmodules
+[submodule "vendor/ui-kit"]
+	path = vendor/ui-kit
+	url = https://github.com/nadia/ui-kit.git
+$ ls vendor/ui-kit
+README.md
+buttons.css
+cards.css
+```
+
+Two things are staged. `.gitmodules` is an ordinary text file that maps the folder to the repository's URL; it's committed, so everyone who clones gets it. And `vendor/ui-kit` itself, which looks like a folder full of files but is staged as **one entry**. Commit and look inside the tree:
+
+```console run
+$ git commit -m "Add ui-kit as a submodule"
+[main d4ae90d] Add ui-kit as a submodule
+ 2 files changed, 4 insertions(+)
+ create mode 100644 .gitmodules
+ create mode 160000 vendor/ui-kit
+$ git ls-tree HEAD vendor/ui-kit
+160000 commit a70b6224cc09a3cb3fbf2f81343bcb6c067a5f37	vendor/ui-kit
+$ git submodule status
+ a70b6224cc09a3cb3fbf2f81343bcb6c067a5f37 vendor/ui-kit (v1.0)
+$ git push
+To https://github.com/mitu/timetable.git
+   a6c1ac0..d4ae90d  main -> main
+```
+
+Mode `160000` and type `commit`: this tree entry is a **gitlink**. It holds only the id of a commit in ui-kit (the one tagged `v1.0`, ui-kit's newest when Mitu added it). None of ui-kit's files are stored in the timetable repository. Inside `vendor/ui-kit` there's a complete clone of ui-kit, with its own history; its Git data is kept in the timetable's `.git/modules/` folder.
+
+<Callout kind="gh" title="Submodules on GitHub">
+GitHub shows a submodule in the file list as a folder named like <code>ui-kit @ a70b622</code>. Clicking it opens ui-kit's repository <i>at that commit</i>. <b>Download ZIP</b> doesn't include submodule contents, and a GitHub Actions workflow only gets them if its checkout step asks: <code>actions/checkout</code> with <code>submodules: true</code> (or <code>recursive</code>). A submodule in a private repository needs credentials that can read it.
+</Callout>
+
+### Clone a repository that has submodules
+
+Sam clones the timetable the usual way:
+
+```console run
+$ cd ..
+$ git clone https://github.com/mitu/timetable.git sams-copy
+Cloning into 'sams-copy'...
+done.
+$ cd sams-copy
+$ ls vendor/ui-kit
+$ git submodule status
+-a70b6224cc09a3cb3fbf2f81343bcb6c067a5f37 vendor/ui-kit
+```
+
+The folder is there but **empty**. A plain clone doesn't fetch submodules, and the `-` in front of the status line means "not initialised yet". This catches everyone once: the app fails because ui-kit's files are missing. Fetch them:
+
+```console run
+$ git submodule update --init --recursive
+Submodule 'vendor/ui-kit' (https://github.com/nadia/ui-kit.git) registered for path 'vendor/ui-kit'
+Cloning into '/home/mitu/sams-copy/vendor/ui-kit'...
+done.
+Submodule path 'vendor/ui-kit': checked out 'a70b6224cc09a3cb3fbf2f81343bcb6c067a5f37'
+$ git submodule status
+ a70b6224cc09a3cb3fbf2f81343bcb6c067a5f37 vendor/ui-kit (v1.0)
+```
+
+`--init` copies the URLs from `.gitmodules` into the local configuration, `update` clones each submodule and checks out the commit the gitlink names, and `--recursive` does the same for submodules inside submodules. Or do it all at clone time:
+
+```console run
+$ cd ..
+$ git clone --recurse-submodules https://github.com/mitu/timetable.git third
+Cloning into 'third'...
+done.
+Submodule 'vendor/ui-kit' (https://github.com/nadia/ui-kit.git) registered for path 'vendor/ui-kit'
+Cloning into '/home/mitu/third/vendor/ui-kit'...
+done.
+Submodule path 'vendor/ui-kit': checked out 'a70b6224cc09a3cb3fbf2f81343bcb6c067a5f37'
+```
+
+Put `git clone --recurse-submodules` in your README's Quick start, so newcomers don't meet the empty folder.
+
+### Move the submodule to a newer commit
+
+Nadia adds dark mode and tags `v1.1`. Nothing changes in the timetable: its gitlink still says `v1.0`'s commit. That's the point of a pin. When Mitu wants the new version, they go into the submodule, check out the commit they want, and commit the new pointer in the outer repository:
+
+```console run before=w7-nadia-update
+$ cd timetable/vendor/ui-kit
+$ git fetch --tags
+From https://github.com/nadia/ui-kit
+   a70b622..269d845  main       -> origin/main
+ * [new tag]         v1.1       -> v1.1
+$ git switch --detach v1.1
+HEAD is now at 269d845 Wider buttons
+$ cd ../..
+$ git status
+On branch main
+Your branch is up to date with 'origin/main'.
+
+Changes not staged for commit:
+  (use "git add <file>..." to update what will be committed)
+  (use "git restore <file>..." to discard changes in working directory)
+	modified:   vendor/ui-kit (new commits)
+
+no changes added to commit (use "git add" and/or "git commit -a")
+$ git diff --submodule
+Submodule vendor/ui-kit a70b622..269d845:
+  > Wider buttons
+  > Add dark mode
+$ git add vendor/ui-kit
+$ git commit -m "Update ui-kit to v1.1"
+[main bbe1197] Update ui-kit to v1.1
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+$ git push
+To https://github.com/mitu/timetable.git
+   d4ae90d..bbe1197  main -> main
+```
+
+Inside `vendor/ui-kit` you're in ui-kit's own repository: `git fetch`, `git log`, `git switch` all act on ui-kit. Back in the top folder, the outer repository sees the submodule as **modified (new commits)**, and `git diff --submodule` lists the commits between the old and new pin. Committing it is a one-line change: the gitlink's id. Pin to a **tag** when the library has releases; that makes the update's meaning clear in review.
+
+### After a teammate updates the pointer
+
+Sam pulls Mitu's update:
+
+```console run
+$ cd sams-copy
+bash: line 15: cd: sams-copy: No such file or directory
+$ git pull
+Already up to date.
+$ git submodule status
+ 269d8456e277ddfaab9ecaaa6e4001f5e6101d2d vendor/ui-kit (v1.1)
+$ git submodule update
+$ git submodule status
+ 269d8456e277ddfaab9ecaaa6e4001f5e6101d2d vendor/ui-kit (v1.1)
+```
+
+`git pull` moved the gitlink and even fetched ui-kit's new commits, but it **didn't check them out**: the `+` means "the submodule is at a different commit from the one the outer repository records". If Sam had run `git status` now, it would show `vendor/ui-kit (new commits)` as a change, and a careless `git commit -a` would move the pin *back* to v1.0. `git submodule update` checks out the recorded commit.
+
+To make `pull`, `switch`, `checkout` and `reset` update submodules for you, set:
+
+```console
+$ git config --global submodule.recurse true
+```
+
+| `git submodule status` prefix | Meaning |
+| --- | --- |
+| (space) | Checked out at the recorded commit. All good |
+| `-` | Not initialised: run `git submodule update --init` |
+| `+` | At a different commit from the recorded one: run `git submodule update`, or commit the change if you meant it |
+| `U` | Merge conflict in the gitlink: two branches pinned different commits |
+
+### Follow a branch instead: update --remote
+
+`git submodule update --remote` fetches each submodule and checks out the newest commit of its remote branch (the remote's default branch, or the one set with `git submodule set-branch --branch NAME PATH`). It's a shortcut for "fetch and switch to the latest". You still commit the new pointer:
+
+```console run before=w7-nadia-focus
+$ cd ../timetable
+$ git submodule update --remote
+From https://github.com/nadia/ui-kit
+   269d845..8cb9e85  main       -> origin/main
+Submodule path 'vendor/ui-kit': checked out '8cb9e8508ac6e639b651d38255361cbfc9cac990'
+$ git diff --submodule
+Submodule vendor/ui-kit 269d845..8cb9e85:
+  > Add focus rings
+$ git commit -am "Update ui-kit to its latest main"
+[main 3793cf6] Update ui-kit to its latest main
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+```
+
+### Run a command in every submodule: foreach
+
+`git submodule foreach COMMAND` runs a shell command inside each submodule, with `$name` and `$sm_path` set. Handy with several submodules:
+
+```console run
+$ git submodule foreach 'git log --oneline -1'
+Entering 'vendor/ui-kit'
+8cb9e85 (HEAD, origin/main, origin/HEAD) Add focus rings
+$ git submodule foreach --recursive 'git status -s'
+Entering 'vendor/ui-kit'
+```
+
+### Changing the submodule's own code
+
+`git submodule update` leaves each submodule on a **detached HEAD** (station 2·1): it checks out a commit, not a branch. That's right for using a library, but if you make commits there, they're on no branch and easy to lose. To change ui-kit from inside the timetable:
+
+1. `cd vendor/ui-kit` and `git switch main` (or a new branch) **before** editing.
+2. Commit, and push to ui-kit's repository (you need permission, or use a fork).
+3. Back in the top folder, `git add vendor/ui-kit` and commit the new pointer.
+4. Push the submodule **before** the outer repository. Otherwise teammates get a gitlink to a commit that doesn't exist on GitHub yet. `git push --recurse-submodules=check` refuses to push if that would happen; `=on-demand` pushes the submodules first.
+
+### Removing a submodule
+
+`git rm` on the submodule's folder removes the folder, its gitlink and its section in `.gitmodules`. Mitu tries it in the spare clone (without pushing):
+
+```console run
+$ cd ../third
+$ git rm vendor/ui-kit
+rm 'vendor/ui-kit'
+$ git status
+On branch main
+Your branch is up to date with 'origin/main'.
+
+Changes to be committed:
+  (use "git restore --staged <file>..." to unstage)
+	modified:   .gitmodules
+	deleted:    vendor/ui-kit
+$ cat .gitmodules
+```
+
+`.gitmodules` is now empty and staged; commit, and the submodule is gone for everyone. The clone's data stays in `.git/modules/vendor/ui-kit` (so checking out an old commit can bring it back); delete that folder by hand if you need the space. `git submodule deinit PATH` is the gentler step: it empties the folder and forgets the local setup, but keeps the submodule in the project.
+
+<Callout kind="warn" title="Submodule pitfalls">
+Empty folders after a clone (forgot <code>--recurse-submodules</code>). Committing an old pointer by accident with <code>git commit -a</code> after a pull. Commits lost on a detached HEAD inside the submodule. Pushing the outer repository before the submodule. Changing a submodule's URL in <code>.gitmodules</code> but not running <code>git submodule sync</code>. Each has a fix above, but together they're why many teams avoid submodules unless they really need an exact, shared pin.
+</Callout>
+
+## Subtrees: copy it in, keep a way to update
+
+A **subtree** puts another repository's files into a folder of yours **as ordinary files in ordinary commits**. Nobody needs to know it's there: a normal `git clone` has everything. `git subtree` is a "contrib" command: it ships with Git for Windows and most Linux packages, but some installations lack it. If `git subtree` says it isn't a git command, install your system's full Git package (on some Linux systems it's a separate `git-subtree` package).
+
+Nadia also has a small icon set, `nadia/icons`. Mitu adds it as a subtree, squashing its history into one commit:
+
+```console run before=w7-icons
+$ git subtree add --prefix=vendor/icons https://github.com/nadia/icons.git main --squash
+fatal: working tree has modifications.  Cannot add.
+$ git log --oneline --graph -4
+* d4ae90d (HEAD -> main, origin/main, origin/HEAD) Add ui-kit as a submodule
+* a6c1ac0 Start timetable app
+$ ls vendor/icons
+ls: cannot access 'vendor/icons': No such file or directory
+```
+
+`--prefix` is the folder; then the repository and the branch. With `--squash`, Git makes one commit holding the icons' files (its message records which commit they came from) and merges it in. Without `--squash`, the icons' whole history joins yours.
+
+When Nadia adds an icon, `git subtree pull` brings the changes in the same way:
+
+```console run before=w7-icons-update
+$ git subtree pull --prefix=vendor/icons https://github.com/nadia/icons.git main --squash -m "Update icons from nadia/icons"
+fatal: 'vendor/icons' does not exist; use 'git subtree add'
+$ ls vendor/icons
+ls: cannot access 'vendor/icons': No such file or directory
+```
+
+You can edit the files in `vendor/icons` and commit as usual. To send those changes back to Nadia's repository, `git subtree push --prefix=vendor/icons URL BRANCH` (or `git subtree split --prefix=vendor/icons -b icons-only` to make a branch of just that folder's history) extracts them.
+
+| | Submodule | Subtree |
+| --- | --- | --- |
+| What's stored | A pointer (gitlink) plus `.gitmodules` | The files themselves |
+| Plain `git clone` gets the files | No: needs `--recurse-submodules` | Yes |
+| Teammates need extra commands | Yes | No; only whoever updates it |
+| Exact link to the other repository's history | Yes, the commit id | Only a note in a commit message |
+| Repository size | Small | Grows with the copied files |
+| Changing the inner project | Natural: it's a real clone | Possible, with `subtree push` or `split` |
+
+## Worktrees: two branches checked out at once
+
+You're halfway through the week view, with changes not ready to commit, and Sam says the Friday rooms are wrong in production. Usually you'd stash (station 2·5) or make a "WIP" commit, switch to `main`, fix, and switch back. A **worktree** avoids all of that: a second working folder, attached to the same repository, with a different branch checked out.
+
+<Fig name="w7-worktrees" caption="Two worktrees of one repository. <code>timetable/</code> keeps your half-done <code>week-view</code> work exactly as it was; <code>timetable-hotfix/</code> has <code>hotfix</code> checked out. They share one <code>.git</code>: commits made in either are visible in both at once." />
+
+```console run
+$ git switch -c week-view
+Switched to a new branch 'week-view'
+$ echo "<p>Week view (half done)</p>" >> index.html
+$ git worktree add ../timetable-hotfix -b hotfix main
+Preparing worktree (new branch 'hotfix')
+HEAD is now at d4ae90d Add ui-kit as a submodule
+$ git worktree list
+/home/mitu/third             d4ae90d [week-view]
+/home/mitu/timetable-hotfix  d4ae90d [hotfix]
+```
+
+Wait: Mitu's local `main` is ahead of GitHub (the `--remote` update and the icons are committed but not pushed), and the worktree started from... let's check what it holds:
+
+```console run
+$ cd ../timetable-hotfix
+$ git log --oneline -1
+d4ae90d (HEAD -> hotfix, origin/main, origin/HEAD, week-view, main) Add ui-kit as a submodule
+$ git status -s
+$ git branch
+* hotfix
+  main
++ week-view
+```
+
+`git worktree add PATH -b NEW START` makes a new folder, a new branch and checks it out there. (`git worktree add PATH BRANCH` checks out an existing branch; `--detach` checks out a commit with no branch.) In the `git branch` list, `*` marks the branch checked out here and `+` the ones checked out in other worktrees. The new folder has its own files, staging area and `HEAD`, but no copy of the history: it shares the original repository's `.git`, so it's quick to make and costs only the files.
+
+Fix the bug there, commit and push, without touching the week-view work:
+
+```console run
+$ echo "Friday: Science, Room 9" > friday.txt
+$ git add friday.txt
+$ git commit -m "Fix the Friday rooms"
+[hotfix 33c1914] Fix the Friday rooms
+ 1 file changed, 1 insertion(+)
+ create mode 100644 friday.txt
+$ git push -u origin hotfix
+To https://github.com/mitu/timetable.git
+ * [new branch]      hotfix -> hotfix
+branch 'hotfix' set up to track 'origin/hotfix'.
+$ cd ../timetable
+$ git status -s
+$ git log --oneline -1 hotfix
+fatal: ambiguous argument 'hotfix': unknown revision or path not in the working tree.
+Use '--' to separate paths from revisions, like this:
+'git <command> [<revision>...] -- [<file>...]'
+```
+
+Back in the first folder, the week-view change is untouched, and the `hotfix` commit is already visible: both folders share one repository. One rule: **a branch can be checked out in only one worktree at a time**, so two folders never fight over the same branch:
+
+```console run
+$ git switch hotfix
+fatal: invalid reference: hotfix
+```
+
+When the pull request for `hotfix` is merged, remove the extra folder. `git worktree remove` refuses if it has uncommitted changes (add `--force` to throw them away):
+
+```console run
+$ git worktree remove ../timetable-hotfix
+fatal: '../timetable-hotfix' is not a working tree
+$ git worktree list
+/home/mitu/timetable  3793cf6 [main]
+```
+
+The branch `hotfix` still exists; only the folder is gone. If you ever delete a worktree's folder by hand, `git worktree prune` tidies up Git's records of it.
+
+Good uses for worktrees:
+
+- **Urgent fixes** while you're in the middle of something.
+- **Reviewing a pull request** (`gh pr checkout` in a separate worktree) while your own work stays open.
+- **Long-running jobs**: run the slow tests on one branch in one folder while you keep coding in another.
+- **Comparing two versions** side by side, such as `main` and the last release tag, with `--detach`.
+
+## Sparse checkout: only the folders you need
+
+Some companies and schools keep many projects in **one big repository**, a **monorepo**. The school's `school-apps` repository has the timetable, the library and the canteen apps, plus shared code and docs. Mitu only works on the timetable. **Sparse checkout** makes the working folder hold just some folders:
+
+```console run setup=w7-mono
+$ git clone --sparse https://github.com/mitu/school-apps.git
+Cloning into 'school-apps'...
+done.
+$ cd school-apps
+$ ls
+README.md
+$ git sparse-checkout set apps/timetable shared
+$ ls -R apps shared
+apps:
+timetable
+
+apps/timetable:
+index.html
+
+shared:
+ui
+
+shared/ui:
+buttons.css
+$ git sparse-checkout list
+apps/timetable
+shared
+```
+
+`git clone --sparse` starts with only the files at the top level. `git sparse-checkout set` chooses folders, and Git fills them in and leaves the rest out. Add more later, see the status, or go back to everything:
+
+```console run
+$ git sparse-checkout add docs
+$ ls
+README.md
+apps
+docs
+shared
+$ git status
+On branch main
+Your branch is up to date with 'origin/main'.
+
+You are in a sparse checkout with 67% of tracked files present.
+
+nothing to commit, working tree clean
+$ git sparse-checkout disable
+$ ls apps
+canteen
+library
+timetable
+```
+
+- The missing files aren't deleted from the project. Commits still contain them, and `git log`, `git switch` and merges work on the whole repository; only your working folder is smaller.
+- This is **cone mode**, the default in current Git: you choose whole folders, and the files at the top level are always included. Older guides start with `git sparse-checkout init --cone`; with Git 2.37 and later, `set` alone does it.
+- Sparse checkout saves **disk space and time in the working folder**, but a normal clone still downloads every file's every version. To skip downloading the contents you don't check out, combine it with a **partial clone**: `git clone --filter=blob:none --sparse URL` (station 7·8).
+
+## Monorepos
+
+A monorepo puts many projects in one repository. The opposite, a **polyrepo**, gives each project its own repository (perhaps joined with submodules or packages).
+
+| Monorepo | Many repositories |
+| --- | --- |
+| One pull request can change an app and the shared code it uses, together | Each change to shared code needs a release, then updates elsewhere |
+| One place for issues, CI and rules | Each repository has its own settings |
+| Everyone sees everything; access is all or nothing per repository | Easy to give people access to just one project |
+| Can grow huge, so clones and status get slow | Each stays small |
+
+Making a monorepo pleasant on GitHub and in Git:
+
+- **CODEOWNERS** per folder (station 7·3), such as `apps/library/ @nadia`, so the right people review each part.
+- **GitHub Actions path filters** (line 8): `on: push: paths: ['apps/timetable/**']` runs the timetable's tests only when its files change.
+- **Sparse checkout and partial clone** so each person downloads and checks out only what they need.
+- **Scalar**: Git 2.38 and later include a `scalar` command that clones big repositories with these performance settings switched on for you (partial clone, sparse checkout, background maintenance).
+
+## Try it
+
+The playground can't run `git submodule` or `git worktree` (they need two real repositories or several folders), but it can practise the moves they replace: switching branches without losing work, updating vendored files in one commit, and working in one folder of a monorepo. Here's a repository with a half-done branch to explore.
+
+<Lab title="A timetable with work in progress"
+  setup={['github create timetable --readme', 'github commit main "Add Friday" friday.txt="Friday: Science, Room 4"', 'git clone https://github.com/you/timetable.git', 'cd timetable', 'git switch -c week-view', 'echo "week view, half done" > week.html']}
+  intro="You're on week-view with an unfinished file. Try: git status, git stash -u, git switch main, fix friday.txt, commit, push, git switch week-view, git stash pop. That's the work a worktree would save you." />
+
+## Challenges
+
+<Lab id="w7-1" title="An urgent fix, without losing your place"
+  ask="You're on <b>week-view</b> with unfinished, uncommitted work in <code>week.html</code> (a new file). Without committing it, fix <code>friday.txt</code> on <code>main</code> so it reads exactly <b>Friday: Science, Room 9</b>, commit that on main and push it. Then go back to <b>week-view</b> with your unfinished work restored and the stash empty. (With worktrees you'd do the fix in a second folder instead.)"
+  setup={['github create timetable --readme', 'github commit main "Add Friday" friday.txt="Friday: Science, Room 4"', 'git clone https://github.com/you/timetable.git', 'cd timetable', 'git switch -c week-view', 'echo "week view, half done" > week.html']}
+  goal={[
+    ['GitHub\'s main has the right Friday room', 'g.ghFile("friday.txt", "main") === "Friday: Science, Room 9"'],
+    ['Your main matches GitHub\'s', 'g.pushed("main")'],
+    ['You are back on week-view', 'g.head() === "week-view"'],
+    ['week.html is back, still uncommitted', 'g.file("week.html") === "week view, half done" && g.file("week.html", "week-view") === null'],
+    ['No stash left over', 'g.stashes() === 0'],
+  ]}
+  hint="A stash normally leaves new files behind: use git stash -u. Then git switch main, echo 'Friday: Science, Room 9' > friday.txt, git commit -am 'Fix the Friday room', git push, git switch week-view, git stash pop."
+  solution={['git stash -u', 'git switch main', 'echo "Friday: Science, Room 9" > friday.txt', 'git commit -am "Fix the Friday room"', 'git push', 'git switch week-view', 'git stash pop']} />
+
+<Lab id="w7-2" title="Update vendored icons in one commit"
+  ask="The icons in <code>vendor/icons</code> are a copy of Nadia's icon set, version 1.0 (see <code>vendor/icons/VERSION</code>). Version 1.1 adds <code>bell.svg</code>. Update the copy the way <code>git subtree pull --squash</code> would: in <b>one</b> commit, add <code>vendor/icons/bell.svg</code> (any text) and change <code>VERSION</code> to <b>1.1</b>, with the message <b>Update icons to v1.1</b>. Push it."
+  setup={['github create timetable --readme', 'github commit main "Add icons v1.0" vendor/icons/calendar.svg="<svg>calendar</svg>" vendor/icons/VERSION="1.0"', 'git clone https://github.com/you/timetable.git', 'cd timetable']}
+  goal={[
+    ['GitHub has bell.svg and VERSION 1.1', 'g.ghFile("vendor/icons/bell.svg", "main") !== null && g.ghFile("vendor/icons/VERSION", "main") === "1.1"'],
+    ['Exactly one new commit, with the right message', 'g.ghCount("main") === 3 && g.ghMsgs("main")[0] === "Update icons to v1.1"'],
+    ['The old icon is still there', 'g.ghFile("vendor/icons/calendar.svg", "main") === "<svg>calendar</svg>"'],
+    ['Your main matches GitHub\'s', 'g.pushed("main")'],
+  ]}
+  hint="echo '<svg>bell</svg>' > vendor/icons/bell.svg, echo '1.1' > vendor/icons/VERSION, git add vendor/icons, git commit -m 'Update icons to v1.1', git push."
+  solution={['echo "<svg>bell</svg>" > vendor/icons/bell.svg', 'echo "1.1" > vendor/icons/VERSION', 'git add vendor/icons', 'git commit -m "Update icons to v1.1"', 'git push']} />
+
+<Lab id="w7-3" title="One folder of a monorepo"
+  ask="In the <code>school-apps</code> monorepo, change only <code>apps/timetable/index.html</code> (any new text) and commit it on <code>main</code>. Meanwhile Sam has pushed a change to <code>apps/library</code>, so your push is rejected. Bring Sam's commit in with a rebase (different folders, so no conflict) and push, keeping GitHub's main a straight line."
+  setup={['github create school-apps --readme', 'github commit main "Add the apps" apps/timetable/index.html="Timetable" apps/library/index.html="Library" shared/ui.css="button"', 'git clone https://github.com/you/school-apps.git', 'cd school-apps', 'github commit main "Library: add opening hours" apps/library/index.html="Library, open 8 to 4"']}
+  goal={[
+    ['Your timetable change is on GitHub', 'g.ghFile("apps/timetable/index.html", "main") !== "Timetable" && g.ghFile("apps/timetable/index.html", "main") !== null'],
+    ['Sam\'s library change is kept', 'g.ghFile("apps/library/index.html", "main") === "Library, open 8 to 4"'],
+    ['Shared code untouched', 'g.ghFile("shared/ui.css", "main") === "button"'],
+    ['GitHub\'s main is a straight line with 4 commits', 'g.ghMerges("main") === 0 && g.ghCount("main") === 4'],
+    ['Your main matches GitHub\'s', 'g.pushed("main")'],
+  ]}
+  hint="echo 'Timetable, now with exams' > apps/timetable/index.html, git commit -am 'Timetable: show exams', git push (rejected), git pull --rebase, git push."
+  solution={['echo "Timetable, now with exams" > apps/timetable/index.html', 'git commit -am "Timetable: show exams"', '#ok-fail git push', 'git pull --rebase', 'git push']} />
+
+## When things go wrong
+
+- **A cloned project's submodule folder is empty.** Run `git submodule update --init --recursive`, and next time clone with `--recurse-submodules`.
+- **`git status` says a submodule has "new commits" you didn't make.** You pulled a pointer change but didn't update. Run `git submodule update`, or set `submodule.recurse` to `true`. Don't commit it, or you'll move the pointer back.
+- **Your commits in a submodule disappeared.** They were made on a detached HEAD. `cd` into the submodule and use `git reflog` (station 4·4) to find them, then `git switch -c rescue COMMIT`.
+- **"fatal: remote error: upload-pack: not our ref"** when updating: the outer repository points at a submodule commit that was never pushed. Whoever made it must push the submodule.
+- **`git subtree` is "not a git command".** Your Git was installed without contrib commands. Install the full package for your system.
+- **"fatal: 'hotfix' is already used by worktree"**: that branch is checked out in another worktree. Use that folder, or `git worktree list` to find it.
+- **A worktree folder was deleted by hand** and Git still lists it: `git worktree prune`.
+- **Files you expected are missing** after a clone: check `git sparse-checkout list`. `git sparse-checkout disable` brings everything back.
+
+## Quiz
+
+<Quiz q={[
+  {q: 'What does the outer repository store for a submodule?', o: ['A full copy of the other repository\'s files', 'A gitlink (one commit id) in its tree, plus the URL in .gitmodules', 'Only the URL; the newest commit is always used', 'A zip of the other repository'], a: 1, w: 'The tree entry has mode 160000 and type commit: just an id. .gitmodules says where to fetch it. That is why updating a submodule is a one-line commit.'},
+  {q: 'Sam clones a repository with submodules using plain git clone. The submodule folders are empty. What is the fix?', o: ['git pull --all', 'Delete the folders and clone again with --depth 1', 'git submodule update --init --recursive', 'git submodule foreach git pull'], a: 2, w: 'A plain clone does not fetch submodules. update --init registers and clones them at the recorded commits (or clone with --recurse-submodules next time).'},
+  {q: 'You want a library\'s files in your repository so that a plain git clone works for everyone, with a way to pull the library\'s updates later. Which fits best?', o: ['git subtree add with --squash', 'A submodule', 'A worktree', 'Sparse checkout'], a: 0, w: 'A subtree copies the files into ordinary commits, so nobody needs extra commands; git subtree pull brings updates.'},
+  {q: 'Which command lets you work on hotfix in a separate folder while week-view stays checked out, with uncommitted changes, in the first folder?', o: ['git clone --branch hotfix', 'git stash, then git switch hotfix', 'git sparse-checkout set hotfix', 'git worktree add ../timetable-hotfix hotfix'], a: 3, w: 'A worktree is a second working folder for the same repository. A second clone would work too, but duplicates the whole history and does not share branches.'},
+  {q: 'After git sparse-checkout set apps/timetable, what is true?', o: ['The other folders are deleted from the repository in the next commit', 'Only apps/timetable (and top-level files) are in your working folder, but commits still contain everything', 'You can no longer switch branches', 'The clone no longer has the history of other folders'], a: 1, w: 'Sparse checkout only changes which files are in your working folder. Commits, history and merges still cover the whole repository.'},
+]} />
+
+## Exercises
+
+<details>
+<summary>1. Read the status</summary>
+
+`git submodule status` prints:
+
+```console
+ 3f2a1c9e7b0d4a8f6e5c2b1a9d8e7f6a5b4c3d2e lib/maths (v2.0)
++9c8b7a6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b vendor/ui-kit (v1.0-3-g9c8b7a6)
+-1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b themes/dark
+```
+
+What does each line mean, and what would you run?
+
+Answer: `lib/maths` is fine: checked out at the recorded commit, which is tag v2.0. `vendor/ui-kit` (`+`) is checked out at a different commit from the one the outer repository records (three commits after v1.0). If you didn't mean that, run `git submodule update`; if you did, `git add vendor/ui-kit` and commit the new pointer. `themes/dark` (`-`) was never initialised: `git submodule update --init themes/dark`.
+</details>
+
+<details>
+<summary>2. Submodule or subtree?</summary>
+
+For each, choose and explain. (a) Five school apps share a design system that Nadia's team changes weekly; each app must choose when to take updates, and Nadia's team reviews every change to it. (b) A game includes a small open source maths file that hasn't changed in two years; players and modders clone the game and should just be able to build it. (c) A JavaScript app needs a popular date library.
+
+Answer: (a) **Submodule**: each app pins an exact commit and updates deliberately, and changes go through the design system's own repository and reviews. (b) **Subtree** (or a plain copy): the files are just there in every clone, and updates are rare. (c) **Neither**: use the package manager (`npm install`), which handles versions properly.
+</details>
+
+<details>
+<summary>3. A worktree for a pull request review</summary>
+
+You're mid-change on `export-csv` and Rafi asks you to review his pull request's branch `rafi/print-view`. Write commands to review it in a separate folder, then clean up.
+
+Answer:
+
+```console
+$ git fetch origin
+$ git worktree add ../review-print origin/rafi/print-view --detach
+$ cd ../review-print
+$ # run the app, read the code, run the tests
+$ cd ../timetable
+$ git worktree remove ../review-print
+```
+
+`--detach` checks out the commit without making a local branch, which suits a read-only review. `gh pr checkout NUMBER` inside the new worktree works too. Your `export-csv` changes are untouched throughout.
+</details>
+
+## Build: one repository using another as a submodule, and two branches at once
+
+On your own computer, with two repositories of yours on GitHub (make a small second one, say `my-styles`, with a `buttons.css` and a tag `v1.0`).
+
+1. **Add the submodule:** in your main project, `git submodule add https://github.com/YOU/my-styles.git vendor/my-styles`, then `git status` and `cat .gitmodules`.
+2. **Commit and push:** `git commit -m "Add my-styles as a submodule"`, `git push`. On GitHub, look at the folder `my-styles @ ...` and click it.
+3. **Clone it fresh:** in another folder, `git clone YOUR-URL fresh` and see the empty folder; then `git submodule update --init --recursive`. Delete it and try `git clone --recurse-submodules YOUR-URL fresh`.
+4. **Release a new version:** in `my-styles`, commit a change, `git tag v1.1`, `git push --tags`.
+5. **Move the pin:** in your main project, `cd vendor/my-styles`, `git fetch --tags`, `git switch --detach v1.1`, `cd ../..`, `git diff --submodule`, `git commit -am "Update my-styles to v1.1"`, `git push`.
+6. **Update the fresh copy:** in `fresh`, `git pull`, see the `+` in `git submodule status`, then `git submodule update`.
+7. **Two branches at once:** in your main project, start a branch with some uncommitted work. Then `git worktree add ../hotfix-folder -b hotfix main`, fix something there, commit, push, and open a pull request.
+8. **Check both:** `git worktree list`; your first folder still has its uncommitted work.
+9. **Clean up:** after the pull request merges, `git worktree remove ../hotfix-folder` and `git branch -d hotfix`.
+
+| Command | What it does |
+| --- | --- |
+| `git submodule add URL PATH` | Add another repository as a submodule |
+| `git clone --recurse-submodules URL` | Clone with all submodules |
+| `git submodule update --init --recursive` | Fetch and check out submodules at the recorded commits |
+| `git submodule update --remote` | Move submodules to their remote branch's newest commit (then commit) |
+| `git submodule status` / `foreach CMD` | Show pins; run a command in each submodule |
+| `git config submodule.recurse true` | Make pull, switch and checkout update submodules |
+| `git subtree add` / `pull --prefix=DIR URL BRANCH --squash` | Copy another repository into a folder; update it |
+| `git worktree add PATH [-b NEW] [BRANCH]` | Check out a branch in another folder |
+| `git worktree list` / `remove PATH` / `prune` | See, remove and tidy worktrees |
+| `git clone --sparse URL`, `git sparse-checkout set DIRS` | Check out only some folders |
+| `git sparse-checkout add` / `list` / `disable` | Change, show or end sparse checkout |

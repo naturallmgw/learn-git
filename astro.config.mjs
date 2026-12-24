@@ -16,7 +16,10 @@ const terminal = {
     if (this.options.lang !== 'console') return;
     const t = text(node);
     let cls = null;
-    if (t.startsWith('$ ')) {
+    if (/^\$ #( |$)/.test(t)) {
+      cls = 'lm';
+      node.children = [{ type: 'text', value: t.slice(2) }];
+    } else if (t.startsWith('$ ')) {
       cls = 'lc';
       node.children = [
         { type: 'element', tagName: 'span', properties: { class: 'pr' }, children: [{ type: 'text', value: '$ ' }] },

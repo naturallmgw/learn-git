@@ -1,0 +1,448 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Capstone: Git rescue missions"
+line: s
+module: s7
+meta: "about 70 minutes · real Git sessions · 1 playground · 10 challenges · 5-question quiz · 3 exercises"
+lede: "Ten broken repositories, ten calm fixes. This capstone pulls together everything you have learned about undoing things: amend, reset, stash, revert, rebase, ORIG_HEAD and the reflog. First you learn a routine for looking before you act, then you rescue commits on the wrong branch, a deleted branch, a bad merge on a shared main, a leaked key and more, each in a playground that checks your fix."
+---
+import Fig from '../../components/Fig.astro';
+import Lab from '../../components/Lab.astro';
+import Quiz from '../../components/Quiz.astro';
+import Callout from '../../components/Callout.astro';
+
+## The picture
+
+<Fig name="s7-decision-tree" caption="Choosing a rescue. Committed or not decides whether Git can help at all; shared or not decides whether you may rewrite history or must add a new commit; and if <code>git log</code> can't show it any more, the reflog and <code>ORIG_HEAD</code> still can." />
+
+Three ideas carry this lesson:
+
+1. **Look before you touch anything.** `git status`, `git log --oneline --all` and `git reflog` change nothing, and between them they tell you where you are, what exists and where you have been. Most disasters get worse because someone typed a fix before they understood the problem.
+2. **Shared or not shared decides the tool.** Commits nobody else has can be rewritten freely: amend, reset, rebase. Commits other people have pulled are fixed by *adding* a commit, with `git revert`, so nobody's history changes under them.
+3. **A commit is almost never lost.** A branch is only a name for a commit (line 2, station 1). When the name moves or disappears, the commit stays in the repository, and the reflog remembers its id for weeks. Rescuing it means finding the id and pointing a name at it again.
+
+## Mission briefing
+
+This is the last station on the "Undoing things" track of your training, so it's built differently. There's a short routine to learn, a toolbox you already know, and then ten rescue missions in the playground. Each mission has a story, a broken repository and goals that tick themselves off as you fix it. Every mission has a hint and a solution, but try first: the point is to practise the *thinking*, so that when it happens for real, at 11 pm before a deadline, your hands already know what to do.
+
+| Mission | What broke | Main tool | Station to revisit |
+| --- | --- | --- | --- |
+| 1 | A vague message and a forgotten file | `git commit --amend` | line 4, station 2 |
+| 2 | Work stashed and forgotten on another branch | `git stash pop` | line 2, station 5 |
+| 3 | A push rejected because a teammate pushed first | `git pull --rebase` | line 3, station 4 |
+| 4 | Two commits made on main instead of a new branch | `git branch`, `git reset --hard` | line 4, station 2 |
+| 5 | Commits made on a detached HEAD | `git switch -c` | line 2, station 1 |
+| 6 | Commits thrown away by `git reset --hard` | `git reflog` | line 4, station 4 |
+| 7 | A branch deleted with `-D` | `git reflog`, `git branch NAME ID` | line 4, station 4 |
+| 8 | An API key in the last, unpushed commit | `git commit --amend` | line 4, station 5 |
+| 9 | A bad merge on a shared main | `git revert -m 1` | line 4, station 3 |
+| 10 | A rebase onto the wrong branch | `ORIG_HEAD` | line 4, stations 2 and 4 |
+
+## The rescue routine
+
+Mitu has just done something to the recipe site and is no longer sure what. Before fixing anything, run the three commands that only *read*:
+
+```console run setup=s7-recipes
+$ cd recipes
+$ git status
+On branch main
+nothing to commit, working tree clean
+$ git log --oneline --all --graph --decorate
+* 2330cae (dark-mode) Darken the menu
+* 099533e Add dark style
+* 5ab07b4 (HEAD -> main) Add rice
+* 435bc21 Add dal
+* fdca184 Start recipe site
+$ git reflog -n 5
+5ab07b4 HEAD@{0}: reset: moving to HEAD~2
+e9103aa HEAD@{1}: commit: Add spice list
+9130243 HEAD@{2}: commit: Add fish curry
+5ab07b4 HEAD@{3}: checkout: moving from dark-mode to main
+2330cae HEAD@{4}: commit: Darken the menu
+```
+
+Read them in order:
+
+- **`git status`** says which branch you're on, whether you're in the middle of a merge, rebase or cherry-pick (it would say so in its first lines), and what's changed but not committed. Here: on `main`, clean.
+- **`git log --oneline --all --graph`** shows every branch, not just the current one, with the shape of history (in a real terminal the branch names appear by themselves; `--decorate` is only here because these sessions don't run in one). `main` is at "Add rice", and the `dark-mode` branch has two commits of its own on top of it.
+- **`git reflog`** shows where `HEAD` has *been*, newest first. The top line is the clue: `reset: moving to HEAD~2`. One step earlier, `HEAD@{1}`, `HEAD` was at "Add spice list". So the last action was a hard reset that moved `main` back two commits, and those two commits are not on any branch now.
+
+Now you can name the problem: "a reset threw away two commits I wanted". That's mission 6, and the fix is one command. But before surgery, a habit worth having:
+
+<Callout kind="tip" title="Leave yourself a way back">
+Before a fix you aren't sure of, put a spare branch on where you are now: <code>git branch backup</code>. It costs nothing, and if the fix makes things worse, <code>git reset --hard backup</code> returns you to this exact state. Delete it with <code>git branch -D backup</code> when you're happy. For uncommitted work you care about, commit it or stash it first, because a hard reset or a forced switch can destroy it for good.
+</Callout>
+
+```console run
+$ git branch backup
+$ git reset --hard HEAD@{1}
+HEAD is now at e9103aa Add spice list
+$ git log --oneline -n 3
+e9103aa Add spice list
+9130243 Add fish curry
+5ab07b4 Add rice
+$ git branch -D backup
+Deleted branch backup (was 5ab07b4).
+```
+
+`HEAD@{1}` means "where `HEAD` was one move ago" (line 4, station 4). The two commits are back on `main`, and the spare branch is deleted because it's no longer needed.
+
+### ORIG_HEAD: the undo button for big moves
+
+Commands that move a branch a long way in one go (`git reset`, `git merge`, `git rebase`, and `git pull`, which merges or rebases) first save where you were in a special ref called **`ORIG_HEAD`**. Mitu tries rebasing the dark-mode branch, then changes their mind:
+
+```console run
+$ git switch dark-mode
+Switched to branch 'dark-mode'
+$ git rebase -q main
+$ git log --oneline -n 3
+5369677 Darken the menu
+da381ca Add dark style
+e9103aa Add spice list
+$ git reset --hard ORIG_HEAD
+HEAD is now at 2330cae Darken the menu
+$ git log --oneline -n 3
+2330cae Darken the menu
+099533e Add dark style
+5ab07b4 Add rice
+```
+
+(`-q` keeps the rebase quiet.) After the rebase the two dark-mode commits sat on top of "Add spice list", with new ids. `git reset --hard ORIG_HEAD` put the branch back exactly where it was before the rebase, old ids and all. `ORIG_HEAD` is overwritten by the *next* big move, so use it straight away; after that, find the old position in the reflog instead.
+
+### When a branch is deleted
+
+Deleting a branch deletes its name *and its own reflog*, but not its commits. Git even prints the id as it deletes:
+
+```console run
+$ git switch main
+Switched to branch 'main'
+$ git branch -D dark-mode
+Deleted branch dark-mode (was 2330cae).
+$ git branch dark-mode 2330cae
+$ git log --oneline -n 2 dark-mode
+2330cae Darken the menu
+099533e Add dark style
+```
+
+`git branch NAME ID` makes a branch pointing at any commit. If the terminal output with the id has scrolled away, `HEAD`'s reflog still has it: look for the last `commit:` line made on that branch, or the `checkout: moving from dark-mode to main` line, whose previous entry is the branch's last commit. Mission 7 practises exactly this.
+
+### When even the reflog can't help: a dropped stash
+
+Stashes are commits too, but `git stash drop` removes them from the stash list, and they were never on any branch, so `HEAD`'s reflog doesn't show them. Git prints the id when it drops, and `git fsck` can find such orphans later:
+
+```console run
+$ echo "Lentil soup" >> index.md
+$ git stash push -m "soup idea"
+Saved working directory and index state On main: soup idea
+$ git stash drop
+Dropped refs/stash@{0} (2440ba5b4ca59837b6b8851415107fc931ba56f4)
+$ git fsck --lost-found
+dangling commit 53696770fb66440f0b93f754d4655afda34a6dea
+dangling commit 2440ba5b4ca59837b6b8851415107fc931ba56f4
+$ git stash apply 2440ba5
+On branch main
+Changes not staged for commit:
+  (use "git add <file>..." to update what will be committed)
+  (use "git restore <file>..." to discard changes in working directory)
+	modified:   index.md
+
+no changes added to commit (use "git add" and/or "git commit -a")
+$ git status --short
+ M index.md
+```
+
+`git fsck` checks the repository. With `--lost-found` it ignores reflogs and lists **dangling** commits: commits that no branch, tag, stash entry or other commit points to. (It also copies them into `.git/lost-found/` for safe keeping.) Here there are two: the dropped stash `2440ba5` (its id matches the one `git stash drop` printed) and `5369677`, the rebased copy of "Darken the menu" that we abandoned with `ORIG_HEAD`. `git show ID` on each tells you which is which; a stash commit's message starts `On main:` or `WIP on`. `git stash apply ID` takes the changes from that commit, and the soup is back. Dangling objects live until garbage collection removes them, usually at least two weeks.
+
+<Callout kind="core">
+Everything in this lesson rests on one fact: Git only deletes commits during garbage collection, and garbage collection keeps anything a reflog entry points to (unreachable entries are kept for 30 days by default, others for 90). So "I lost my commits" almost always means "no <i>name</i> points to them any more", and the fix is to find the id and point a name at it.
+</Callout>
+
+## The toolbox
+
+You've met every tool before. Here they are side by side, sorted by what's wrong:
+
+| What's wrong | Fix | Rewrites history? |
+| --- | --- | --- |
+| Last commit's message or files are wrong, not pushed | `git commit --amend` | yes (last commit only) |
+| Last few commits should be redone, not pushed | `git reset --soft HEAD~N`, then commit again | yes |
+| Commits on the wrong branch, not pushed | `git branch NEW`, then `git reset --hard origin/main` (or `HEAD~N`) | yes |
+| Commits made with a detached HEAD | `git switch -c NAME` (while still detached) | no |
+| Commits thrown away by a reset, or a branch deleted | `git reflog`, then `git reset --hard ID` or `git branch NAME ID` | no (brings back) |
+| A merge, rebase or reset you regret, just done | `git reset --hard ORIG_HEAD` | yes |
+| A merge or rebase half-way through with conflicts | `git merge --abort` or `git rebase --abort` | no |
+| A pushed commit is bad | `git revert ID` | no (adds a commit) |
+| A pushed merge is bad | `git revert -m 1 MERGE-ID` | no (adds a commit) |
+| Push rejected because the remote has new commits | `git pull --rebase`, then `git push` | yes (your unpushed commits only) |
+| Work in progress you need to put aside | `git stash`, later `git stash pop` | no |
+| A secret in a pushed commit | rotate the secret first, then line 4, station 5 | yes, everywhere |
+
+<Callout kind="warn" title="The two commands that really can lose work">
+<code>git reset --hard</code> and <code>git checkout -- FILE</code> (or <code>git restore FILE</code>) overwrite changes you never committed, and nothing can bring those back: not the reflog, not <code>fsck</code>. <code>git clean -f</code> deletes untracked files for good. Before any of them, run <code>git status</code> and ask: is there anything here I haven't committed or stashed?
+</Callout>
+
+## Try it
+
+A recipe site in a bit of a state: a hard reset has just thrown away two commits, a branch called <b>photos</b> was deleted, and there's a stash nobody remembers. Explore it with the rescue routine before fixing anything: `git status`, `git log --oneline --all`, `git reflog`, `git stash list`. Then rescue whatever you like, and watch the faded stations in the drawing (commits only the reflog can reach) become solid again.
+
+<Lab title="A recipe site after a bad afternoon"
+  setup={['git init', 'echo "# Recipe site" > README.md', 'git add README.md', 'git commit -m "Start recipe site"', 'echo "Dal" > index.md', 'git add index.md', 'git commit -m "Add dal"', 'git switch -c photos', 'echo "dal.jpg" > photos.txt', 'git add photos.txt', 'git commit -m "Add dal photo"', 'git switch main', 'git branch -D photos', 'echo "Rice" >> index.md', 'git commit -am "Add rice"', 'echo "Fish curry" >> index.md', 'git commit -am "Add fish curry"', 'echo "Footer: grey" >> README.md', 'git stash push -m "footer idea"', 'git reset --hard HEAD~2']}
+  intro="Start with the routine: git status, git log --oneline --all, git reflog, git stash list. Then try git reset --hard HEAD@{1}, git branch photos ID, git stash pop." />
+
+## Challenges: ten rescue missions
+
+Each mission starts with the repository already broken. Read the story, run the rescue routine, decide which branch of the decision tree you're on, and only then fix it. The goals tick as they become true.
+
+### Mission 1: the vague message and the forgotten file
+
+Mitu committed the lunch menu at the end of a long day with the message "fixed stuff", and forgot to add the price list. Nothing has been pushed. Make the last commit hold both files and say what it does.
+
+<Lab id="s7-1" title="Mission 1: fix the last commit"
+  ask="The last commit should hold both <code>menu.txt</code> and <code>prices.txt</code>, with the message <b>Add lunch menu and prices</b>. Don't add a new commit: fix the one that's there."
+  setup={['git init', 'echo "# Lunch menu" > README.md', 'git add README.md', 'git commit -m "Start lunch menu"', 'echo "Dal" > menu.txt', 'echo "Dal 60" > prices.txt', 'git add menu.txt', 'git commit -m "fixed stuff"']}
+  goal={[
+    ['The last commit\'s message is Add lunch menu and prices', 'g.msg("main") === "Add lunch menu and prices"'],
+    ['It holds menu.txt and prices.txt', 'g.file("menu.txt", "main") === "Dal" && g.file("prices.txt", "main") === "Dal 60"'],
+    ['main still has 2 commits', 'g.count("main") === 2'],
+    ['Nothing is left uncommitted', 'g.clean()'],
+  ]}
+  hint="Stage the forgotten file first, then git commit --amend -m 'Add lunch menu and prices' replaces the last commit with one that has the staged file and the new message."
+  solution={['git add prices.txt', 'git commit --amend -m "Add lunch menu and prices"']} />
+
+### Mission 2: the forgotten stash
+
+Last week Mitu was halfway through new footer colours on the <b>footer</b> branch when an urgent fix came in. They stashed the work, switched to main, fixed the bug, and forgot all about it. Find the work, put it back on the right branch, and finish it.
+
+<Lab id="s7-2" title="Mission 2: find the stash"
+  ask="Get the stashed footer work back onto the <b>footer</b> branch and commit it there with the message <b>Finish footer colours</b>. The stash list should end up empty, and <b>main</b> should not change."
+  setup={['git init', 'echo "# Recipe site" > README.md', 'echo "body { color: black; }" > style.css', 'git add .', 'git commit -m "Start recipe site"', 'git switch -c footer', 'echo "footer { color: grey; }" >> style.css', 'git stash push -m "footer colours"', 'git switch main', 'echo "Dal" > index.md', 'git add index.md', 'git commit -m "Add dal"']}
+  goal={[
+    ['You are on footer', 'g.head() === "footer"'],
+    ['The stash list is empty', 'g.stashes() === 0'],
+    ['footer\'s newest commit is Finish footer colours, with the grey footer', 'g.msg("footer") === "Finish footer colours" && g.file("style.css", "footer") === "body { color: black; }\\nfooter { color: grey; }"'],
+    ['main is unchanged', 'g.count("main") === 2 && g.file("style.css", "main") === "body { color: black; }"'],
+  ]}
+  hint="git stash list shows the entry and the branch it was made on. Switch to footer first, then git stash pop applies it and drops it from the list. Commit with git commit -am."
+  solution={['git stash list', 'git switch footer', 'git stash pop', 'git commit -am "Finish footer colours"']} />
+
+### Mission 3: the rejected push
+
+Mitu added the bus times to the shared timetable and pushed. Git said no: Sam pushed the train times a few minutes earlier. Get both on GitHub, with Mitu's commit on top and no merge commit.
+
+<Lab id="s7-3" title="Mission 3: push after a teammate"
+  ask="Try <code>git push</code> and read the error. Then get your <b>Add bus times</b> commit onto GitHub's <b>main</b>, on top of Sam's <b>Add train times</b>, without a merge commit."
+  setup={['github create timetable --readme', 'git clone https://github.com/you/timetable.git', 'cd timetable', 'echo "Bus 08:00" > bus.txt', 'git add bus.txt', 'git commit -m "Add bus times"', 'github commit main "Add train times" train.txt="Train 09:15"']}
+  goal={[
+    ['GitHub\'s main is your main', 'g.pushed("main")'],
+    ['Sam\'s Add train times is still there', 'g.ghMsgs("main").indexOf("Add train times") >= 0'],
+    ['Your Add bus times is the newest commit', 'g.msg("main") === "Add bus times" && g.ghFile("bus.txt", "main") === "Bus 08:00"'],
+    ['No merge commit', 'g.ghMerges("main") === 0'],
+  ]}
+  hint="A rejected push means GitHub has commits you don't. git pull --rebase fetches them and replays your commit on top; then git push is an ordinary fast-forward."
+  solution={['git pull --rebase', 'git push']} />
+
+### Mission 4: commits on the wrong branch
+
+Mitu meant to start a <b>search</b> branch for the new search box, forgot, and made two commits straight on main. Nothing is pushed yet, so it's a local rewrite: move the commits to a new branch and put main back where GitHub has it.
+
+<Lab id="s7-4" title="Mission 4: move commits to a new branch"
+  ask="Put the two search commits on a new branch called <b>search</b>, move <b>main</b> back to where <code>origin/main</code> is, and finish on <b>search</b>."
+  setup={['github create recipes --readme', 'git clone https://github.com/you/recipes.git', 'cd recipes', 'echo "Dal" > index.md', 'git add index.md', 'git commit -m "Add dal"', 'git push', 'echo "<input>" > search.html', 'git add search.html', 'git commit -m "Add search box"', 'echo "input { width: 100%; }" > search.css', 'git add search.css', 'git commit -m "Style search box"']}
+  goal={[
+    ['search has both commits', 'g.has("search") && g.msg("search") === "Style search box" && g.only("search", "origin/main") === 2'],
+    ['main is back at origin/main', 'g.same("main", "origin/main")'],
+    ['You are on search', 'g.head() === "search"'],
+    ['Nothing is lost or left uncommitted', 'g.clean()'],
+  ]}
+  hint="A new branch made now points at your newest commit, so it keeps both. Then, still on main, git reset --hard origin/main moves main back. Finally switch to search."
+  solution={['git branch search', 'git reset --hard origin/main', 'git switch search']} />
+
+The order matters. Make the branch **first**, so the commits have a name, and only then move `main` back. Done the other way round, you'd need mission 6's reflog trick to find them again.
+
+### Mission 5: the detached HEAD experiment
+
+To try a double jump in the game, Mitu checked out an older commit and made two commits there. Git warned "You are in 'detached HEAD' state", but Mitu didn't read it. They are still detached. Save the experiment on a branch before it gets lost.
+
+<Lab id="s7-5" title="Mission 5: save detached HEAD work"
+  ask="Give the two experiment commits a branch called <b>jump-test</b> and be on it. Leave <b>main</b> as it is."
+  setup={['git init', 'echo "Level 1" > levels.txt', 'git add levels.txt', 'git commit -m "Add level 1"', 'echo "Level 2" >> levels.txt', 'git commit -am "Add level 2"', 'git checkout HEAD~1', 'echo "jump: 2" > physics.txt', 'git add physics.txt', 'git commit -m "Try double jump"', 'echo "gravity: low" >> physics.txt', 'git commit -am "Try low gravity"']}
+  goal={[
+    ['jump-test holds the two experiments', 'g.has("jump-test") && g.msg("jump-test") === "Try low gravity" && g.count("jump-test") === 3'],
+    ['You are on jump-test', 'g.head() === "jump-test"'],
+    ['main is unchanged', 'g.count("main") === 2 && g.msg("main") === "Add level 2"'],
+  ]}
+  hint="git status says HEAD detached. While you're still there, git switch -c makes a branch at the current commit and moves onto it."
+  solution={['git status', 'git switch -c jump-test']} />
+
+If Mitu had already switched back to `main`, the commits would be on no branch. Git prints their id in a warning when you leave ("Warning: you are leaving 2 commits behind..."), and the reflog has it too: `git branch jump-test ID` saves them.
+
+### Mission 6: the hard reset
+
+Mitu wanted to undo a single typo and typed `git reset --hard HEAD~2` instead of `HEAD~1`. Two good commits vanished from main. Get them back.
+
+<Lab id="s7-6" title="Mission 6: undo a hard reset"
+  ask="Bring <b>main</b> back to where it was before the reset, with all four commits and the files as they were."
+  setup={['git init', 'echo "Dal" > index.md', 'git add index.md', 'git commit -m "Add dal"', 'echo "Rice" >> index.md', 'git commit -am "Add rice"', 'echo "Fish curry" >> index.md', 'git commit -am "Add fish curry"', 'echo "Spices: cumin, chilli" > spices.txt', 'git add spices.txt', 'git commit -m "Add spice list"', 'git reset --hard HEAD~2']}
+  goal={[
+    ['main has 4 commits again', 'g.count("main") === 4'],
+    ['Its newest commit is Add spice list', 'g.msg("main") === "Add spice list"'],
+    ['The files are back in your folder', 'g.file("spices.txt") === "Spices: cumin, chilli" && g.file("index.md") === "Dal\\nRice\\nFish curry"'],
+  ]}
+  hint="git reflog shows the reset as the newest entry. The entry below it, HEAD@{1}, is where main was before. git reset --hard to that."
+  solution={['git reflog', 'git reset --hard HEAD@{1}']} />
+
+### Mission 7: the deleted branch
+
+Mitu tidied branches and ran `git branch -D dark-mode`, thinking it had been merged. It hadn't. Then they made another commit on main, so the deletion isn't the last thing in the reflog any more.
+
+<Lab id="s7-7" title="Mission 7: bring back a deleted branch"
+  ask="Recreate the branch <b>dark-mode</b> exactly as it was, with both of its commits. Stay on <b>main</b> and don't change it."
+  setup={['git init', 'echo "# Notes" > README.md', 'git add README.md', 'git commit -m "Start notes"', 'git switch -c dark-mode', 'echo "body { background: #111; }" > style.css', 'git add style.css', 'git commit -m "Add dark style"', 'echo "menu { background: #222; }" >> style.css', 'git commit -am "Darken the menu"', 'git switch main', 'git branch -D dark-mode', 'echo "Shopping: rice" > shopping.md', 'git add shopping.md', 'git commit -m "Add shopping list"']}
+  goal={[
+    ['dark-mode is back, ending at Darken the menu', 'g.has("dark-mode") && g.msg("dark-mode") === "Darken the menu" && g.count("dark-mode") === 3'],
+    ['main is unchanged', 'g.count("main") === 2 && g.msg("main") === "Add shopping list"'],
+    ['You are still on main', 'g.head() === "main"'],
+  ]}
+  hint="git reflog: find the line commit: Darken the menu (it's just before checkout: moving from dark-mode to main). git branch dark-mode followed by that line's id, or its HEAD@{n} name, recreates the branch."
+  solution={['git reflog', 'git branch dark-mode HEAD@{2}']} />
+
+### Mission 8: a key in the last commit
+
+The weather widget needs an API key, and Mitu put it straight into `settings.yml` and committed. They noticed before pushing. Take the key out of the commit (not just out of the next one), then push.
+
+<Lab id="s7-8" title="Mission 8: amend a secret out, then push"
+  ask="Change the commit <b>Add forecast widget</b> so that <code>settings.yml</code> keeps the line <code>units: metric</code> but has no <code>api_key</code> line, then push. GitHub must never see the key, and main should still have just 2 commits."
+  setup={['github create weather --readme', 'git clone https://github.com/you/weather.git', 'cd weather', 'echo "units: metric" > settings.yml', 'echo "api_key: wk_live_51f0c9" >> settings.yml', 'echo "show(forecast)" > widget.js', 'git add settings.yml widget.js', 'git commit -m "Add forecast widget"']}
+  goal={[
+    ['The commit\'s settings.yml has no key', 'g.file("settings.yml", "main") !== null && g.file("settings.yml", "main").indexOf("wk_live") < 0'],
+    ['It is still Add forecast widget, with widget.js, and main has 2 commits', 'g.msg("main") === "Add forecast widget" && g.count("main") === 2 && g.file("widget.js", "main") === "show(forecast)"'],
+    ['Pushed, and GitHub\'s copy has no key', 'g.pushed("main") && g.ghFile("settings.yml", "main").indexOf("wk_live") < 0'],
+    ['GitHub has just 2 commits', 'g.ghCount("main") === 2'],
+  ]}
+  hint="Rewrite the file without the key (echo 'units: metric' > settings.yml), stage it, then git commit --amend --no-edit replaces the commit. Nothing was pushed, so an ordinary git push works."
+  solution={['echo "units: metric" > settings.yml', 'git add settings.yml', 'git commit --amend --no-edit', 'git push']} />
+
+A real project would now read the key from an environment variable or an ignored `.env` file (station 2 of this line). And if the key had already been pushed, amending wouldn't be enough: you'd revoke it first, then clean history (line 4, station 5).
+
+### Mission 9: the bad merge on a shared main
+
+Mitu merged the <b>sound</b> branch into main and pushed. The sounds crash the game on some phones, so they have to come out. Since then, Sam has pushed level 2 on top. Main is shared, so no rewriting: undo the merge with a new commit.
+
+<Lab id="s7-9" title="Mission 9: revert a pushed merge"
+  ask="Get Sam's latest work, then undo the merge of <b>sound</b> on <b>main</b> without rewriting history, and push. GitHub's main must end with no <code>sound.txt</code> but still with Sam's level 2. Keep the <b>sound</b> branch, so the work can be fixed and merged again later."
+  setup={['github create game --readme', 'git clone https://github.com/you/game.git', 'cd game', 'echo "Level 1" > levels.txt', 'git add levels.txt', 'git commit -m "Add level 1"', 'git push', 'git switch -c sound', 'echo "jump: beep" > sound.txt', 'git add sound.txt', 'git commit -m "Add jump sound"', 'echo "coin: ding" >> sound.txt', 'git commit -am "Add coin sound"', 'git switch main', 'git merge --no-ff sound -m "Merge branch sound"', 'git push', 'github commit main "Add level 2" levels.txt="Level 1\\nLevel 2"']}
+  goal={[
+    ['GitHub\'s main has no sound.txt', 'g.ghFile("sound.txt", "main") === null'],
+    ['Sam\'s level 2 is still there', 'g.ghFile("levels.txt", "main") === "Level 1\\nLevel 2"'],
+    ['History was not rewritten: the merge is still in it', 'g.ghMerges("main") === 1 && g.ghMsgs("main").indexOf("Merge branch sound") >= 0'],
+    ['A revert is the newest commit, and it is pushed', 'g.pushed("main") && g.ghMsgs("main")[0].indexOf("Revert") === 0'],
+    ['The sound branch still has its work', 'g.has("sound") && g.file("sound.txt", "sound") !== null'],
+  ]}
+  hint="git pull brings in Sam's commit. git log --oneline shows the merge is now HEAD~1. A merge has two parents, so tell revert which side was main's: git revert -m 1 HEAD~1 --no-edit. Then push."
+  solution={['git pull --ff-only', 'git log --oneline', 'git revert -m 1 HEAD~1 --no-edit', 'git push']} />
+
+`-m 1` says "parent 1, the main line, is the one to go back to". Remember the catch from line 4, station 3: when the sound work is fixed, merging `sound` again won't bring back the reverted commits, because Git sees them as already merged. Revert the revert first, then merge the fixes.
+
+### Mission 10: a rebase onto the wrong branch
+
+Mitu wanted to update the <b>photos</b> branch with the newest main and typed `git rebase experimental` by mistake. Now photos carries two half-finished experimental commits that must not go into a pull request. Undo the rebase and do the one that was meant.
+
+<Lab id="s7-10" title="Mission 10: undo a rebase, then redo it right"
+  ask="Make <b>photos</b> hold only its own two commits, <b>Add dal photo</b> and <b>Add rice photo</b>, replayed on top of the newest <b>main</b>, in a straight line, with nothing from <b>experimental</b>. Don't change <b>experimental</b>."
+  setup={['git init', 'echo "Dal" > index.md', 'git add index.md', 'git commit -m "Start recipes"', 'git switch -c experimental', 'echo "beta: on" > flags.txt', 'git add flags.txt', 'git commit -m "Turn on beta features"', 'echo "chat: on" >> flags.txt', 'git commit -am "Add chat flag"', 'git switch main', 'echo "Rice" >> index.md', 'git commit -am "Add rice"', 'git switch -c photos HEAD~1', 'echo "dal.jpg" > photos.txt', 'git add photos.txt', 'git commit -m "Add dal photo"', 'echo "rice.jpg" >> photos.txt', 'git commit -am "Add rice photo"', 'git rebase experimental']}
+  goal={[
+    ['photos is built on the newest main', 'g.ancestor("main", "photos")'],
+    ['Nothing from experimental is in photos', '!g.ancestor("experimental~1", "photos") && g.file("flags.txt", "photos") === null'],
+    ['photos has just its two commits on top of main, in a line', 'g.only("photos", "main") === 2 && g.msg("photos") === "Add rice photo" && g.linear("photos")'],
+    ['experimental is unchanged', 'g.count("experimental") === 3'],
+  ]}
+  hint="The rebase saved the old position in ORIG_HEAD. git reset --hard ORIG_HEAD puts photos back as it was. Then git rebase main is the rebase you meant."
+  solution={['git reset --hard ORIG_HEAD', 'git rebase main']} />
+
+If you'd already done something else that moves `ORIG_HEAD` (another reset or merge), use the branch's own reflog instead: `git reflog photos` lists every position of `photos`, and the entry just before `rebase (finish)` is the old tip.
+
+## When the rescue goes wrong
+
+- **You fixed it, then made it worse.** Rescues are moves too, so they're in the reflog. `git reflog` and `git reset --hard HEAD@{n}` work on a botched rescue just as on the original mistake. A `backup` branch made before you started is even quicker.
+- **Rewriting something already pushed.** If `git push` is rejected right after an amend, reset or rebase, stop. Was the branch shared? If only you use it (your own pull request branch), `git push --force-with-lease` is fine. If others pull from it, undo your rewrite with the reflog and use `git revert` instead.
+- **Panicking in the middle of a merge or rebase.** You haven't broken anything yet. `git merge --abort` or `git rebase --abort` puts everything back as it was before the command started.
+- **Losing uncommitted work to a fix.** `git reset --hard`, `git restore` and `git switch --force` overwrite uncommitted changes, and Git keeps no copy. Commit or stash first; a messy "WIP" commit is easy to amend away later.
+- **Waiting too long.** Unreachable commits survive for weeks, not forever, and `ORIG_HEAD` only remembers the last big move. Rescue soon, then relax.
+- **Fixing on the wrong copy.** On a team, the commit you want may exist only on a teammate's laptop or on GitHub. `git fetch` first, and look at `git log --oneline --all` including `origin/` branches before you decide something is gone.
+
+## Quiz
+
+<Quiz q={[
+  {q: 'You ran git reset --hard HEAD~3 by mistake a minute ago. What gets your commits back?', o: ['git revert HEAD~3', 'git reset --hard HEAD@{1}', 'git pull', 'Nothing: a hard reset deletes commits'], a: 1, w: 'The reset only moved the branch. HEAD@{1} is where HEAD was one move ago, just before the reset, and the commits are still in the repository.'},
+  {q: 'A merge on main was pushed and teammates have pulled it. How do you undo it?', o: ['git reset --hard HEAD~1 and git push --force', 'git branch -D main', 'git revert -m 1 MERGE-ID, then push', 'git rebase -i and drop the merge'], a: 2, w: 'On a shared branch you add a commit instead of rewriting. -m 1 tells revert to go back to the first parent, the main line.'},
+  {q: 'You made two commits on main that belong on a new branch, and haven\'t pushed. Which order is right?', o: ['git branch feature, then git reset --hard origin/main', 'git reset --hard origin/main, then git branch feature', 'git switch -c feature, then git push', 'git revert both, then git switch -c feature'], a: 0, w: 'Name the commits first, so they stay reachable, then move main back. The other order leaves them on no branch.'},
+  {q: 'What does ORIG_HEAD hold right after git rebase main finishes?', o: ['The tip of main', 'The first commit of the repository', 'Nothing: rebase does not set it', 'Where your branch was before the rebase'], a: 3, w: 'reset, merge and rebase save the old position in ORIG_HEAD, so git reset --hard ORIG_HEAD undoes them, until the next such command overwrites it.'},
+  {q: 'Which of these can Git NOT bring back?', o: ['A branch deleted with git branch -D', 'Edits you never committed or stashed, thrown away by git reset --hard', 'Commits made on a detached HEAD', 'A stash entry dropped five minutes ago'], a: 1, w: 'Committed and stashed work is in the object database and can be found with the reflog or git fsck. Uncommitted edits were never saved, so an overwrite destroys them.'},
+]} />
+
+## Exercises
+
+<details>
+<summary>1. Diagnose before you fix</summary>
+
+For each situation, say which question of the decision tree decides it and which command you'd use: (a) `git push` says `! [rejected] main -> main (fetch first)`; (b) `git log` no longer shows yesterday's commit after you ran `git rebase -i` and dropped a line by mistake; (c) `git status` says `You have unmerged paths` and you want to start the merge again later.
+
+Answer: (a) The work is shared and the remote has commits you don't (question 2): `git pull --rebase`, then `git push`. (b) Committed, not pushed, and `git log` can't show it (question 3, "no"): find the commit in `git reflog` and `git reset --hard HEAD@{n}` to the entry before the rebase started (or `git reset --hard ORIG_HEAD` straight away). (c) You're in the middle of a merge, nothing is lost yet: `git merge --abort`.
+</details>
+
+<details>
+<summary>2. Write your own mission</summary>
+
+Write the setup commands for a new mission: "Mitu amended a commit that was already pushed, and now `git push` is rejected. Their branch is shared, so they must not force-push." Then write the fix.
+
+Answer (one possible setup, in a fresh folder):
+
+```console
+$ git init -q notes && cd notes
+$ echo "a" > a.txt && git add a.txt && git commit -qm "Add a"
+$ git clone -q --bare . ../notes-remote.git && git remote add origin ../notes-remote.git
+$ git push -q -u origin main
+$ echo "b" > b.txt && git add b.txt && git commit -q --amend --no-edit
+$ git push
+```
+
+The last push is rejected. The fix, since the branch is shared: put `main` back to the pushed commit and make the change as a new commit instead.
+
+```console
+$ git reset --soft origin/main
+$ git commit -m "Add b"
+$ git push
+```
+
+`--soft` moves the branch back but keeps `b.txt` staged, so the new commit holds it.
+</details>
+
+<details>
+<summary>3. Find a lost commit with only fsck</summary>
+
+You committed on a detached HEAD weeks ago, switched away, and the commits have dropped out of `git reflog -n 20`. Describe how to find them.
+
+Answer: run `git reflog` without `-n` (the full list goes back weeks), or search it: `git reflog | grep "commit:"`. If the reflog entries have expired, `git fsck --lost-found` lists dangling commits; `git show ID` on each one shows what it holds. When you find it, `git branch rescued ID`. If garbage collection has already run since the entries expired, the commits are gone, which is why rescuing early matters.
+</details>
+
+## Build: ten Git emergencies solved
+
+1. Work through the ten missions above in order. For each one, before typing a fix, say out loud (or write down) the answer to the three questions: committed? shared? visible in `git log`?
+2. Use the solution button only after you've tried. If you used it, reset the mission and do it again from memory.
+3. Now do three of them for real on your own computer. Make a practice repository, recreate mission 4 (commits on the wrong branch), mission 6 (a hard reset) and mission 7 (a deleted branch) with real commands, and rescue them. Compare the real `git reflog` output with the playground's.
+4. Write your own rescue card: the table in "The toolbox", in your own words, saved somewhere you'll find it in a panic (a note on your phone, or a `RESCUE.md` in your dotfiles).
+5. Make the routine quick to type. An alias such as `git config --global alias.lg "log --oneline --graph --all"` turns the second look into `git lg` (line 6, station 5). And learn `git push --force-with-lease` as your only kind of force push (line 3, station 4), so a rescue can never wipe out a teammate's work.
+
+| Command | What it rescues |
+| --- | --- |
+| `git status`, `git log --oneline --all`, `git reflog` | Nothing: they look. Always run them first |
+| `git branch backup` | Leaves a way back before a risky fix |
+| `git commit --amend` | The last commit's message or files (unpushed) |
+| `git reset --hard HEAD@{n}` / `ID` | A branch moved too far back, or a bad rewrite |
+| `git reset --hard ORIG_HEAD` | The last reset, merge or rebase |
+| `git branch NAME ID` | A deleted branch, or commits on no branch |
+| `git switch -c NAME` | Commits on a detached HEAD |
+| `git stash list` / `git stash pop` | Forgotten work in the stash |
+| `git fsck --lost-found` / `git stash apply ID` | A dropped stash, or commits the reflog has lost |
+| `git pull --rebase` then `git push` | A push rejected because others pushed first |
+| `git revert ID` / `git revert -m 1 MERGE` | A bad commit or merge that is already shared |
+| `git merge --abort` / `git rebase --abort` | A merge or rebase you're stuck in |

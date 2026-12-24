@@ -1,0 +1,781 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Releasing software: changelogs, packages and automation"
+line: g
+module: g5
+meta: "about 60 minutes · real Git sessions · 1 playground · 4 challenges · 5-question quiz · 3 exercises"
+lede: "A release is a tag plus everything people need to use it: notes about what changed, files to download, maybe a package to install. Learn to cut one by hand with Git, then hand the boring parts to GitHub Actions, so that pushing a tag publishes the release, its files and a container image, and robots like release-please and Dependabot keep the version numbers and dependencies moving."
+---
+import Fig from '../../components/Fig.astro';
+import Lab from '../../components/Lab.astro';
+import Quiz from '../../components/Quiz.astro';
+import Callout from '../../components/Callout.astro';
+
+## The picture
+
+<Fig name="g5-pipeline" caption="One push of a tag starts it all. A workflow that listens for tags named <code>v*</code> tests and builds the code, then publishes a GitHub Release with notes and files, and a container image to <code>ghcr.io</code>." />
+
+Three ideas carry this lesson:
+
+1. **A release starts with a tag.** Station 3·6 showed how an annotated tag like `v1.1.0` marks a version. Everything in this lesson hangs off that tag: the notes say what changed since the last tag, and the files are built from the tagged commit.
+2. **Do it by hand once, then automate it.** When you know which Git commands find the changes, bump the version and push the tag, you can write a workflow that does the rest every time, the same way, with nothing forgotten.
+3. **Good commit messages make releases almost free.** If every commit says whether it's a feature, a fix or a breaking change (Conventional Commits, station 1·8), a tool can pick the next version number and write the changelog for you.
+
+## What a release is made of
+
+Mitu's timetable app has users now. When Mitu says "version 1.1.0 is out", those users expect a few things:
+
+| Part | What it is | Who makes it |
+| --- | --- | --- |
+| A **tag** | `v1.1.0`, an annotated tag on the exact commit that was released | You, with `git tag -a`, or a release tool |
+| A **version number in the code** | `"version": "1.1.0"` in `package.json`, `pom.xml`, `Cargo.toml` and so on | You, or a release tool |
+| A **changelog** | A file, usually `CHANGELOG.md`, listing what changed in every version | You, or a release tool |
+| **Release notes** | The text on the GitHub Release page for this one version | You, GitHub's **Generate release notes**, or a release tool |
+| **Release files** (assets) | Zips, installers or programs people download from the Release page | A build, usually in a workflow |
+| **Packages** | The same code published to a registry (npm, Maven, a container registry) so tools can install it | A workflow |
+
+You don't need all of these. A small game might need only a tag, notes and a zip. A library needs a package. But the order is always the same: decide what's in the release, write down what changed, set the version, tag, then build and publish from the tag.
+
+## Cut a release by hand first
+
+Mitu released `v1.0.0` a while ago. Since then Mitu and Sam have pushed four more commits, and every message follows Conventional Commits: a type (`feat`, `fix`, `docs`, `chore` and so on), a colon, then the description.
+
+```console run setup=g5-timetable
+$ git log --oneline --decorate
+9513985 (HEAD -> main, origin/main) feat: export the week to a calendar file
+f82c890 docs: explain how to add a class
+2ca0b0f feat: add dark mode
+413b977 fix: show the room on small screens
+31d466e (tag: v1.0.0) fix: sort classes by start time
+3a2ac1e feat: show this week's classes
+1428f3a chore: start the timetable app
+$ git describe
+v1.0.0-4-g9513985
+$ git describe --abbrev=0
+v1.0.0
+```
+
+`git describe` says the code is now four commits past `v1.0.0`. `--abbrev=0` gives just the last release's tag, which is what release scripts usually want first.
+
+### Find what changed
+
+A tag works anywhere Git wants a commit, so `v1.0.0..main` means "commits on `main` that aren't in `v1.0.0`": exactly the commits since the last release. `--format` picks what to print for each one (`%s` is the subject, `%an` the author's name), and `--grep` keeps only commits whose message matches a pattern. Patterns are regular expressions, and `^` means "at the start of a line":
+
+```console run
+$ git log --oneline v1.0.0..main
+9513985 feat: export the week to a calendar file
+f82c890 docs: explain how to add a class
+2ca0b0f feat: add dark mode
+413b977 fix: show the room on small screens
+$ git log --format='- %s (%an)' v1.0.0..main
+- feat: export the week to a calendar file (Sam)
+- docs: explain how to add a class (Mitu Akter)
+- feat: add dark mode (Sam)
+- fix: show the room on small screens (Mitu Akter)
+$ git log --format='- %s' --grep='^feat' v1.0.0..main
+- feat: export the week to a calendar file
+- feat: add dark mode
+$ git log --format='- %s' --grep='^fix' v1.0.0..main
+- fix: show the room on small screens
+$ git shortlog -sn v1.0.0..main
+     2	Mitu Akter
+     2	Sam
+$ git diff --stat v1.0.0 main
+ README.md   | 3 +++
+ calendar.js | 1 +
+ style.css   | 2 ++
+ 3 files changed, 6 insertions(+)
+```
+
+`git shortlog -sn` counts commits per author (`-s` for a summary, `-n` to sort by number), handy for thanking people. `git diff --stat` shows which files changed between the two versions.
+
+Now choose the version number. Under semantic versioning (station 3·6) the commits decide it: there are new features (`feat`) and nothing breaks, so the MINOR number goes up and PATCH goes back to 0. The next version is **1.1.0**.
+
+### Write the changelog, bump the version, tag
+
+A **changelog** is a file that lists, for every version, what changed, newest version at the top. It's written for the people who *use* the project, so it groups changes by what they mean to them, not by who made them. Mitu builds the 1.1.0 entry from the log, removing the `feat: ` and `fix: ` prefixes with `sed`:
+
+```console run
+$ cat > CHANGELOG.md <<'EOF'
+# Changelog
+
+## 1.1.0
+
+### Features
+EOF
+$ git log --format='- %s' --grep='^feat' v1.0.0..main | sed 's/^- feat: /- /' >> CHANGELOG.md
+$ printf '\n### Bug fixes\n' >> CHANGELOG.md
+$ git log --format='- %s' --grep='^fix' v1.0.0..main | sed 's/^- fix: /- /' >> CHANGELOG.md
+$ cat CHANGELOG.md
+# Changelog
+
+## 1.1.0
+
+### Features
+- export the week to a calendar file
+- add dark mode
+
+### Bug fixes
+- show the room on small screens
+```
+
+The `docs:` commit is left out on purpose: users don't care. Next, the version number inside the code. The app is a Node project, so the version lives in `package.json`:
+
+```console run
+$ sed -i 's/"version": "1.0.0"/"version": "1.1.0"/' package.json
+$ git add CHANGELOG.md package.json
+$ git commit -m "chore(release): 1.1.0"
+[main 0125780] chore(release): 1.1.0
+ 2 files changed, 11 insertions(+), 1 deletion(-)
+ create mode 100644 CHANGELOG.md
+$ git tag -a v1.1.0 -m "Version 1.1.0"
+$ git push --follow-tags
+To https://github.com/mitu/timetable.git
+   9513985..0125780  main -> main
+ * [new tag]         v1.1.0 -> v1.1.0
+$ git describe
+v1.1.0
+```
+
+The release commit holds the changelog and the new version, and the tag sits on that commit, so anyone who checks out `v1.1.0` finds `"version": "1.1.0"` inside it. `git push --follow-tags` sent `main` and the annotated tag together (station 3·6).
+
+<Callout kind="tip" title="Real projects use npm version">
+In a Node project, <code>npm version minor</code> does the bump, the commit and the tag in one go: it changes <code>package.json</code>, commits with the message <code>1.1.0</code> and makes the tag <code>v1.1.0</code>. Other ecosystems have their own tools (<code>cargo release</code>, <code>mvn release:prepare</code>, <code>poetry version</code>). Underneath they all do what you just did.
+</Callout>
+
+### Two handy questions for scripts
+
+Release scripts often need "what was the release before this one?" Ask `git describe` about the tagged commit's parent (`v1.1.0^`): the nearest tag behind it is the previous release. And `git ls-remote --tags` confirms what GitHub has:
+
+```console run
+$ git describe --abbrev=0 v1.1.0^
+v1.0.0
+$ git ls-remote --tags origin
+1ccfd25c4192207c71bcc77df34b172f4c94b5c1	refs/tags/v1.0.0
+31d466ed643b535e11b11538154b1e93c5b5b97a	refs/tags/v1.0.0^{}
+ff54cb8d576116909c498e326bdae05adb50ebcb	refs/tags/v1.1.0
+0125780d6c254adf89545b1829ba23b4f0422967	refs/tags/v1.1.0^{}
+```
+
+### Files to download
+
+GitHub adds **Source code (zip)** and **Source code (tar.gz)** to every release by itself. It makes them with the same Git feature you can use yourself, `git archive`, which packs the files of any commit (never the `.git` folder, and never untracked files):
+
+```console run
+$ git archive --format=zip --prefix=timetable-1.1.0/ -o timetable-1.1.0.zip v1.1.0
+$ git archive --format=tar.gz --prefix=timetable-1.1.0/ -o timetable-1.1.0.tar.gz v1.1.0
+$ ls timetable-1.1.0.*
+timetable-1.1.0.tar.gz
+timetable-1.1.0.zip
+```
+
+`--prefix` puts everything inside a folder, so unpacking doesn't spill files into the user's current folder. For a project that has to be *built* (compiled, bundled, packaged as an installer), the files people want come from a build, and that's a job for a workflow.
+
+<Callout kind="core">
+Most of a release is just Git: a range (<code>v1.0.0..main</code>) for the changes, a commit for the version bump, an annotated tag for the name. That's why every release tool you'll meet asks for the full history and the tags: without them, it can't work out what changed since the last release.
+</Callout>
+
+## Release notes: write them, or let GitHub write them
+
+A changelog covers every version in one file. **Release notes** are the text on one GitHub Release's page. Many projects copy the version's changelog entry into the notes; others let GitHub generate them.
+
+On github.com, **Releases > Draft a new release**, choose the tag, and press **Generate release notes**. GitHub lists the **pull requests** merged between the previous release and this tag (not single commits), each with its title, author and number, then a **New Contributors** section and a **Full Changelog** link that compares the two tags. From the terminal, the GitHub CLI does the same:
+
+```console
+$ gh release create v1.1.0 --title "Timetable 1.1.0" --generate-notes
+$ gh release create v1.1.0 --notes-file notes.md timetable-1.1.0.zip
+$ gh release create v1.2.0-rc.1 --prerelease --generate-notes
+```
+
+The first generates the notes, the second takes them from a file (your changelog entry, say) and attaches a zip, the third marks a test version as a **pre-release**, so it isn't shown as the latest release. Files listed after the tag are uploaded as **assets**. `gh release upload v1.1.0 more.zip` adds files to a release that already exists, and `gh release view v1.1.0` shows one.
+
+### Sort generated notes into sections
+
+Generated notes come as one long list unless the repository has a `.github/release.yml` file. It sorts the pull requests into sections by their **labels**, in the order you list them; a pull request goes into the first section that matches, and `"*"` matches everything left:
+
+```yaml
+changelog:
+  exclude:
+    labels:
+      - skip-release-notes
+  categories:
+    - title: Breaking changes
+      labels:
+        - breaking-change
+    - title: New features
+      labels:
+        - enhancement
+    - title: Bug fixes
+      labels:
+        - bug
+    - title: Dependencies
+      labels:
+        - dependencies
+    - title: Other changes
+      labels:
+        - "*"
+```
+
+So the notes are only as good as your pull request titles and labels. Label pull requests as they're merged (or with a workflow that labels them from their titles) and the notes write themselves. Dependabot, at the end of this lesson, labels its pull requests `dependencies`, so its updates land in their own section.
+
+<Callout kind="gh" title="Keep a Changelog">
+Many projects follow the format at <code>keepachangelog.com</code>: a <code>CHANGELOG.md</code> with a section per version, newest first, each split into Added, Changed, Deprecated, Removed, Fixed and Security, plus an Unreleased section at the top where changes collect until the next release. It's a convention, not a tool, and it reads well on GitHub.
+</Callout>
+
+## A workflow that releases every tag
+
+Doing all of this by hand is fine once. Done every month, someone eventually forgets the zip or builds from the wrong commit. A **release workflow** makes it the same every time. Line 8 started with workflows (station 8·1); this one runs whenever a tag that starts with `v` is pushed:
+
+```yaml workflow
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install, test and build
+        run: |
+          npm ci
+          npm test
+          npm run build
+
+      - name: Pack the build
+        run: zip -r "timetable-${GITHUB_REF_NAME}.zip" dist
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          extra=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then extra+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" "timetable-${GITHUB_REF_NAME}.zip" \
+            --title "Timetable ${GITHUB_REF_NAME#v}" --generate-notes --verify-tag "${extra[@]}"
+```
+
+Read it from the top:
+
+- **`on: push: tags: ['v*']`** runs the workflow when a tag matching `v*` is pushed, and not for ordinary branch pushes. The pattern is a glob: `v*` matches `v1.1.0` and `v2.0.0-rc.1`. A stricter pattern such as `'v[0-9]+.[0-9]+.[0-9]+'` would skip pre-releases.
+- **`permissions: contents: write`**: every workflow gets a token, `GITHUB_TOKEN`, and creating a release needs write access to the repository's contents. Without this line the token may be read-only, and the last step fails with `HTTP 403`.
+- **`actions/checkout@v4`** checks out the commit the tag points at. `GITHUB_REF_NAME` is a variable every job gets: here it's the tag's name, `v1.1.0` (the full name, `refs/tags/v1.1.0`, is in `GITHUB_REF`).
+- The build steps are the same ones your CI runs (station 8·2). If the tests fail, the job stops, and no release is published.
+- **`gh release create`** is the GitHub CLI, already installed on GitHub's runners. It reads the token from `GH_TOKEN`. `--verify-tag` makes it fail if the tag isn't on GitHub, instead of creating one; `${GITHUB_REF_NAME#v}` is the tag without its `v` (a shell trick); and the `extra` list adds `--prerelease` when the tag has a hyphen in it, like `v1.2.0-rc.1`.
+
+Now Mitu's whole release is: write the changelog, bump the version, `git tag -a`, `git push --follow-tags`. A few minutes later the Release page has notes and a zip. Watch it happen in the **Actions** tab, or with `gh run watch` (station 8·6).
+
+<Callout kind="tip" title="Or use a ready-made action">
+Instead of the <code>gh</code> step, many workflows use <code>softprops/action-gh-release@v2</code>, which creates the release (or updates it if it exists) and uploads files matching a pattern. Both are fine. With the action, the last step becomes:
+
+```yaml
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: timetable-*.zip
+          generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
+```
+</Callout>
+
+### Build files for every system
+
+A program for Windows, macOS and Linux needs a build on each. A **matrix** (station 8·2) runs the build job on three runners; each saves its zip as an **artifact**, and one last job collects them and publishes the release:
+
+```yaml workflow
+name: Release builds
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm run package
+      - uses: actions/upload-artifact@v4
+        with:
+          name: build-${{ matrix.os }}
+          path: out/*.zip
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release create "$GITHUB_REF_NAME" out/*.zip --generate-notes --verify-tag
+```
+
+Three things worth noticing. `npm run package` stands for whatever your project's packaging script is; it should leave one zip per system in `out/`. Only the `release` job gets `contents: write`; the builds stay read-only, which is safer (station 8·3). And the release job never checks out the code, so `gh` can't guess the repository from a `.git` folder: `GH_REPO` tells it.
+
+| | Workflow artifact | Release asset |
+| --- | --- | --- |
+| Made with | `actions/upload-artifact` | `gh release create` or `upload`, or the Release page |
+| Who can download | People with access to the repository, from the run's page | Anyone who can see the release (everyone, for a public repository) |
+| Kept for | 90 days by default, then deleted | Until you delete the release |
+| Use it for | Passing files between jobs, test reports, nightly builds | The files of a real version |
+
+## GitHub Packages and the container registry
+
+Release files are for people. **Packages** are for tools: `npm install`, `docker pull`, Maven and the like download them by name and version. **GitHub Packages** is GitHub's package hosting. It has registries for npm, Maven, Gradle, NuGet and RubyGems, plus the **Container registry** at `ghcr.io` for Docker and other container images. Packages show on your profile and in the **Packages** section of the repository's page. Public packages are free; private ones count against your plan's storage and transfer allowance.
+
+### A container image on every tag
+
+A **container image** is a whole runnable environment (an operating system's basics, Node, and the app) packed into layers. If the repository has a `Dockerfile`, this workflow builds an image and pushes it to `ghcr.io` with the tag's version as its name:
+
+```yaml workflow
+name: Container image
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository }}:${{ github.ref_name }}
+            ghcr.io/${{ github.repository }}:latest
+```
+
+- **`packages: write`** lets `GITHUB_TOKEN` push to the registry. No password or personal token is needed.
+- **`docker/login-action`** signs Docker in to `ghcr.io` as whoever started the run, using the workflow's token.
+- **`docker/build-push-action`** builds the image from the `Dockerfile` in `context` and pushes it with both tags: `ghcr.io/mitu/timetable:v1.1.0` and `ghcr.io/mitu/timetable:latest`. (`setup-buildx-action` prepares Docker's builder first.)
+
+Anyone allowed to see the package can then run it:
+
+```console
+$ docker pull ghcr.io/mitu/timetable:v1.1.0
+$ docker run --rm -p 8080:8080 ghcr.io/mitu/timetable:v1.1.0
+```
+
+<Callout kind="warn" title="Two classic ghcr.io failures">
+Image names must be lower case. <code>github.repository</code> is <code>owner/name</code> exactly as on GitHub, so a repository called <code>Mitu/Timetable</code> gives an invalid name: write the name in lower case yourself in that case. And if the push fails with <code>denied</code> or <code>403</code>, the job is missing <code>packages: write</code>. Also check the new package's visibility on its page (<b>Package settings</b>): if you want anyone to pull it, it must be public.
+</Callout>
+
+To link an image to its repository (so the package page shows the README and the repository lists the package), add a label to the `Dockerfile`: `LABEL org.opencontainers.image.source=https://github.com/mitu/timetable`. Images pushed by a workflow in the repository usually get linked anyway.
+
+### An npm package
+
+The npm registry works the same way. The package name must be **scoped** with the owner's name, as in `"name": "@mitu/timetable"` in `package.json`, and `actions/setup-node` points npm at GitHub's registry:
+
+```yaml workflow
+name: Publish to GitHub Packages
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://npm.pkg.github.com
+      - run: npm ci
+      - run: npm publish
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+```
+
+`registry-url` makes `setup-node` write an `.npmrc` file that sends `npm publish` to `npm.pkg.github.com` and reads the token from `NODE_AUTH_TOKEN`. To publish to the public npm registry (`registry.npmjs.org`) instead, use that address and an npm access token stored as a secret, or npm's trusted publishing, which needs no long-lived token.
+
+Note that installing from GitHub's npm registry needs a login too, even for public packages. That's one reason most open-source JavaScript libraries publish to npmjs.com, and use GitHub Packages for private, in-company packages.
+
+## Let a robot pick the version
+
+Mitu's hand-made release had one step that needed thinking: reading the commits and choosing 1.1.0. With Conventional Commits (station 1·8: [good commits](/learn-git/lessons/good-commits/)), even that is mechanical:
+
+<Fig name="g5-robots" caption="Conventional Commits decide the next version: any breaking change raises MAJOR, otherwise any feature raises MINOR, otherwise a fix raises PATCH. release-please collects them in a release pull request; merging it tags and publishes the release." />
+
+| Commits since the last release include | Next version after 1.1.0 |
+| --- | --- |
+| Only `fix:` (and `docs:`, `chore:`, `test:` ...) | 1.1.1 (PATCH) |
+| At least one `feat:` | 1.2.0 (MINOR) |
+| A `!` after the type (`feat!:`, `fix!:`), or a `BREAKING CHANGE:` footer | 2.0.0 (MAJOR) |
+
+Two popular tools read the commits, choose the version, write the changelog and publish the release for you. Both are free and open source.
+
+### release-please: a release pull request
+
+**release-please** (by Google) watches `main`. Every time you push, it updates one standing **release pull request**, with a title like `chore(main): release 1.2.0`, that bumps the version in your project files and adds the new section to `CHANGELOG.md`. Nothing is released until a person merges that pull request; then release-please tags the merge commit and creates the GitHub Release with the changelog entry as its notes.
+
+```yaml workflow
+name: release-please
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  release-please:
+    runs-on: ubuntu-latest
+    steps:
+      - id: release
+        uses: googleapis/release-please-action@v4
+        with:
+          release-type: node
+
+      - uses: actions/checkout@v4
+        if: ${{ steps.release.outputs.release_created }}
+
+      - name: Build and attach the zip
+        if: ${{ steps.release.outputs.release_created }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.release.outputs.tag_name }}
+        run: |
+          npm ci
+          npm run build
+          zip -r "timetable-$TAG.zip" dist
+          gh release upload "$TAG" "timetable-$TAG.zip"
+```
+
+`release-type: node` tells it the version lives in `package.json` (there are types for Python, Java, Rust, Go, a plain `simple` type that keeps the version in a `version.txt` file, and more). On most pushes, the first step just updates the release pull request and the other two steps are skipped. On the push that merges it, the step publishes the release and sets the outputs `release_created` and `tag_name`, so the next steps build and attach the files.
+
+<Callout kind="warn" title="Why not just listen for the tag?">
+release-please makes its tag with the workflow's own <code>GITHUB_TOKEN</code>, and GitHub deliberately doesn't start new workflow runs for events made with that token (so workflows can't set off endless chains of each other). A separate workflow with <code>on: push: tags</code> would never run. Do the build in the same workflow, as above, or give release-please a different token.
+</Callout>
+
+### semantic-release: no pull request at all
+
+**semantic-release** goes further: every push to `main` that contains a `feat` or `fix` is released straight away. It works out the version, writes the notes, makes the tag and the GitHub Release, and can publish to npm and comment on the issues and pull requests it released. There's no human step, so it suits libraries with good tests, where every merged change should ship.
+
+```yaml workflow
+name: semantic-release
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npx semantic-release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+```
+
+`fetch-depth: 0` matters: by default `actions/checkout` fetches only the newest commit and no tags, and semantic-release needs the whole history and every tag to find the last release. Its behaviour is set by plugins in a config file such as `.releaserc.json`; the defaults analyse commits, write notes, publish to npm (which needs an `NPM_TOKEN` secret, or npm's trusted publishing) and create the GitHub Release.
+
+| | Release by hand | release-please | semantic-release |
+| --- | --- | --- | --- |
+| Who picks the version | You | The tool, from commit types | The tool, from commit types |
+| When a release happens | When you tag | When someone merges the release pull request | On every push to `main` with a `feat` or `fix` |
+| Writes `CHANGELOG.md` | You | Yes, in the release pull request | Only with an extra plugin |
+| Needs Conventional Commits | No | Yes | Yes |
+| Good for | Small projects, games, learning | Apps and libraries that want a human to say "ship it" | Libraries with strong tests and frequent releases |
+
+If your team squashes pull requests (station 7·2), the pull request **title** becomes the commit message on `main`, so it's the title that must follow Conventional Commits.
+
+## Dependabot version updates
+
+Releases also go stale from the outside: the libraries and actions your project uses keep releasing too. **Dependabot** is GitHub's built-in robot that opens pull requests to update them. With **version updates** switched on, it checks on a schedule and opens a pull request for each new version, with the library's release notes inside, so CI tests the update before anyone merges it. You switch it on with a file, `.github/dependabot.yml`:
+
+```yaml
+version: 2
+updates:
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "chore"
+    groups:
+      dev-tools:
+        dependency-type: "development"
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+```
+
+- **`version: 2`** is the version of the file format, and it's always 2.
+- Each entry under **`updates`** is one **package ecosystem** (`npm`, `pip`, `maven`, `gradle`, `nuget`, `cargo`, `gomod`, `bundler`, `composer`, `docker`, `github-actions` and others) and the **`directory`** where its manifest lives (`/` is the top of the repository; for `github-actions` it's `/`, and Dependabot looks in `.github/workflows`).
+- **`schedule: interval`** is `daily`, `weekly` or `monthly`.
+- **`commit-message: prefix`** starts its commit messages and pull request titles with `chore`, so they fit Conventional Commits and don't trigger a release by themselves.
+- **`groups`** bundles updates into one pull request: here, every development-only dependency (test tools, linters) together.
+
+Dependabot labels its pull requests `dependencies`, which is why the `release.yml` above had a section for them. The `github-actions` entry is the one people forget: it keeps `actions/checkout@v4` and friends up to date in your workflows. Station 9·3 covers Dependabot's other job, **security updates**, which fix known vulnerabilities, and the alerts behind them.
+
+<Callout kind="gh" title="Where to see it">
+After you push <code>dependabot.yml</code>, open <b>Insights &gt; Dependency graph &gt; Dependabot</b> to see when each ecosystem was last checked and to check now. Dependabot's pull requests come from the author <code>dependabot[bot]</code>, and you review and merge them like anyone else's.
+</Callout>
+
+## Try it
+
+The pretend GitHub has `you/timetable` with a released `v1.0.0`, and Sam has pushed three more commits, written in Conventional Commits. Pull them, look at what changed since the release, choose the version, tag it and push it. `github commit main "feat: ..."` adds more commits as Sam, and `github tag NAME` publishes a release on GitHub's side.
+
+<Lab title="A timetable app between releases"
+  setup={['github create timetable --readme', 'git clone https://github.com/you/timetable.git', 'cd timetable', 'echo "classes: []" > app.txt', 'git add app.txt', 'git commit -m "feat: show this week\'s classes"', 'git tag -a v1.0.0 -m "Version 1.0.0"', 'git push --follow-tags', 'github commit main "fix: sort classes by start time" app.txt="classes: [] sorted"', 'github commit main "feat: add dark mode" style.txt=dark', 'github commit main "docs: explain how to add a class" README.md="# timetable\\nEdit app.txt to add a class."']}
+  intro="You're in ~/timetable. Try: git pull, git describe, git log --oneline v1.0.0..main, git log --oneline --grep feat, git tag -a v1.1.0 -m 'Version 1.1.0', git push --follow-tags, git describe." />
+
+## Challenges
+
+<Lab id="g5-1" title="Choose the version and release it"
+  ask="Sam pushed two commits to GitHub since <b>v1.0.0</b>: a feature and a fix. Bring your <code>main</code> up to date, then release it: put an <b>annotated</b> tag with the right semantic version on the newest commit and push the tag to GitHub."
+  setup={['github create timetable --readme', 'git clone https://github.com/you/timetable.git', 'cd timetable', 'echo "classes: []" > app.txt', 'git add app.txt', 'git commit -m "feat: show this week\'s classes"', 'git tag -a v1.0.0 -m "Version 1.0.0"', 'git push --follow-tags', 'github commit main "feat: export the week to a calendar file" calendar.txt=ics', 'github commit main "fix: show the room on small screens" style.txt=room']}
+  goal={[
+    ['Your main has Sam\'s commits', 'g.same("main", "origin/main") && g.msg("main") === "fix: show the room on small screens"'],
+    ['v1.1.0 is on the newest commit (a feature means MINOR)', 'g.tag("v1.1.0") === g.id("main")'],
+    ['v1.1.0 is annotated', 'g.tagMsg("v1.1.0") !== null'],
+    ['GitHub has v1.1.0', 'g.ghTag("v1.1.0") === g.id("main")'],
+  ]}
+  hint="git pull, then git log --oneline v1.0.0..main to see the commits. A feat raises MINOR: git tag -a v1.1.0 -m 'Version 1.1.0', then git push origin v1.1.0."
+  solution={['git pull', 'git log --oneline v1.0.0..main', 'git tag -a v1.1.0 -m "Version 1.1.0"', 'git push origin v1.1.0']} />
+
+<Lab id="g5-2" title="Freeze a release branch"
+  ask="The newest commit on <code>main</code>, <b>feat: half-finished sharing</b>, isn't ready. Make a branch <b>release/1.2</b> that ends at the commit before it, <b>feat: export the week to a calendar file</b>, and push it to GitHub with an upstream. Then put an annotated tag <b>v1.2.0-rc.1</b> (a release candidate) on it and push the tag."
+  setup={['github create timetable --readme', 'git clone https://github.com/you/timetable.git', 'cd timetable', 'echo "classes: []" > app.txt', 'git add app.txt', 'git commit -m "feat: show this week\'s classes"', 'echo "ics" > calendar.txt', 'git add calendar.txt', 'git commit -m "feat: export the week to a calendar file"', 'echo "share" > share.txt', 'git add share.txt', 'git commit -m "feat: half-finished sharing"', 'git push']}
+  goal={[
+    ['release/1.2 ends at the calendar commit', 'g.msg("release/1.2") === "feat: export the week to a calendar file"'],
+    ['release/1.2 is on GitHub and tracked', 'g.pushed("release/1.2") && g.upstream("release/1.2") === "origin/release/1.2"'],
+    ['v1.2.0-rc.1 is an annotated tag on release/1.2', 'g.tag("v1.2.0-rc.1") === g.id("release/1.2") && g.tagMsg("v1.2.0-rc.1") !== null'],
+    ['GitHub has v1.2.0-rc.1', 'g.ghTag("v1.2.0-rc.1") === g.id("release/1.2")'],
+    ['main is unchanged', 'g.msg("main") === "feat: half-finished sharing"'],
+  ]}
+  hint="git branch release/1.2 HEAD~1 makes the branch one commit back. git push -u origin release/1.2, then git tag -a v1.2.0-rc.1 release/1.2 -m 'Release candidate 1' and git push origin v1.2.0-rc.1."
+  solution={['git branch release/1.2 HEAD~1', 'git push -u origin release/1.2', 'git tag -a v1.2.0-rc.1 release/1.2 -m "Release candidate 1 for 1.2.0"', 'git push origin v1.2.0-rc.1']} />
+
+<Lab id="g5-3" title="Patch the release and bring the fix home"
+  ask="Version <b>v1.2.0</b> lives on the branch <code>release/1.2</code>, and <code>main</code> has moved on. Testers found a bug. On <code>release/1.2</code>, fix <code>calendar.txt</code> so it reads <code>ics with time zones</code>, commit with the message <b>fix: keep the time zone in calendar files</b>, tag it as annotated <b>v1.2.1</b>, and push the branch and the tag. Then merge <code>release/1.2</code> into <code>main</code> so main gets the fix too, and push <code>main</code>."
+  setup={['github create timetable --readme', 'git clone https://github.com/you/timetable.git', 'cd timetable', 'echo "ics" > calendar.txt', 'git add calendar.txt', 'git commit -m "feat: export the week to a calendar file"', 'git switch -c release/1.2', 'git tag -a v1.2.0 -m "Version 1.2.0"', 'git push -u origin release/1.2 --follow-tags', 'git switch main', 'echo "share" > share.txt', 'git add share.txt', 'git commit -m "feat: share a week by link"', 'git push']}
+  goal={[
+    ['The fix is the newest commit on release/1.2', 'g.msg("release/1.2") === "fix: keep the time zone in calendar files" && g.file("calendar.txt", "release/1.2") === "ics with time zones"'],
+    ['v1.2.1 is an annotated tag on the fix, and on GitHub', 'g.tag("v1.2.1") === g.id("release/1.2") && g.tagMsg("v1.2.1") !== null && g.ghTag("v1.2.1") === g.id("release/1.2")'],
+    ['GitHub\'s release/1.2 has the fix', 'g.pushed("release/1.2")'],
+    ['main has the fix and is pushed', 'g.ancestor("release/1.2", "main") && g.file("calendar.txt", "main") === "ics with time zones" && g.pushed("main")'],
+  ]}
+  hint="git switch release/1.2, change the file with echo, git commit -am '...', git tag -a v1.2.1 -m '...', git push --follow-tags. Then git switch main, git merge release/1.2 (accept the merge message) and git push."
+  solution={['git switch release/1.2', 'echo "ics with time zones" > calendar.txt', 'git commit -am "fix: keep the time zone in calendar files"', 'git tag -a v1.2.1 -m "Version 1.2.1"', 'git push --follow-tags', 'git switch main', 'git merge release/1.2 -m "Merge release/1.2 into main"', 'git push']} />
+
+### Challenge 4: automate Mitu's releases (written)
+
+This one is about GitHub Actions, which the playground can't run. Write two files for a Node project whose `npm run build` makes a `dist` folder:
+
+1. `.github/workflows/release.yml`: when a tag like `v1.2.3` is pushed (but **not** a pre-release tag like `v1.3.0-beta.1`), run the tests, zip `dist` as `timetable.zip`, and publish a GitHub Release with generated notes and the zip attached.
+2. `.github/dependabot.yml`: weekly npm updates, and monthly updates for the actions used in workflows.
+
+<details>
+<summary>Solution</summary>
+
+`.github/workflows/release.yml`:
+
+```yaml workflow
+name: Release
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - run: zip -r timetable.zip dist
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" timetable.zip --generate-notes --verify-tag
+```
+
+The tag pattern `v[0-9]+.[0-9]+.[0-9]+` means `v`, digits, a dot, digits, a dot, digits, and nothing after, so `v1.3.0-beta.1` doesn't match. (In workflow filters `+` means "one or more of the one before", and `*` would match anything.) `permissions: contents: write` is needed to create the release.
+
+`.github/dependabot.yml`:
+
+```yaml
+version: 2
+updates:
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+```
+
+Test the release workflow with a throwaway tag in a test repository, or tag a real patch release. If it fails, delete the release and tag (`gh release delete v1.2.3 --cleanup-tag`), fix the workflow, and tag again: nobody has used that version yet.
+</details>
+
+## When things go wrong
+
+- **You pushed a tag and the workflow didn't run.** Check that the tag really reached GitHub (`git ls-remote --tags origin`; a plain `git push` doesn't send tags), that it matches the `tags:` pattern, and that the workflow file is on the commit you tagged. Tags made by another workflow with `GITHUB_TOKEN` don't start workflows. And GitHub doesn't create tag push events when more than three tags are pushed at once, so push release tags one at a time.
+- **`HTTP 403: Resource not accessible by integration`.** The token lacks a permission. Creating releases needs `contents: write`; pushing packages needs `packages: write`. Add them under `permissions:`.
+- **The release already exists.** `gh release create` refuses a tag that already has a release. If a failed run left a half-made release, delete it (`gh release delete v1.1.0`) and re-run the job, or upload the missing files with `gh release upload --clobber`.
+- **The release was built from the wrong code.** You tagged before committing the version bump, or tagged the wrong commit. If nobody has downloaded it yet, delete the release and the tag, fix, and tag again. If they have, release a new PATCH version (station 3·6: never move a published tag).
+- **The changelog misses commits, or the tool says there's nothing to release.** The tool can't see the history: set `fetch-depth: 0` on `actions/checkout`. Or the commits don't follow Conventional Commits, so the tool sees no `feat` or `fix`.
+- **`denied: installation not allowed to Write organization package`, or a `403` from `ghcr.io`.** The job lacks `packages: write`, or (for an existing package) the repository hasn't been given access to the package in the package's settings.
+- **Dependabot opened twenty pull requests at once.** Use `groups` to bundle them, `open-pull-requests-limit` to cap them, or a longer `interval`.
+
+## Quiz
+
+<Quiz q={[
+  {q: 'Since v2.3.1 your commits are "fix: crash on empty list", "docs: typo" and "feat: add search". Under semantic versioning, what is the next version?', o: ['2.3.2', '2.4.0', '3.0.0', '2.3.1-1'], a: 1, w: 'A feature with no breaking change raises MINOR and resets PATCH to 0. The fix and the docs ride along.'},
+  {q: 'Which Git command lists the commits made since the release v1.0.0 on main?', o: ['git diff v1.0.0', 'git tag -l v1.0.0', 'git show v1.0.0', 'git log --oneline v1.0.0..main'], a: 3, w: 'A range a..b lists commits reachable from b but not from a. Tags work anywhere Git wants a commit.'},
+  {q: 'Your release workflow fails at gh release create with HTTP 403: Resource not accessible by integration. What is the likely fix?', o: ['Add permissions: contents: write to the workflow', 'Make the repository private', 'Use a lightweight tag', 'Add fetch-depth: 0'], a: 0, w: 'Creating a release writes to the repository, so GITHUB_TOKEN needs contents: write. Pushing to ghcr.io would need packages: write.'},
+  {q: 'What is the main difference between release-please and semantic-release?', o: ['Only release-please reads Conventional Commits', 'semantic-release cannot make GitHub Releases', 'release-please opens a release pull request that a person merges; semantic-release releases straight away on every qualifying push', 'release-please only works with Docker'], a: 2, w: 'Both choose versions from commit types. release-please waits for a human to merge its pull request; semantic-release has no human step.'},
+  {q: 'What does this Dependabot entry do: package-ecosystem: "github-actions", directory: "/", schedule: interval: "monthly"?', o: ['Runs your workflows once a month', 'Once a month, opens pull requests that update the versions of actions used in your workflows', 'Deletes old workflow runs monthly', 'Publishes a monthly release'], a: 1, w: 'Version updates for the github-actions ecosystem keep uses: lines like actions/checkout@v4 current, through pull requests you review.'},
+]} />
+
+## Exercises
+
+<details>
+<summary>1. A changelog entry for a range of commits</summary>
+
+Your project's last release is `v0.4.0` and `HEAD` is three commits further. Write one command that prints the subjects of only the bug-fix commits since `v0.4.0`, each starting with `- `, ready to paste under a "Bug fixes" heading. Then one that counts commits per author over the same range.
+
+Answer:
+
+```console
+$ git log --format='- %s' --grep='^fix' v0.4.0..HEAD
+$ git shortlog -sn v0.4.0..HEAD
+```
+
+Add `| sed 's/^- fix: /- /'` to drop the prefix, as in the lesson. If you don't know the last tag's name, `$(git describe --abbrev=0)` gives it: `git log --format='- %s' "$(git describe --abbrev=0)"..HEAD`.
+</details>
+
+<details>
+<summary>2. Which version, which tool?</summary>
+
+For each project, say what you'd use: release by hand with a tag workflow, release-please, or semantic-release. (a) Your Unity game, released to friends every few months. (b) A small npm library with good tests, used by hundreds of projects, where every merged fix should ship that day. (c) A team's web app, where the product owner decides when a release goes out.
+
+Answer: (a) By hand: tag `v1.3.0` when you're happy, and let a tag workflow build and attach the zip. No commit rules needed. (b) semantic-release: every merged `fix` or `feat` is released at once, with notes and an npm publish, no human step. (c) release-please: the release pull request collects the changes and shows the next version and changelog; the product owner merges it when it's time.
+</details>
+
+<details>
+<summary>3. Publish a pre-release from a tag</summary>
+
+You want testers to try `2.0.0` before it's final. Write the Git commands to tag the newest commit of `main` as the first release candidate and push it, and the `gh` command that makes it a pre-release with generated notes (if you don't have a release workflow).
+
+Answer:
+
+```console
+$ git switch main
+$ git pull
+$ git tag -a v2.0.0-rc.1 -m "Release candidate 1 for 2.0.0"
+$ git push origin v2.0.0-rc.1
+$ gh release create v2.0.0-rc.1 --prerelease --generate-notes --verify-tag
+```
+
+Semver sorts `2.0.0-rc.1` before `2.0.0`, and GitHub won't mark a pre-release as **Latest**, so users on 1.x aren't told to upgrade yet. With the first release workflow in this lesson, pushing the tag is enough: it adds `--prerelease` itself because the tag contains a hyphen.
+</details>
+
+## Build: a workflow that publishes a release with files on every tag
+
+On your own computer and GitHub, with a project of yours (any project works; the steps below assume one with a build, and say what to change if it has none):
+
+1. Make sure the project builds and its tests pass on your computer. Note the build command and where the output goes (for example `npm run build` into `dist`). No build? Skip the build steps and zip the files people need instead.
+2. Add `.github/workflows/release.yml` from **A workflow that releases every tag**, changing the build commands, folder and file names to yours. Commit it on `main` and push.
+3. Add `.github/release.yml` with the categories you want, and label a few pull requests `enhancement` or `bug`.
+4. Cut a release by hand as in **Cut a release by hand first**: read `git log --oneline $(git describe --abbrev=0)..main` (or everything, if this is your first tag), choose the version, write or update `CHANGELOG.md`, bump the version in your project file, commit with `chore(release): X.Y.Z`.
+5. Tag and push: `git tag -a vX.Y.Z -m "Version X.Y.Z"`, then `git push --follow-tags`.
+6. Watch the run in the **Actions** tab (or `gh run watch`). When it's green, open **Releases**: your version has generated notes and your zip next to the source code archives.
+7. Break it on purpose once: push a tag `v0.0.0-test.1` in a test repository with `permissions:` removed, read the 403, then put it back and delete the test release and tag (`gh release delete v0.0.0-test.1 --cleanup-tag`).
+8. Add `.github/dependabot.yml` with your ecosystem and `github-actions`. Check **Insights > Dependency graph > Dependabot** the next day.
+9. Optional: add the container image workflow if your project has a `Dockerfile`, or try release-please on a test repository and merge its first release pull request.
+
+| Command or file | What it does |
+| --- | --- |
+| `git describe --abbrev=0` | Name of the newest tag behind `HEAD`: the last release |
+| `git log --oneline v1.0.0..main` | Commits since a release |
+| `git log --format='- %s' --grep='^feat' A..B` | Feature commits in a range, as a list |
+| `git shortlog -sn A..B` | Commits per author in a range |
+| `git archive --format=zip --prefix=name/ -o file.zip TAG` | Zip the files of a tagged version |
+| `git tag -a vX.Y.Z -m "..."` then `git push --follow-tags` | Make and push the release tag |
+| `gh release create TAG [files] --generate-notes` | Make a GitHub Release with notes and assets (`--prerelease`, `--verify-tag`, `--notes-file`) |
+| `gh release upload TAG files` | Add files to an existing release |
+| `on: push: tags: ['v*']` | Run a workflow when a version tag is pushed |
+| `permissions: contents: write` / `packages: write` | Let `GITHUB_TOKEN` make releases / push packages |
+| `.github/release.yml` | Sections for generated release notes, by label |
+| `.github/dependabot.yml` | Dependabot version updates: `version: 2`, `package-ecosystem`, `directory`, `schedule.interval` |

@@ -1,0 +1,661 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Issues, labels, milestones and Projects"
+line: w
+module: w5
+meta: "about 45 minutes · real Git sessions · 1 playground · 3 challenges · 5-question quiz · 3 exercises"
+lede: "Issues are a team's shared to-do list: every bug, idea and question gets a number, a page and an owner. Learn to write issues people can act on, guide reporters with issue forms, sort work with labels and milestones, close issues straight from your commits, and plan a release on a GitHub Projects board."
+---
+import Fig from '../../components/Fig.astro';
+import Lab from '../../components/Lab.astro';
+import Quiz from '../../components/Quiz.astro';
+import Callout from '../../components/Callout.astro';
+
+## The picture
+
+<Fig name="w5-lifecycle" caption="Issue #12 is opened, labelled, put in a milestone and assigned. Mitu fixes it on a branch named after it, with a commit that says <code>fixes #12</code>. When pull request #13 merges into <code>main</code>, GitHub closes the issue, and the team's Project board moves its card to Done." />
+
+Three ideas carry this lesson:
+
+1. **An issue is a numbered, shared note about work.** A bug, an idea, a task or a question gets a title, a description, a discussion and a state (open or closed). Everyone sees the same list, so nothing lives only in someone's head or inbox.
+2. **Labels, milestones and assignees answer three questions:** what kind of work is it, when is it due, and who is doing it. GitHub Projects then lays the same issues out as a table, a board or a roadmap.
+3. **Commits and pull requests talk to issues.** Write `#12` and GitHub links to issue 12. Write `fixes #12` and the issue closes by itself when that change reaches the default branch. The code and the to-do list stay in step.
+
+## What an issue is
+
+Open any repository on GitHub and you'll see an **Issues** tab. Each issue is a page with:
+
+| Part | What it's for |
+| --- | --- |
+| Number | `#12`. Issues and pull requests share one counter, so numbers count up across both |
+| Title | One line that says what's wrong or what's wanted |
+| Description | The details, in Markdown (station 7·6): steps, screenshots, links |
+| Comments | The conversation, with reactions and mentions |
+| Labels, milestone, assignees | Sorting: what kind, by when, who |
+| Development | The branches and pull requests linked to it |
+| State | Open, or closed as **completed** or **not planned** |
+
+Issues are for **anything the team needs to remember to do**: bugs, features, chores ("Update the exam dates for 2026"), and questions about the code. They're not only for strangers reporting problems. Many teams open an issue before they start any piece of work, so there's a place to agree on the plan before code is written.
+
+Issues are a GitHub feature, not a Git one. They live on GitHub, not in your repository's `.git` folder, so `git clone` doesn't copy them. (They can be switched off in **Settings > General > Features** if a repository doesn't want them.)
+
+## Writing a good issue
+
+A good issue can be picked up by someone who wasn't there when the problem was found. Compare:
+
+| Weak | Better |
+| --- | --- |
+| `App broken` | `App goes blank when a day has no classes` |
+| "It doesn't work, please fix" | Steps to make it happen, what you expected, what happened |
+| `Add stuff to timetable` | `Show exam dates on the week view` |
+| Three problems in one issue | Three issues, each closable on its own |
+
+For a **bug**, answer four questions:
+
+```markdown
+## Steps to reproduce
+1. Open Monday.
+2. Remove every class.
+3. Go back to the week view.
+
+## What I expected
+Monday shows "No classes".
+
+## What happened
+The whole app goes blank. The browser console says:
+TypeError: Cannot read properties of undefined (reading 'name')
+
+## Version
+1.4.0 on Android, Chrome 131
+```
+
+For an **idea**, say what you want and **why**: the problem it solves for a real person. "Students miss exams because the week view doesn't show them" is easier to discuss than "add an exam field".
+
+A few habits that help everyone:
+
+- **Search first.** The search box above the issue list finds open and closed issues. If yours exists, add a 👍 reaction or a comment with new details instead of opening a duplicate.
+- **One problem per issue**, so it can be assigned, discussed and closed on its own.
+- **Paste text, not screenshots of text.** Error messages in a code block can be searched and copied.
+- **Link related things.** `#9` links issue or pull request 9 in this repository, `nadia/rooms#4` one in another repository, and pasting a commit id links the commit.
+- **Mention people** with `@sam` (or a team, `@school-apps/designers`) to notify them. Don't mention people just to hurry them.
+
+<Callout kind="gh" title="Sub-issues">
+A big piece of work can be split up: an issue can have <b>sub-issues</b>, each a normal issue of its own, and the parent shows a progress count such as 2 of 5 done. In an issue's page, look for the option to create a sub-issue or add an existing issue as one. Organisations can also define <b>issue types</b> (such as Bug, Feature, Task) that every repository in the organisation can use.
+</Callout>
+
+## Issue templates and issue forms
+
+Strangers don't know what you need to fix a bug. **Templates** ask for it up front. Put them in the folder `.github/ISSUE_TEMPLATE/` on the default branch, and the **New issue** button shows a chooser with one entry per template.
+
+There are two kinds:
+
+| Kind | File | What the reporter sees |
+| --- | --- | --- |
+| Markdown template | `.github/ISSUE_TEMPLATE/NAME.md` | A description box already filled with your headings to replace |
+| Issue form | `.github/ISSUE_TEMPLATE/NAME.yml` | A real form with labelled boxes, drop-downs and checkboxes, some required |
+
+### An issue form
+
+An issue form is a YAML file. Here's a bug report form for the timetable app, `.github/ISSUE_TEMPLATE/bug_report.yml`:
+
+```yaml
+name: Bug report
+description: Something in the timetable app doesn't work.
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! Please search the open issues first.
+  - type: input
+    id: version
+    attributes:
+      label: App version
+      description: You'll find it on the About page.
+      placeholder: "e.g. 1.4.0"
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+      placeholder: |
+        1. Open Monday
+        2. Remove every class
+        3. The app goes blank
+    validations:
+      required: true
+  - type: dropdown
+    id: device
+    attributes:
+      label: Where did it happen?
+      multiple: true
+      options:
+        - Android phone
+        - iPhone
+        - Desktop browser
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Error messages
+      description: Paste any error text. It is shown as code, so no need for backticks.
+      render: shell
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send
+      options:
+        - label: I searched the existing issues and this is new.
+          required: true
+```
+
+Reading it from the top:
+
+- **`name`** and **`description`** (both required) are what the chooser shows.
+- **`title`** pre-fills the issue title; **`labels`** (and `assignees`, if you add it) are applied to every issue made with the form.
+- **`body`** (required) is the list of fields, in order. Each has a **`type`**:
+
+| `type` | What it shows | Useful keys |
+| --- | --- | --- |
+| `markdown` | Text for the reporter to read; it isn't part of the issue | `attributes.value` |
+| `input` | A one-line box | `label`, `description`, `placeholder`, `value` |
+| `textarea` | A big box | the same, plus `render` (show the answer as code in that language) |
+| `dropdown` | A list to pick from | `options`, `multiple: true` to allow several, `default` (an option's position, from 0) |
+| `checkboxes` | Tick boxes | `options`, each a `label` with its own `required` |
+
+- Every field except `markdown` needs an **`attributes.label`**. An **`id`** is optional, but if you give one it must be unique in the form and use only letters, digits, `-` and `_`.
+- **`validations: required: true`** stops the form being sent until that field is filled. (GitHub's documentation notes that required fields are enforced in public repositories.)
+
+When someone sends the form, GitHub turns the answers into an ordinary Markdown issue, with each label as a heading and the answer below it. The form only shapes how the issue is written.
+
+### A Markdown template
+
+The older, simpler kind is a Markdown file with a short header between `---` lines. `.github/ISSUE_TEMPLATE/feature_request.md`:
+
+```markdown
+---
+name: Idea for the app
+about: Suggest something the timetable app could do.
+title: ''
+labels: enhancement
+assignees: ''
+---
+
+**What would you like the app to do?**
+
+**Why would it help you?**
+```
+
+### The chooser's settings: config.yml
+
+A third file, `.github/ISSUE_TEMPLATE/config.yml`, controls the chooser itself:
+
+```yaml
+blank_issues_enabled: false
+contact_links:
+  - name: Ask a question
+    url: https://github.com/mitu/timetable/discussions
+    about: Questions and ideas that aren't ready yet go in Discussions.
+```
+
+`blank_issues_enabled: false` removes the "blank issue" choice, so reporters must use a template (people with write access can still open blank issues). Each `contact_links` entry adds a link in the chooser that sends people somewhere else: Discussions, a help forum, or a security address.
+
+### Commit them like any other file
+
+Templates are files in the repository, so they're added with Git and reviewed in a pull request like any change. Mitu clones the team's `timetable` repository:
+
+```console run setup=w5-timetable
+$ git clone https://github.com/mitu/timetable.git
+Cloning into 'timetable'...
+done.
+$ cd timetable
+$ ls
+README.md
+list.js
+monday.txt
+```
+
+Then they save the three files above into the clone (in an editor, with exactly the paths shown) and commit them on a branch:
+
+```console run before=w5-forms
+$ find .github -type f
+.github/ISSUE_TEMPLATE/bug_report.yml
+.github/ISSUE_TEMPLATE/config.yml
+.github/ISSUE_TEMPLATE/feature_request.md
+$ git switch -c issue-forms
+Switched to a new branch 'issue-forms'
+$ git add .github
+$ git commit -m "Add issue forms for bugs and ideas"
+[issue-forms f0a406c] Add issue forms for bugs and ideas
+ 3 files changed, 68 insertions(+)
+ create mode 100644 .github/ISSUE_TEMPLATE/bug_report.yml
+ create mode 100644 .github/ISSUE_TEMPLATE/config.yml
+ create mode 100644 .github/ISSUE_TEMPLATE/feature_request.md
+$ git push -u origin issue-forms
+To https://github.com/mitu/timetable.git
+ * [new branch]      issue-forms -> issue-forms
+branch 'issue-forms' set up to track 'origin/issue-forms'.
+```
+
+The chooser only uses templates on the **default branch**, so they appear once this branch's pull request is merged. Until then, GitHub shows a preview of a form when you open the file on the branch, and points out mistakes in it.
+
+<Callout kind="tip" title="Or let GitHub write them">
+In <b>Settings > General > Features</b>, next to Issues, the <b>Set up templates</b> button builds Markdown templates in the browser and commits them for you. For forms, writing the YAML yourself is easier.
+</Callout>
+
+## Labels
+
+A **label** is a coloured tag. An issue or pull request can have several. Every new repository starts with a set:
+
+| Label | Meaning |
+| --- | --- |
+| `bug` | Something isn't working |
+| `documentation` | Docs need improving or adding |
+| `duplicate` | This issue already exists |
+| `enhancement` | A new feature or request |
+| `good first issue` | Good for newcomers |
+| `help wanted` | Extra attention is needed |
+| `invalid` | This doesn't seem right |
+| `question` | Further information is requested |
+| `wontfix` | This will not be worked on |
+
+Edit, rename or add your own on the **Labels** page (the **Labels** button above the issue list). Keep the set small and give each label one job. A common scheme is a few groups, told apart by a prefix or a colour:
+
+- **kind:** `bug`, `enhancement`, `docs`
+- **area:** `area: week view`, `area: sync`
+- **priority:** `priority: high`, `priority: low`
+- **state:** `triage` (not looked at yet), `blocked`
+
+Click a label anywhere to list every issue with it. `good first issue` and `help wanted` are special: GitHub uses them to suggest issues to new contributors (station 9·4), so use them honestly.
+
+## Milestones
+
+A **milestone** groups issues and pull requests towards a goal, usually a release: "v1.0", "Exam season". It has a title, an optional due date and a description, and a progress bar showing what share of its items are closed.
+
+1. **Issues** tab, then **Milestones**, then **New milestone**.
+2. Give it a title and, if there is one, a due date.
+3. Open each issue that belongs and choose the milestone in the right-hand sidebar.
+
+An issue can be in one milestone at a time. When the release ships, close the milestone; anything left open can move to the next one. Milestones are a light tool: for anything bigger than one list with a due date, use a Project (below).
+
+## Assigning work
+
+**Assignees** say who is working on an issue or pull request. Choose them in the sidebar, or press **assign yourself** there. An issue can have more than one assignee (up to ten), but one owner is usually clearer. People can only be assigned if they have access to the repository, or if they've commented on the issue.
+
+Assign an issue when someone **starts** it, not as a wish list. An issue assigned to someone who isn't working on it stops others from picking it up. If you can't get to it, unassign yourself and say so in a comment.
+
+<Callout kind="gh" title="Finding your work">
+<b>github.com/issues</b> lists every issue assigned to you, created by you or mentioning you, across all repositories. In a repository's search box, filters such as <code>is:open assignee:@me</code>, <code>label:bug no:assignee</code> or <code>milestone:v1.0</code> narrow the list.
+</Callout>
+
+## Closing issues from commits and pull requests
+
+You can close an issue by hand: the **Close issue** button, with its arrow offering **Close as completed** or **Close as not planned** (won't do, can't reproduce, stale). Leave a comment saying why. A comment saying `Duplicate of #10` marks it as a duplicate.
+
+Better is to let the work close it. GitHub understands **closing keywords** before an issue reference: `close`, `closes`, `closed`, `fix`, `fixes`, `fixed`, `resolve`, `resolves`, `resolved` (case doesn't matter, and a colon is fine). They work in two places:
+
+- **A pull request's description:** `Closes #12`. The issue closes when the pull request is merged into the default branch (station 7·2).
+- **A commit message:** `Fix crash on empty list (fixes #12)`. The issue closes when that commit lands on the default branch, however it gets there.
+
+### Branch, commit and push
+
+Issue #12 says the app crashes when a day has no classes. Mitu assigns it to themselves and starts a branch named after it. A name that starts with the number, `12-empty-list-crash`, tells everyone which issue a branch is for (GitHub's own **Create a branch** link in an issue's **Development** section makes names like that).
+
+```console run setup=w5-timetable
+$ git clone https://github.com/mitu/timetable.git
+Cloning into 'timetable'...
+done.
+$ cd timetable
+$ git switch -c 12-empty-list-crash
+Switched to a new branch '12-empty-list-crash'
+$ cat list.js
+function firstClass(list) {
+  return list[0].name;
+}
+$ cat > list.js <<'EOF'
+function firstClass(list) {
+  if (list.length === 0) return null;
+  return list[0].name;
+}
+EOF
+$ git commit -am "Fix crash on empty list (fixes #12)" -m "firstClass() read list[0] without checking that the list had anything in it."
+[12-empty-list-crash 967e2b2] Fix crash on empty list (fixes #12)
+ 1 file changed, 1 insertion(+)
+$ git push -u origin 12-empty-list-crash
+To https://github.com/mitu/timetable.git
+ * [new branch]      12-empty-list-crash -> 12-empty-list-crash
+branch '12-empty-list-crash' set up to track 'origin/12-empty-list-crash'.
+```
+
+The subject says what the commit does; the keyword in brackets says which issue it finishes, and the body explains why. Pushing the branch already does something on GitHub: issue #12's timeline shows that a commit referenced it, so anyone reading the issue can see work has started. Nothing closes yet, because the commit isn't on the default branch.
+
+Mitu opens pull request #13 with `Closes #12` in the description, Sam reviews it and presses **Create a merge commit**. Now the commit is on `main`:
+
+```console run before=w5-merge-pr
+$ git switch main
+Switched to branch 'main'
+Your branch is up to date with 'origin/main'.
+$ git pull -q
+$ git log --oneline --graph -4
+*   51eab60 (HEAD -> main, origin/main, origin/HEAD) Merge pull request #13 from mitu/12-empty-list-crash
+|\
+| * 967e2b2 (origin/12-empty-list-crash, 12-empty-list-crash) Fix crash on empty list (fixes #12)
+|/
+* edaef50 Add Monday
+* f480d35 Start timetable app
+```
+
+At that moment GitHub closes issue #12 as completed and writes in its timeline which pull request closed it. Later, anyone can find the work from either side: the issue links to the pull request, and Git's own history still mentions the issue.
+
+```console run
+$ git log --oneline --grep="#12"
+967e2b2 (origin/12-empty-list-crash, 12-empty-list-crash) Fix crash on empty list (fixes #12)
+```
+
+Rules worth remembering:
+
+- **Each issue needs its own keyword:** `Fixes #7, fixes #8`. `Fixes #7 and #8` closes only #7.
+- **Only the default branch counts.** A pull request into `develop`, or a commit pushed to a feature branch, links the issue but doesn't close it.
+- **Another repository's issue:** `fixes nadia/rooms#4` (you need permission to close it).
+- **A plain `#12` only links.** Use it for "related to" or "part of"; use a keyword only when this change really finishes the issue.
+- **Squash merges keep working** when the keyword is in the pull request's description, because that's where GitHub looks. Keywords in the squashed commits' messages usually survive too, since GitHub lists the commit messages in the squash commit's body, but don't rely on it.
+- **Wrong keyword by mistake?** Reopen the issue with **Reopen issue**. Before you push, you can still fix the message with `git commit --amend` (station 4·2).
+
+<Callout kind="core">
+None of this is Git. To Git, <code>fixes #12</code> is just text in a commit message. GitHub reads the messages and descriptions when things are pushed and merged, and acts on them. That's why the same words do nothing in a repository that isn't on GitHub, and why other hosts use their own keywords.
+</Callout>
+
+## GitHub Projects: boards, tables and roadmaps
+
+Labels and milestones sort issues inside one repository. A **Project** (GitHub calls the current version *Projects*; very old repositories may still show "Projects (classic)", which has been retired) is a planning space on top of them. It can hold issues and pull requests from **many repositories**, plus **draft issues**, quick notes that aren't issues yet.
+
+<Fig name="w5-views" caption="A Project shows the same items in different layouts. A <b>table</b> is like a spreadsheet. A <b>board</b> makes columns from a field, usually Status. A <b>roadmap</b> draws bars on a timeline from date or iteration fields." />
+
+### Making one
+
+1. Projects belong to a **user** or an **organisation**, not to one repository. On your profile (or the organisation's page) open the **Projects** tab and press **New project**.
+2. Pick a starting layout (Table, Board or Roadmap) or one of GitHub's templates, and name it: "Timetable v1.0".
+3. To show it in a repository, open the repository's **Projects** tab and link it.
+4. Add items: at the bottom of the project, type `#` to pick issues and pull requests from your repositories, or paste an issue's URL, or just type a title to make a **draft issue**. A draft can be turned into a real issue later.
+
+From an issue's page you can also add it with **Projects** in the sidebar.
+
+### Fields
+
+Every item has **fields**, shown as columns in the table. Some come from the issue itself (**Title**, **Assignees**, **Labels**, **Milestone**, **Repository**, **Linked pull requests**, **Reviewers**). Others belong to the project, and you add as many as you need:
+
+| Field type | Example |
+| --- | --- |
+| Single select | **Status** (Todo, In Progress, Done: a new project starts with this one), Priority, Size |
+| Text | Notes |
+| Number | Estimate in hours |
+| Date | Start date, Target date |
+| Iteration | Two-week sprints, with dates, that roll on |
+
+Project fields live in the project, not in the issue. Setting Priority to "High" in the project doesn't add a label to the issue.
+
+### Views and layouts
+
+A project has one or more **views**, shown as tabs along the top. Each view has a **layout** and its own settings, which you save:
+
+- **Table:** rows and columns. Sort, filter (`assignee:mitu status:Todo`), group by a field ("group by Priority"), and show or hide fields.
+- **Board:** a column per value of a single-select or iteration field (the **Column by** setting, usually Status). Drag a card from Todo to In Progress and the field changes. You can set a limit on how many items a column should hold.
+- **Roadmap:** items as bars on a timeline, placed by date or iteration fields. Zoom by month, quarter or year; milestones and iterations show as markers.
+
+A typical project has a board for the daily stand-up ("what's in progress?"), a table grouped by assignee, and a roadmap for the release.
+
+### Workflows: let the board move itself
+
+Open the project's **⋯** menu, then **Workflows**. These built-in automations keep items up to date:
+
+| Workflow | What it does |
+| --- | --- |
+| Item closed | Sets Status to Done when an issue closes |
+| Pull request merged | Sets Status to Done when a pull request merges |
+| Item added to project | Sets a starting Status, such as Todo |
+| Item reopened | Moves it back, such as to In Progress |
+| Auto-add to project | Adds new issues from a repository that match a filter, such as `is:issue label:bug` |
+| Auto-archive items | Archives items that match a filter, such as Done for two weeks |
+
+The first two are switched on in a new project. Together with closing keywords, they give you the picture at the top of this lesson: merge the pull request, the issue closes, and its card moves to Done without anyone touching the board. Projects also have **Insights**, charts such as how many items are open or done over time. For anything more, projects can be automated with GitHub Actions (line 8) through the GraphQL API.
+
+<Callout kind="note" title="Projects versus milestones">
+Use a <b>milestone</b> for "which issues are in release 1.0" inside one repository. Use a <b>Project</b> when you want status columns, your own fields, dates, several repositories, or a roadmap. Many teams use both: the milestone says what's in the release, and the project's board shows how far each item has got.
+</Callout>
+
+## Discussions
+
+Not every conversation is a task. "How do I import my school's timetable?" or "Should we add a calendar view?" needs talking about, but there's nothing to close. **Discussions** is a forum inside the repository for that.
+
+- Switch it on in **Settings > General > Features > Discussions**. A **Discussions** tab appears.
+- Discussions are sorted into **categories**. A new forum starts with some, such as **Announcements** (only maintainers can post), **General**, **Ideas**, **Polls**, **Q&A** and **Show and tell**; you can edit them.
+- In a **Q&A** category, the person who asked (or a maintainer) can **mark an answer**, which is pinned under the question.
+- Replies are threaded, and you can upvote discussions and answers.
+- A discussion can become an issue when it turns into real work (**Create issue from discussion**), and an issue that's really a question can be **converted to a discussion** from its sidebar.
+
+A good split: **issues** for work that someone will do and close, **Discussions** for questions, ideas and announcements. The `contact_links` in `config.yml` above send people to the right place before they open an issue.
+
+## Issues from the terminal: gh issue
+
+The GitHub CLI (`gh`, station 8·6) handles issues too. These talk to real GitHub, so they're shown without output.
+
+```console
+$ gh issue create --title "App goes blank when a day has no classes" --body "Steps: open Monday, remove every class." --label bug
+$ gh issue create --template "Bug report"
+$ gh issue create --web
+```
+
+`gh issue create` on its own asks for everything interactively and offers the repository's templates. `--label`, `--assignee`, `--milestone` and `--project` set the sidebar; `--assignee @me` assigns yourself.
+
+```console
+$ gh issue list
+$ gh issue list --label bug --assignee @me
+$ gh issue list --milestone "v1.0" --state all
+$ gh issue view 12
+$ gh issue view 12 --web
+```
+
+`list` shows open issues (add `--state closed` or `--state all`); `view` shows one with its comments when you add `--comments`.
+
+```console
+$ gh issue edit 12 --add-label "priority: high" --milestone "v1.0"
+$ gh issue comment 12 --body "I can reproduce this on Android too."
+$ gh issue develop 12 --checkout
+$ gh issue close 12 --reason "not planned" --comment "Can't reproduce on 1.4.1."
+$ gh issue reopen 12
+```
+
+`gh issue develop 12 --checkout` makes a branch linked to issue 12 on GitHub (shown in its Development section) and switches to it, so its name starts with the issue number. Projects have commands too (`gh project list`, `gh project item-add`), but they need an extra permission first: `gh auth refresh -s project`.
+
+## Try it
+
+A pretend GitHub repository, `you/timetable`, has a bug in `list.js`. Work the way this lesson describes: a branch named after the issue, a commit message that closes it, a push, and a merged pull request (`github merge BRANCH`, with `--squash`, `--rebase` or `--delete` if you like). Then look at GitHub's history.
+
+<Lab title="A team repository with issues to fix"
+  setup={['github create timetable --readme', 'github commit main "Add list code" list.js="return list[0].name"', 'github commit main "Add Monday" monday.txt="Maths, Room 4"']}
+  intro="Try: git clone https://github.com/you/timetable.git, cd timetable, git switch -c 12-empty-list-crash, echo 'if (!list.length) return null' > list.js, git commit -am 'Fix crash on empty list (fixes #12)', git push -u origin 12-empty-list-crash, github merge 12-empty-list-crash --delete, git switch main, git pull, git log --oneline --grep='#12'." />
+
+## Challenges
+
+The playground can't open issues, but it can check the Git side: branch names, commit messages with the right keywords, pushes and merged pull requests.
+
+<Lab id="w5-1" title="A branch and a commit for issue #12"
+  ask="Issue <b>#12</b> says <code>list.js</code> crashes on an empty list. Clone <code>https://github.com/you/timetable.git</code>, make a branch called <b>12-empty-list-crash</b> from <code>main</code>, change <code>list.js</code> in any way, and commit it with a message that will <b>close</b> issue #12 when it reaches main (for example <code>Fix crash on empty list (fixes #12)</code>). Push the branch and set its upstream."
+  setup={['github create timetable --readme', 'github commit main "Add list code" list.js="return list[0].name"']}
+  goal={[
+    ['Branch 12-empty-list-crash exists and starts from main', 'g.has("12-empty-list-crash") && g.ancestor("main", "12-empty-list-crash")'],
+    ['list.js is changed on the branch', 'g.file("list.js", "12-empty-list-crash") !== null && g.file("list.js", "12-empty-list-crash") !== g.file("list.js", "main")'],
+    ['The newest commit closes #12 with a keyword', '/(close[sd]?|fix(e[sd])?|resolve[sd]?):? #12(?![0-9])/i.test(g.msg("12-empty-list-crash") || "")'],
+    ['The branch is on GitHub with an upstream', 'g.pushed("12-empty-list-crash") && !!g.upstream("12-empty-list-crash")'],
+  ]}
+  hint="git clone the URL, cd timetable, git switch -c 12-empty-list-crash, echo 'if (!list.length) return null' > list.js, git commit -am 'Fix crash on empty list (fixes #12)', git push -u origin 12-empty-list-crash."
+  solution={['git clone https://github.com/you/timetable.git', 'cd timetable', 'git switch -c 12-empty-list-crash', 'echo "if (!list.length) return null" > list.js', 'git commit -am "Fix crash on empty list (fixes #12)"', 'git push -u origin 12-empty-list-crash']} />
+
+<Lab id="w5-2" title="Two issues, one pull request"
+  ask="On a new branch <b>exam-week</b>, make two commits: one that adds a file <code>exams.txt</code> and closes issue <b>#7</b>, and one that changes <code>monday.txt</code> and fixes issue <b>#8</b>. Each message needs its own keyword. Push the branch, merge its pull request with <b>Rebase and merge</b> and delete the branch (<code>github merge exam-week --rebase --delete</code>), then bring your <code>main</code> up to date."
+  setup={['github create timetable --readme', 'github commit main "Add Monday" monday.txt="Maths, Room 4"', 'git clone https://github.com/you/timetable.git', 'cd timetable']}
+  goal={[
+    ['GitHub\'s main has a commit that closes #7', 'g.ghMsgs("main").some(function (m) { return /(close[sd]?|fix(e[sd])?|resolve[sd]?):? #7(?![0-9])/i.test(m); })'],
+    ['GitHub\'s main has a commit that fixes #8', 'g.ghMsgs("main").some(function (m) { return /(close[sd]?|fix(e[sd])?|resolve[sd]?):? #8(?![0-9])/i.test(m); })'],
+    ['exams.txt is on GitHub and monday.txt changed', 'g.ghFile("exams.txt", "main") !== null && g.ghFile("monday.txt", "main") !== "Maths, Room 4"'],
+    ['No merge commit, and the branch is gone on GitHub', 'g.ghMerges("main") === 0 && !g.ghHas("exam-week")'],
+    ['Your main matches GitHub\'s', 'g.pushed("main")'],
+  ]}
+  hint="git switch -c exam-week, echo 'Maths exam: 12 March' > exams.txt, git add exams.txt, git commit -m 'Add exam dates (closes #7)', then edit monday.txt and git commit -am 'Fix Monday room (fixes #8)'. git push -u origin exam-week, github merge exam-week --rebase --delete, git switch main, git pull."
+  solution={['git switch -c exam-week', 'echo "Maths exam: 12 March" > exams.txt', 'git add exams.txt', 'git commit -m "Add exam dates (closes #7)"', 'echo "Maths, Room 6" > monday.txt', 'git commit -am "Fix Monday room (fixes #8)"', 'git push -u origin exam-week', 'github merge exam-week --rebase --delete', 'git switch main', 'git pull']} />
+
+<Lab id="w5-3" title="A message that only links"
+  ask="Your branch <b>15-dark-mode</b> has one commit, not pushed yet, whose message is <code>Dark mode, see #15</code>. That only <i>links</i> issue #15. Change the message so the commit <b>closes</b> #15, push the branch, merge its pull request with <b>Squash and merge</b> and delete it on GitHub (<code>github merge 15-dark-mode --squash --delete</code>), update your <code>main</code>, and delete your local branch."
+  setup={['github create timetable --readme', 'git clone https://github.com/you/timetable.git', 'cd timetable', 'git switch -c 15-dark-mode', 'echo "body { background: #111; }" > dark.css', 'git add dark.css', 'git commit -m "Dark mode, see #15"']}
+  goal={[
+    ['GitHub\'s newest commit on main closes #15', '/(close[sd]?|fix(e[sd])?|resolve[sd]?):? #15(?![0-9])/i.test(g.ghMsgs("main")[0] || "")'],
+    ['dark.css is on GitHub\'s main', 'g.ghFile("dark.css", "main") !== null'],
+    ['The branch is gone on GitHub and on your computer', '!g.ghHas("15-dark-mode") && !g.has("15-dark-mode")'],
+    ['Your main matches GitHub\'s', 'g.pushed("main")'],
+  ]}
+  hint="git commit --amend -m 'Add dark mode (closes #15)' rewrites the message of an unpushed commit. Then git push -u origin 15-dark-mode, github merge 15-dark-mode --squash --delete, git switch main, git pull, git branch -D 15-dark-mode."
+  solution={['git commit --amend -m "Add dark mode (closes #15)"', 'git push -u origin 15-dark-mode', 'github merge 15-dark-mode --squash --delete', 'git switch main', 'git pull', 'git branch -D 15-dark-mode']} />
+
+## When things go wrong
+
+- **The issue didn't close after the merge.** Check the keyword (`Fixes`, not `Fix for`), that each issue had its own keyword, and that the pull request was merged into the **default** branch. If the branch was merged into `develop`, the issue closes only when that work reaches `main`.
+- **An issue closed by mistake.** A commit said `fixes #4` when it only helped. Press **Reopen issue** and comment why. You can't change a pushed commit's message without rewriting history, so live with it.
+- **Your template doesn't appear.** It must be in `.github/ISSUE_TEMPLATE/` on the **default branch**, with a `.md`, `.yml` or `.yaml` ending. For forms, open the file on GitHub: the preview shows the first error, often a missing `label`, a bad `id`, or wrong indentation.
+- **The YAML breaks on a colon or a quote.** Put values that contain `: `, `#` or start with `[` in quotes: `title: "[Bug]: "`.
+- **The board is out of date.** Check the project's Workflows: is **Item closed** switched on? Did the issue close as completed? Items added by hand don't move until a workflow or a person moves them.
+- **Too many labels, nobody uses them.** Delete the ones nobody applied in the last month. Labels help only when the team agrees what each one means; write the meaning in each label's description.
+- **"Can't assign":** that person has no access to the repository. Invite them (Settings > Collaborators) or ask them to comment on the issue first.
+
+## Quiz
+
+<Quiz q={[
+  {q: 'Which commit message closes issue #12 when the commit reaches the default branch?', o: ['Work on #12', 'Fix crash on empty list (fixes #12)', 'Fix crash on empty list, issue 12', '#12 done'], a: 1, w: 'A closing keyword (fix, fixes, closes, resolves and their forms) right before #12 closes it. A plain #12 only links, and "issue 12" is not a reference at all.'},
+  {q: 'Where must issue form files go so the New issue button offers them?', o: ['.github/workflows/ on any branch', 'ISSUE_TEMPLATE.md in the repository root, on any branch', 'The Issues settings page; they are not files', '.github/ISSUE_TEMPLATE/ on the default branch'], a: 3, w: 'Templates and forms live in .github/ISSUE_TEMPLATE/ and are only used from the default branch, so they reach the chooser once their pull request is merged.'},
+  {q: 'A pull request says "Fixes #7 and #8" and is merged into main. What happens?', o: ['Both issues close', 'Issue #7 closes; #8 is only linked', 'Neither closes, because only commits can close issues', 'Only #8 closes'], a: 1, w: 'Each issue needs its own keyword: "Fixes #7, fixes #8".'},
+  {q: 'You want columns for Todo, In Progress and Done, custom date fields and items from three repositories. What fits best?', o: ['A milestone', 'A label for each status', 'A GitHub Project with a board view', 'A Discussions category'], a: 2, w: 'Projects hold items from many repositories, have custom fields, and show them as a table, a board or a roadmap. Milestones belong to one repository and only track open versus closed.'},
+  {q: 'Someone opens an issue asking how to import their school\'s timetable. Nothing needs fixing. Where does it belong?', o: ['In Discussions, for example a Q&A category', 'In a new milestone', 'In the README as a TODO', 'It should stay an open issue forever'], a: 0, w: 'Questions and open-ended ideas belong in Discussions; issues are for work someone will do and close. An issue can be converted to a discussion from its sidebar.'},
+]} />
+
+## Exercises
+
+<details>
+<summary>1. Rewrite a weak issue</summary>
+
+Here's a real-looking issue: title "doesnt work", body "the app is broken on my phone pls fix asap". Rewrite it as a good bug report.
+
+Answer (one good version):
+
+```markdown
+Title: Week view is empty on Android after the 1.4.0 update
+
+## Steps to reproduce
+1. Update the app to 1.4.0 on Android.
+2. Open the week view.
+
+## What I expected
+This week's classes, Monday to Friday.
+
+## What happened
+The page is white with no classes. Day view still works.
+
+## Version
+1.4.0, Android 15, Chrome 131
+```
+
+The title says what and where; the steps let someone else see it happen; the version narrows down when it started. "Asap" is gone: if it's urgent, a `priority: high` label (set by a maintainer) says so better.
+</details>
+
+<details>
+<summary>2. Write an issue form for ideas</summary>
+
+Write `.github/ISSUE_TEMPLATE/idea.yml`: name "Idea", a title starting with "[Idea]: ", the label `enhancement`, a required text area "What should the app do?", an optional text area "Why would it help?", and a drop-down "How important is it to you?" with Nice to have, Important and Can't use the app without it.
+
+Answer:
+
+```yaml
+name: Idea
+description: Suggest something the timetable app could do.
+title: "[Idea]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What should the app do?
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why would it help?
+      description: Tell us about a time you needed it.
+  - type: dropdown
+    id: importance
+    attributes:
+      label: How important is it to you?
+      options:
+        - Nice to have
+        - Important
+        - Can't use the app without it
+```
+
+Commit it on a branch, open a pull request, and once it's merged the chooser shows "Idea".
+</details>
+
+<details>
+<summary>3. Close the right issues</summary>
+
+Your pull request finishes issue #20, does half of issue #21, and touches code mentioned in #19. Write the line(s) for its description so GitHub closes only what's finished and links the rest.
+
+Answer:
+
+```markdown
+Closes #20
+
+Part of #21 (the import screen; the export screen is still to do).
+Related: #19
+```
+
+Only #20 has a keyword, so only #20 closes when the pull request is merged into the default branch. #21 and #19 get a link in their timelines, so people following them see this work.
+</details>
+
+## Build: a project board that tracks a small release
+
+Use a repository of yours on GitHub, such as the notes or timetable repository from earlier lines. Plan release **v1.0** from idea to done.
+
+1. **Templates first.** On a branch, add `.github/ISSUE_TEMPLATE/bug_report.yml` (the form above, changed for your project) and `config.yml`. Commit, push, open a pull request and merge it. Press **New issue** and check the chooser.
+2. **Labels.** On the Labels page, delete what you won't use and add `priority: high` and `priority: low`, with descriptions.
+3. **A milestone.** Issues > Milestones > New milestone: "v1.0", due in two weeks.
+4. **Issues.** Open four issues for real work (at least one through your bug form). Give each a label, put them all in the v1.0 milestone, and assign one to yourself.
+5. **A Project.** Profile > Projects > New project, choose **Board**, name it "My project v1.0". Link it to the repository from the repository's Projects tab. Add the four issues by typing `#`, plus one **draft issue** for an idea that isn't ready.
+6. **Fields and views.** Add a **Priority** single-select field and a **Target date** date field. Add a **Table** view grouped by Priority, and a **Roadmap** view using Target date.
+7. **Workflows.** In ⋯ > Workflows, check that **Item closed** and **Pull request merged** set Status to Done; switch on **Item added to project** to set Todo.
+8. **Do the work.** For one issue, say #3: move its card to **In Progress**, then on your computer:
+
+   ```console
+   $ git switch main
+   $ git pull
+   $ git switch -c 3-add-contact-page
+   $ git commit -am "Add contact page (closes #3)"
+   $ git push -u origin 3-add-contact-page
+   ```
+
+   Open a pull request with `Closes #3` in the description, and merge it.
+9. **Watch it close.** Issue #3 is closed and links to the pull request, its card is in **Done**, and the milestone's progress bar has moved.
+10. **Finish the release.** Repeat for the other issues. When the milestone reaches 100%, close it, and (station 3·6) tag the release.
+
+| Command or place | What it does |
+| --- | --- |
+| `fixes #12` in a commit or PR description | Closes issue 12 when it reaches the default branch (also `closes`, `resolves`) |
+| `#12`, `owner/repo#12`, `@name` | Link an issue or pull request; mention a person |
+| `git switch -c 12-short-name` | Start a branch named after the issue |
+| `git log --grep="#12"` | Find commits that mention issue 12 |
+| `.github/ISSUE_TEMPLATE/*.yml`, `*.md`, `config.yml` | Issue forms, Markdown templates, chooser settings |
+| `gh issue create`, `list`, `view`, `edit`, `close` | Work with issues from the terminal |
+| `gh issue develop 12 --checkout` | Make a linked branch for issue 12 and switch to it |
+| Profile > Projects > New project | Make a Project with table, board and roadmap views |
+| Settings > General > Features > Discussions | Turn on the repository's forum |

@@ -1,0 +1,610 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Build your own tiny Git"
+line: k
+module: k6
+meta: "about 60 minutes · real Git sessions · 1 playground · 3 challenges · 5-question quiz · 3 exercises"
+lede: "The best way to be sure you understand Git is to write one. In about 150 lines of Python, using only zlib and hashlib, you'll build init, add, commit and log, and the commits it makes are so exactly right that the real git log, git cat-file and git fsck read them without a complaint."
+---
+import Fig from '../../components/Fig.astro';
+import Lab from '../../components/Lab.astro';
+import Quiz from '../../components/Quiz.astro';
+import Callout from '../../components/Callout.astro';
+
+## The picture
+
+<Fig name="k6-pipeline" caption="What each command of the tiny Git writes. <code>add</code> stores blobs and lists them in an index; <code>commit</code> turns the index into trees, writes a commit object and moves the branch; <code>log</code> reads the branch and walks back through the parents." />
+
+Three ideas carry this lesson:
+
+1. **Git's storage is simple enough to write from scratch.** An object is a header, a zero byte and some content, hashed with SHA-1 and compressed with zlib. A branch is a file holding an id. Everything else is bookkeeping.
+2. **Compatibility is all in the exact bytes.** Real Git will read your objects only if every byte is where it expects: the header, the tree entry format with its 20 raw id bytes, the sort order, the commit's text and its final newline.
+3. **Writing it shows you what the real thing adds.** A binary index with a stat cache, packfiles, merges, branches, hooks, and years of safety checks. Your 150 lines do the core; the rest is what makes Git fast and safe.
+
+## What we're building
+
+Our tiny Git is called `mygit`. It's one Python file with six commands, and it uses nothing but Python's standard library: `hashlib` for SHA-1 and `zlib` for compression. It writes into an ordinary `.git` folder, so real Git can read the result.
+
+| Part | Real Git | mygit |
+| --- | --- | --- |
+| Objects (blob, tree, commit) | Loose files and packfiles | Loose files only, in exactly Git's format |
+| Refs and HEAD | Loose files, `packed-refs` or reftable | Loose files only; always the branch HEAD names |
+| Index | Binary `.git/index` with a stat cache (station 2) | A text file `.git/mygit-index`: one `mode id path` line per file |
+| Commands | Well over 100 | `init`, `hash-object`, `add`, `commit`, `log`, `cat-file` |
+| Merges, branches, checkout, remotes | Yes | No (the exercises add some) |
+
+The index is the one place mygit uses its own format. Git's binary index would take dozens of lines of careful byte packing on its own, and it isn't needed to make commits that Git can read: the index only feeds `write-tree`. You'll see at the end how real Git rebuilds its own index from mygit's commits in one command.
+
+You'll need Python 3.6 or later, and Linux, macOS or WSL (Windows paths and file modes need extra care).
+
+## The whole program
+
+Here it is. Save it as `mygit.py`; the rest of the lesson goes through it part by part.
+
+```python
+#!/usr/bin/env python3
+"""mygit: a tiny Git in one file. Commands: init, hash-object, add, commit, log, cat-file."""
+import hashlib, os, sys, time, zlib
+
+GIT = '.git'
+
+# ---- init: the folders and the HEAD file ----
+def init():
+    for d in ('objects', 'refs/heads', 'refs/tags'):
+        os.makedirs(os.path.join(GIT, d), exist_ok=True)
+    with open(os.path.join(GIT, 'HEAD'), 'w') as f:
+        f.write('ref: refs/heads/main\n')
+    print('Initialized empty mygit repository in', os.path.abspath(GIT))
+
+# ---- objects: header + content, hashed with SHA-1, stored with zlib ----
+def hash_object(data, kind='blob', write=True):
+    full = kind.encode() + b' ' + str(len(data)).encode() + b'\0' + data
+    sha = hashlib.sha1(full).hexdigest()
+    if write:
+        path = os.path.join(GIT, 'objects', sha[:2], sha[2:])
+        if not os.path.exists(path):
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, 'wb') as f:
+                f.write(zlib.compress(full))
+    return sha
+
+def read_object(sha):
+    with open(os.path.join(GIT, 'objects', sha[:2], sha[2:]), 'rb') as f:
+        full = zlib.decompress(f.read())
+    header, _, data = full.partition(b'\0')
+    kind, size = header.decode().split()
+    assert int(size) == len(data), 'object is damaged'
+    return kind, data
+
+# ---- the index: our own simple text file, one "mode id path" per line ----
+INDEX = os.path.join(GIT, 'mygit-index')
+
+def read_index():
+    entries = {}
+    if os.path.exists(INDEX):
+        for line in open(INDEX):
+            mode, sha, path = line.rstrip('\n').split(' ', 2)
+            entries[path] = (mode, sha)
+    return entries
+
+def write_index(entries):
+    with open(INDEX, 'w') as f:
+        for path in sorted(entries):
+            f.write('%s %s %s\n' % (entries[path][0], entries[path][1], path))
+
+def add(paths):
+    entries = read_index()
+    files = []
+    for p in paths:
+        if os.path.isdir(p):
+            for root, dirs, names in os.walk(p):
+                dirs[:] = [d for d in dirs if d != '.git']
+                files += [os.path.join(root, n) for n in names]
+        else:
+            files.append(p)
+    for path in files:
+        path = os.path.normpath(path).replace(os.sep, '/')
+        with open(path, 'rb') as f:
+            sha = hash_object(f.read())
+        mode = '100755' if os.access(path, os.X_OK) else '100644'
+        entries[path] = (mode, sha)
+    write_index(entries)
+
+# ---- trees: one per folder; entries are "mode name\0" + 20 raw bytes ----
+def write_tree(entries, prefix=''):
+    here, subdirs = [], set()
+    for path, (mode, sha) in entries.items():
+        if not path.startswith(prefix):
+            continue
+        rest = path[len(prefix):]
+        if '/' in rest:
+            subdirs.add(rest.split('/')[0])
+        else:
+            here.append((rest, mode, sha))
+    for d in subdirs:
+        here.append((d, '40000', write_tree(entries, prefix + d + '/')))
+    # Git sorts by name, comparing a folder's name as if it ended in "/"
+    here.sort(key=lambda e: e[0] + ('/' if e[1] == '40000' else ''))
+    data = b''.join(m.encode() + b' ' + n.encode() + b'\0' + bytes.fromhex(s)
+                    for n, m, s in here)
+    return hash_object(data, 'tree')
+
+# ---- refs: HEAD names a branch; the branch file holds a commit id ----
+def head_ref():
+    with open(os.path.join(GIT, 'HEAD')) as f:
+        return f.read().strip()[len('ref: '):]
+
+def read_ref(ref):
+    path = os.path.join(GIT, ref)
+    return open(path).read().strip() if os.path.exists(path) else None
+
+def whoami():
+    name, email = 'Unknown', 'unknown@example.com'
+    try:
+        for line in open(os.path.expanduser('~/.gitconfig')):
+            key, _, value = line.strip().partition(' = ')
+            if key == 'name': name = value
+            if key == 'email': email = value
+    except OSError:
+        pass
+    return name, email
+
+def now():
+    if 'GIT_AUTHOR_DATE' in os.environ:          # like Git, let the clock be fixed
+        return os.environ['GIT_AUTHOR_DATE'].lstrip('@')
+    offset = -time.timezone if not time.localtime().tm_isdst else -time.altzone
+    sign = '+' if offset >= 0 else '-'
+    return '%d %s%02d%02d' % (time.time(), sign, abs(offset) // 3600, abs(offset) % 3600 // 60)
+
+# ---- commit: a tree, parents, who and when, then the message ----
+def commit(message):
+    tree = write_tree(read_index())
+    ref = head_ref()
+    parent = read_ref(ref)
+    name, email = whoami()
+    lines = ['tree ' + tree]
+    if parent:
+        lines.append('parent ' + parent)
+    who = '%s <%s> %s' % (name, email, now())
+    lines += ['author ' + who, 'committer ' + who, '', message]
+    sha = hash_object(('\n'.join(lines) + '\n').encode(), 'commit')
+    os.makedirs(os.path.dirname(os.path.join(GIT, ref)), exist_ok=True)
+    with open(os.path.join(GIT, ref), 'w') as f:
+        f.write(sha + '\n')
+    print('[%s%s %s] %s' % (ref.split('/')[-1], '' if parent else ' (root-commit)', sha[:7], message))
+
+# ---- log: start at HEAD's branch and follow first parents ----
+def log():
+    sha = read_ref(head_ref())
+    while sha:
+        kind, data = read_object(sha)
+        head, _, message = data.decode().partition('\n\n')
+        fields = dict(l.split(' ', 1) for l in head.split('\n') if not l.startswith('parent'))
+        print('commit', sha)
+        print('Author:', fields['author'].rsplit(' ', 2)[0])
+        print('\n    ' + message.strip().replace('\n', '\n    ') + '\n')
+        parents = [l[7:] for l in head.split('\n') if l.startswith('parent ')]
+        sha = parents[0] if parents else None
+
+def cat_file(sha):
+    kind, data = read_object(sha)
+    if kind != 'tree':
+        sys.stdout.write(data.decode())
+        return
+    while data:
+        head, _, data = data.partition(b'\0')
+        mode, name = head.decode().split(' ', 1)
+        print('%06d %s %s\t%s' % (int(mode), 'tree' if mode == '40000' else 'blob', data[:20].hex(), name))
+        data = data[20:]
+
+if __name__ == '__main__':
+    if len(sys.argv) < 2:
+        sys.exit('usage: mygit.py init | hash-object [-w] FILE | add PATH... | commit -m MSG | log | cat-file ID')
+    cmd, args = sys.argv[1], sys.argv[2:]
+    if cmd == 'init': init()
+    elif cmd == 'hash-object': print(hash_object(open(args[-1], 'rb').read(), write='-w' in args))
+    elif cmd == 'add': add(args)
+    elif cmd == 'commit': commit(args[args.index('-m') + 1])
+    elif cmd == 'log': log()
+    elif cmd == 'cat-file': cat_file(args[-1])
+    else: sys.exit('mygit: unknown command ' + cmd)
+```
+
+In this lesson's sandbox, Mitu has already saved it in her home folder:
+
+```console run setup=k6-mygit
+$ wc -l mygit.py
+166 mygit.py
+$ python3 mygit.py
+usage: mygit.py init | hash-object [-w] FILE | add PATH... | commit -m MSG | log | cat-file ID
+```
+
+That's 166 lines, 26 of them blank or comments. Run with no command, it prints a one-line reminder of the commands it knows, and stops.
+
+## Part 1: init
+
+`init()` makes the three folders Git needs and the file `HEAD`. That's all a repository is before its first commit (line 6, station 2 toured these).
+
+```console run
+$ mkdir recipes
+$ cd recipes
+$ python3 ~/mygit.py init
+Initialized empty mygit repository in /home/mitu/recipes/.git
+$ find .git | sort
+.git
+.git/HEAD
+.git/objects
+.git/refs
+.git/refs/heads
+.git/refs/tags
+$ cat .git/HEAD
+ref: refs/heads/main
+$ git status
+On branch main
+
+No commits yet
+
+nothing to commit (create/copy files and use "git add" to track)
+```
+
+Real Git already accepts it as a repository: it checks for a `HEAD` that names a ref, an `objects` folder and a `refs` folder. HEAD names `refs/heads/main`, a branch that doesn't exist yet. That's an "unborn" branch, and it's how every new repository starts: the branch file appears with the first commit.
+
+## Part 2: objects, hashed and compressed
+
+`hash_object(data, kind)` is the heart of it, and it's only a dozen lines:
+
+1. Build the **header**: the type (`blob`, `tree` or `commit`), a space, the length of the content in bytes, and a zero byte. Glue the content on after it.
+2. Hash the whole thing with SHA-1. The 40 hex digits are the object's id.
+3. Compress the whole thing (header included) with zlib and save it at `.git/objects/` + the first two digits + `/` + the other 38. If the file already exists, the object is already stored, so skip it.
+
+`read_object(sha)` does the reverse: unzip, split at the first zero byte, and check that the size in the header matches. Line 6, station 1 worked this out by hand; now it's code. Check it against Git:
+
+```console run
+$ echo "# Recipes" > README.md
+$ echo "Dal: lentils, turmeric, salt" > dal.md
+$ mkdir desserts
+$ echo "Kheer: rice, milk, sugar" > desserts/kheer.md
+$ python3 ~/mygit.py hash-object dal.md
+cff9420c8f82428ddcfeeed58add6c74cd229fb2
+$ git hash-object dal.md
+cff9420c8f82428ddcfeeed58add6c74cd229fb2
+```
+
+The same id, and the same one station 1 found for this line, because the id depends only on the bytes. Without `-w`, neither program stores anything.
+
+<Callout kind="core" title="Bytes, not characters">
+The size in the header counts <b>bytes</b>. Python's <code>len()</code> of a <code>str</code> counts characters, which differ as soon as a file contains anything outside plain English letters: <code>ডাল</code> is 3 characters but 9 bytes in UTF-8. That's why mygit reads files with <code>open(path, 'rb')</code> and works with <code>bytes</code> throughout. A tiny Git that hashes text strings works for English and quietly produces wrong ids for everything else.
+</Callout>
+
+## Part 3: add, and an index of our own
+
+`add(paths)` expands folders into the files inside them (skipping `.git`), stores each file as a blob with `hash_object`, notes whether it's executable (mode `100755`) or not (`100644`), and records `mode id path` in the index. Paths are kept relative to the top folder with `/` between parts, as Git does on every system.
+
+```console run
+$ python3 ~/mygit.py add README.md dal.md desserts
+$ cat .git/mygit-index
+100644 ae5e354863163528256fab6c692aaada622e83bd README.md
+100644 cff9420c8f82428ddcfeeed58add6c74cd229fb2 dal.md
+100644 e571b1b0cf2ac9f224585a7aebeeebf47679e704 desserts/kheer.md
+$ find .git/objects -type f | sort
+.git/objects/ae/5e354863163528256fab6c692aaada622e83bd
+.git/objects/cf/f9420c8f82428ddcfeeed58add6c74cd229fb2
+.git/objects/e5/71b1b0cf2ac9f224585a7aebeeebf47679e704
+```
+
+Compare that with `git ls-files --stage` in station 2: the same mode, id and path for each file, minus the stage number (mygit has no merges, so no conflicts) and minus the cached file sizes and times that make real Git's `status` fast. Like `git add`, mygit's `add` stores the blobs straight away; the commit only has to write trees.
+
+## Part 4: trees, the tricky part
+
+A commit needs one tree for the top folder and one for each subfolder. `write_tree(entries, prefix)` builds them from the flat list of paths, from the bottom up:
+
+- Entries whose path (after the prefix) has no `/` are files in this folder.
+- Names before a `/` are subfolders. For each, call `write_tree` again with a longer prefix (`desserts/`), which returns that subfolder's tree id.
+- Sort the entries, encode them, and store the result as a `tree` object.
+
+Each entry is encoded as the mode, a space, the name, a zero byte, and then the id as **20 raw bytes**, not 40 hex characters. `bytes.fromhex()` does the conversion. Subfolders use the mode `40000`, with no leading zero. You'll see these bytes for real right after the first commit.
+
+<Fig name="k6-tree-bytes" caption="One tree entry, byte by byte, and the order Git sorts entries in. A folder's name sorts as if it ended in a slash, so <code>desserts</code> (a folder) comes after <code>desserts.md</code> (a file)." />
+
+Git sorts a tree's entries by name, byte by byte, with one twist: a folder sorts as if its name ended in `/`. So a file `a.txt` comes *before* a folder `a` (because `.` is byte 46 and `/` is byte 47), and the folder `a` comes before a file `a0`. mygit's sort key adds the `/` for folders. Get the order wrong and Git can still read the tree, but `git fsck` reports it as broken and other tools may misbehave, because two trees with the same files must always have the same id.
+
+## Part 5: commit
+
+`commit(message)` puts it all together:
+
+1. `write_tree(read_index())` writes every tree and returns the top one's id.
+2. `head_ref()` reads `HEAD` to learn which branch we're on (`refs/heads/main`), and `read_ref()` reads that branch's file. If it exists, that commit is the parent; if not, this is a root commit.
+3. Build the commit's text: a `tree` line, a `parent` line (if any), `author` and `committer` lines with a name, an email, a time and a time zone, a blank line, the message, and a final newline.
+4. Store it as a `commit` object, and write its id (and a newline) into the branch file. That last step is the whole of "moving the branch".
+
+The time is in seconds since 1970 plus an offset like `+0600`, exactly as station 1 showed. mygit reads your name and email from `~/.gitconfig` with a very simple search for `name = ` and `email = `, and, like real Git, uses the variable `GIT_AUTHOR_DATE` if you set it. This page sets it so that the ids below stay the same every time the page is built; on your own computer, leave it out.
+
+```console run
+$ export GIT_AUTHOR_DATE="1767240000 +0600"
+$ python3 ~/mygit.py commit -m "First recipes, by mygit"
+[main (root-commit) f647622] First recipes, by mygit
+$ cat .git/refs/heads/main
+f6476228fd4cc05e9740a09dd2a720aa2c6c4555
+$ t=$(git rev-parse HEAD^{tree})
+$ python3 -c "import zlib,sys; print(zlib.decompress(open(sys.argv[1],'rb').read()))" .git/objects/${t:0:2}/${t:2}
+b'tree 106\x00100644 README.md\x00\xae^5Hc\x165(%o\xabli*\xaa\xdab.\x83\xbd100644 dal.md\x00\xcf\xf9B\x0c\x8f\x82B\x8d\xdc\xfe\xee\xd5\x8a\xddlt\xcd"\x9f\xb240000 desserts\x00\xe0\x9cw\x884\xeaN\xe3\xc9\x83^\xd3\x9f\x9e\xba{e\xf1\xa4\x8b'
+```
+
+There's the top tree as it's stored: the header `tree 106` (106 bytes of entries follow), then three entries. Each is a mode, a space, a name and a zero byte (`\x00`), followed by 20 bytes of id that Python shows as a jumble of `\x..` escapes and stray letters, because they're raw binary, not text. The last entry's bytes start `\xe0\x9c`, the start of `e09c778…`: the very same `desserts` tree id that real Git made for the same folder in station 1. mygit and Git agree to the byte.
+
+## Part 6: log
+
+`log()` is the simplest part: read the branch HEAD names, then loop. Read the commit, split its header from its message at the first blank line, print it, and move to the first `parent`. Stop at the root commit, which has none. Mitu makes a second commit and reads the history with her own Git:
+
+```console run
+$ export GIT_AUTHOR_DATE="1767243600 +0600"
+$ echo "Serves 4" >> dal.md
+$ python3 ~/mygit.py add dal.md
+$ python3 ~/mygit.py commit -m "Say how many dal serves"
+[main 81cc434] Say how many dal serves
+$ python3 ~/mygit.py log
+commit 81cc434a46dfdf844040f02a7d05bec6b4758f61
+Author: Mitu Akter <mitu@example.com>
+
+    Say how many dal serves
+
+commit f6476228fd4cc05e9740a09dd2a720aa2c6c4555
+Author: Mitu Akter <mitu@example.com>
+
+    First recipes, by mygit
+```
+
+Following only the first parent is exactly what `git log --first-parent` does. Real `git log` follows every parent of a merge and sorts by date, which needs a queue instead of a single variable; exercise 3 has a go.
+
+## Real Git reads it
+
+Now for the proof. Mitu uses only real Git from here on:
+
+```console run
+$ git log --stat
+commit 81cc434a46dfdf844040f02a7d05bec6b4758f61
+Author: Mitu Akter <mitu@example.com>
+Date:   Thu Jan 1 11:00:00 2026 +0600
+
+    Say how many dal serves
+
+ dal.md | 1 +
+ 1 file changed, 1 insertion(+)
+
+commit f6476228fd4cc05e9740a09dd2a720aa2c6c4555
+Author: Mitu Akter <mitu@example.com>
+Date:   Thu Jan 1 10:00:00 2026 +0600
+
+    First recipes, by mygit
+
+ README.md         | 1 +
+ dal.md            | 1 +
+ desserts/kheer.md | 1 +
+ 3 files changed, 3 insertions(+)
+$ git cat-file -p HEAD
+tree cb13b9724818c12e82e5157890bfa81f43ac9ef4
+parent f6476228fd4cc05e9740a09dd2a720aa2c6c4555
+author Mitu Akter <mitu@example.com> 1767243600 +0600
+committer Mitu Akter <mitu@example.com> 1767243600 +0600
+
+Say how many dal serves
+$ git cat-file -p HEAD^{tree}
+100644 blob ae5e354863163528256fab6c692aaada622e83bd	README.md
+100644 blob 3b1fe4a61a82b2f83b4ef7300ba215171434b9de	dal.md
+040000 tree e09c778834ea4ee3c9835ed39f9eba7b65f1a48b	desserts
+$ git fsck --full --strict && echo "fsck: no problems"
+fsck: no problems
+```
+
+`git log` shows both commits with the right author, date and files changed. `git cat-file` reads the commit and tree. `git fsck --full --strict` checks every object (that each one unzips, has a valid header, hashes to its own id, and that trees are sorted, modes are valid and commits are well formed) and finds nothing to complain about. `--strict` adds checks for oddities that only very old versions of Git produced, such as file modes like `100664`.
+
+What about `git status`?
+
+```console run
+$ git status --short
+D  README.md
+D  dal.md
+D  desserts/kheer.md
+?? README.md
+?? dal.md
+?? desserts/
+```
+
+Real Git looks for its own index, `.git/index`, finds none, and so thinks the index is empty: every file is "deleted" from the next commit (staged) and "untracked" on disk at the same time. One command builds a real index from the commit HEAD points at:
+
+```console run
+$ git reset -q
+$ git status
+On branch main
+nothing to commit, working tree clean
+$ git ls-files --stage
+100644 ae5e354863163528256fab6c692aaada622e83bd 0	README.md
+100644 3b1fe4a61a82b2f83b4ef7300ba215171434b9de 0	dal.md
+100644 e571b1b0cf2ac9f224585a7aebeeebf47679e704 0	desserts/kheer.md
+```
+
+`git reset` (the mixed kind, with no commit named) makes the index match HEAD, and it fills in the cached sizes and times too. Now real Git and mygit agree on everything. It works the other way round as well: make a commit with real Git, and mygit's log follows it, because real Git's new commit is a loose object in the same format:
+
+```console run
+$ echo "Lassi: yoghurt, sugar" > lassi.md
+$ git add lassi.md
+$ git commit -q -m "Add lassi, with real Git"
+$ python3 ~/mygit.py log
+commit fae035d414047048cad178883ca01887035fef14
+Author: Mitu Akter <mitu@example.com>
+
+    Add lassi, with real Git
+
+commit 81cc434a46dfdf844040f02a7d05bec6b4758f61
+Author: Mitu Akter <mitu@example.com>
+
+    Say how many dal serves
+
+commit f6476228fd4cc05e9740a09dd2a720aa2c6c4555
+Author: Mitu Akter <mitu@example.com>
+
+    First recipes, by mygit
+```
+
+<Callout kind="warn" title="Where mygit would break">
+mygit reads only loose objects. After <code>git gc</code> packs them (station 3), <code>read_object</code> can't find the files and crashes. It also ignores <code>packed-refs</code>, so a packed branch looks unborn to it. And it never writes real Git's index, so after mixing the two you need <code>git reset</code> again. Keep it for learning, in practice repositories.
+</Callout>
+
+## Try it
+
+The playground models commits, not raw objects: `git cat-file -p` shows a commit's `tree` and `parent` lines (with short made-up ids rather than real SHA-1), and `git rev-parse` turns any name into an id. Two commits with exactly the same files have the same tree id, just like in real Git. Look at the history the way `mygit log` does: start at `git cat-file -p main` and follow the first parent.
+
+<Lab title="A recipe history to read with cat-file"
+  setup={['git init', 'echo "# Recipes" > README.md', 'echo "Dal: lentils, turmeric, salt" > dal.md', 'git add .', 'git commit -m "First recipes"', 'echo "Serves 4" >> dal.md', 'git commit -am "Say how many dal serves"', 'git switch -c drinks', 'echo "Lassi: yoghurt, sugar" > lassi.md', 'git add lassi.md', 'git commit -m "Add lassi"', 'git switch main', 'echo "Kheer: rice, milk, sugar" > kheer.md', 'git add kheer.md', 'git commit -m "Add kheer"', 'git merge --no-ff drinks -m "Merge drinks"']}
+  intro="Try: git cat-file -p main (a merge, with two parent lines), git rev-parse main^1 main^2, git cat-file -p main~2, git cat-file -t HEAD." />
+
+## Challenges
+
+<Lab id="k6-1" title="Find the commit that changed nothing"
+  ask="One commit on <b>main</b> has exactly the same snapshot as its parent: its <code>tree</code> line in <code>git cat-file -p</code> equals its parent's. Put a lightweight tag <b>empty</b> on it."
+  setup={['git init', 'echo "# Recipes" > README.md', 'echo "Dal: lentils, turmeric, salt" > dal.md', 'git add .', 'git commit -m "First recipes"', 'echo "Serves 4" >> dal.md', 'git commit -am "Say how many dal serves"', 'git commit --allow-empty -m "Update the recipes"', 'echo "Lassi: yoghurt, sugar" > lassi.md', 'git add lassi.md', 'git commit -m "Add lassi"', 'echo "Kheer: rice, milk, sugar" > kheer.md', 'git add kheer.md', 'git commit -m "Add kheer"']}
+  goal={[
+    ['The tag empty exists', 'g.tag("empty") !== null'],
+    ['It is on the commit whose tree equals its parent\'s', 'g.tag("empty") === g.id("main~2")'],
+  ]}
+  hint="Run git cat-file -p main, then main~1, main~2 and main~3, and compare the tree lines. The commit whose tree line matches the next one down is the empty one. Then git tag empty with its id (or main~2)."
+  solution={['git cat-file -p main~2', 'git cat-file -p main~3', 'git tag empty main~2']} />
+
+<Lab id="k6-2" title="Name both parents of a merge"
+  ask="mygit's <code>log</code> only ever follows a commit's first parent. The newest commit on <b>main</b> is a merge. Create a branch <b>first</b> at its first parent and a branch <b>second</b> at its second parent, using <code>git cat-file -p</code> or <code>git rev-parse</code> to find them."
+  setup={['git init', 'echo "# Recipes" > README.md', 'echo "Dal: lentils, turmeric, salt" > dal.md', 'git add .', 'git commit -m "First recipes"', 'git switch -c drinks', 'echo "Lassi: yoghurt, sugar" > lassi.md', 'git add lassi.md', 'git commit -m "Add lassi"', 'git switch main', 'echo "Kheer: rice, milk, sugar" > kheer.md', 'git add kheer.md', 'git commit -m "Add kheer"', 'git merge --no-ff drinks -m "Merge drinks"', 'git branch -d drinks']}
+  goal={[
+    ['A branch first exists at the first parent (Add kheer)', 'g.has("first") && g.same("first", "main^1") && g.msg("first") === "Add kheer"'],
+    ['A branch second exists at the second parent (Add lassi)', 'g.has("second") && g.same("second", "main^2") && g.msg("second") === "Add lassi"'],
+  ]}
+  hint="git cat-file -p main lists two parent lines, in order. git rev-parse main^1 and main^2 print the same ids. Then git branch first ID and git branch second ID."
+  solution={['git cat-file -p main', 'git rev-parse main^1 main^2', 'git branch first main^1', 'git branch second main^2']} />
+
+<Lab id="k6-3" title="A new commit with an old snapshot"
+  ask="Make one new commit on <b>main</b>, with the message <b>Back to the first menu</b>, whose snapshot is exactly the same as the first commit's: <code>dal.md</code> as it was, and no <code>lassi.md</code>. (In real Git its tree id would equal the first commit's.)"
+  setup={['git init', 'echo "# Recipes" > README.md', 'echo "Dal: lentils, turmeric, salt" > dal.md', 'git add .', 'git commit -m "First recipes"', 'echo "Serves 4" >> dal.md', 'git commit -am "Say how many dal serves"', 'echo "Lassi: yoghurt, sugar" > lassi.md', 'git add lassi.md', 'git commit -m "Add lassi"']}
+  goal={[
+    ['main has one new commit, Back to the first menu', 'g.count("main") === 4 && g.msg("main") === "Back to the first menu"'],
+    ['dal.md is as in the first commit', 'g.file("dal.md", "main") === g.file("dal.md", "main~3")'],
+    ['lassi.md is gone from the new snapshot', 'g.file("lassi.md", "main") === null'],
+    ['README.md is unchanged', 'g.file("README.md", "main") === "# Recipes"'],
+  ]}
+  hint="git rm lassi.md removes the file and stages that. git checkout HEAD~2 -- dal.md brings back the old dal.md (staged). Then commit."
+  solution={['git rm lassi.md', 'git checkout HEAD~2 -- dal.md', 'git commit -m "Back to the first menu"']} />
+
+## When your own Git goes wrong
+
+If you write your own (or change mygit), these are the classic bugs, and how real Git tells you about them:
+
+| Symptom | Likely cause |
+| --- | --- |
+| Your blob ids differ from `git hash-object` | Hashing without the header, or counting characters instead of bytes, or reading the file in text mode (on Windows that changes line endings) |
+| Git says a loose object is corrupt, or can't unpack or parse its header | Compressing only the content instead of header and content, or writing the file in text mode |
+| `git cat-file -p` shows a garbled tree, or `fsck` says `badTree` | Writing the id as 40 hex characters instead of 20 raw bytes, or forgetting the zero byte after the name |
+| `fsck` warns `treeNotSorted` | Sorting without the folder-ends-in-`/` rule, or not sorting at all |
+| `fsck` warns `zeroPaddedFilemode` | Writing folders as `040000` inside the tree; inside the object it must be `40000` (Git *prints* `040000`) |
+| `fsck` reports `missingSpaceBeforeDate` or `badDate` | A malformed `author`/`committer` line: it must be `Name <email> SECONDS +HHMM` |
+| The message is missing or garbled in `git log` | A missing blank line between the header lines and the message |
+
+`git fsck --full --strict` is your test suite: run it after every change.
+
+## Quiz
+
+<Quiz q={[
+  {q: 'Which bytes does Git hash to get a blob\'s id?', o: ['Only the file\'s content', 'The file\'s name and content', 'The word blob, a space, the size in bytes, a zero byte, then the content', 'The compressed file in .git/objects'], a: 2, w: 'The header is part of what is hashed. The id is computed before compression; zlib only affects how the object is saved on disk.'},
+  {q: 'How is the id of each entry written inside a tree object?', o: ['As 20 raw bytes', 'As 40 hexadecimal characters', 'As a 7-character short id', 'It is not stored; Git looks it up by name'], a: 0, w: 'Trees store the binary form, which is why cat-file -p is needed to read them. Writing hex there is the most common bug in home-made Gits.'},
+  {q: 'A tree holds a folder called app and a file called app.py. In which order must the entries be stored?', o: ['app first, because shorter names sort first', 'app.py first, because a folder sorts as if its name were app/ and . comes before /', 'Folders always come after all files', 'Any order; Git sorts when it reads'], a: 1, w: 'Git compares folder names with a trailing slash. Byte 46 (.) is less than byte 47 (/), so app.py comes before app.'},
+  {q: 'What does mygit\'s commit do to make the branch move forward?', o: ['Edits the parent commit', 'Appends to .git/logs/HEAD', 'Rewrites .git/HEAD', 'Writes the new commit\'s id into the branch file, such as .git/refs/heads/main'], a: 3, w: 'HEAD keeps naming the same branch; only the branch file changes. Real Git also writes a reflog line and locks the file while writing.'},
+  {q: 'After committing with mygit, real git status shows every file as both deleted and untracked. Why?', o: ['mygit wrote broken objects', 'Real Git found no .git/index of its own, so it treats the index as empty', 'The commit has no tree', 'mygit forgot to set HEAD'], a: 1, w: 'git status compares HEAD with the index and the index with the files. With no index, everything in HEAD looks deleted and everything on disk untracked. git reset builds the index from HEAD.'},
+]} />
+
+## Exercises
+
+<details>
+<summary>1. Add a branch command</summary>
+
+Add `python3 mygit.py branch NAME`, which creates a branch at the current commit, and `python3 mygit.py switch NAME`, which only changes HEAD (no files). What are the few lines?
+
+Answer:
+
+```python
+def branch(name):
+    sha = read_ref(head_ref())
+    with open(os.path.join(GIT, 'refs', 'heads', name), 'w') as f:
+        f.write(sha + '\n')
+
+def switch(name):
+    with open(os.path.join(GIT, 'HEAD'), 'w') as f:
+        f.write('ref: refs/heads/' + name + '\n')
+```
+
+and in the command list: `elif cmd == 'branch': branch(args[0])` and `elif cmd == 'switch': switch(args[0])`. A real switch also rewrites the index and the files from the new branch's tree; with mygit both branches start from the same commit, so nothing needs changing until they differ. `git branch -v` (real Git) shows your new branch.
+</details>
+
+<details>
+<summary>2. Show the date in mygit log</summary>
+
+Make `log` print a `Date:` line like Git's. The author line ends with `SECONDS +HHMM`.
+
+Answer: split off the last two words and convert with the offset:
+
+```python
+import datetime
+seconds, zone = fields['author'].rsplit(' ', 2)[1:]
+sign = 1 if zone[0] == '+' else -1
+tz = datetime.timezone(sign * datetime.timedelta(hours=int(zone[1:3]), minutes=int(zone[3:])))
+print('Date:  ', datetime.datetime.fromtimestamp(int(seconds), tz).strftime('%a %b %d %H:%M:%S %Y %z'))
+```
+
+For the first commit in this lesson, `1767240000 +0600` prints `Thu Jan 01 10:00:00 2026 +0600`. (Git writes the day without a leading zero; `%-d` does that on Linux and macOS.)
+</details>
+
+<details>
+<summary>3. Follow every parent, like real git log</summary>
+
+mygit's `log` follows first parents only. Change it so that after a merge it shows commits from both sides, each once, newest first.
+
+Answer: keep a list of commits still to show and a set of those already shown, and always take the newest (by committer time) next:
+
+```python
+def log():
+    todo, seen = [read_ref(head_ref())], set()
+    while todo:
+        def when(s):
+            head = read_object(s)[1].decode().split('\n\n')[0]
+            return int([l for l in head.split('\n') if l.startswith('committer ')][0].rsplit(' ', 2)[1])
+        todo.sort(key=when)
+        sha = todo.pop()
+        if sha in seen:
+            continue
+        seen.add(sha)
+        head, _, message = read_object(sha)[1].decode().partition('\n\n')
+        print(sha[:7], message.split('\n')[0])
+        todo += [l[7:] for l in head.split('\n') if l.startswith('parent ')]
+```
+
+This is a small version of how `git log` walks history: a priority queue ordered by commit date. Test it with a merge made by real Git (`git merge --no-ff`), since mygit can't merge.
+</details>
+
+## Build: a 150-line Python Git whose commits the real git log shows
+
+On your own computer:
+
+1. Copy the program into a file `mygit.py` in a folder you keep for tools, say `~/tools/mygit.py`. Check it runs: `python3 ~/tools/mygit.py` with no command should print its one-line usage reminder.
+2. Make a practice folder with two files and a subfolder. Run `python3 ~/tools/mygit.py init`, then `git status` to see that real Git accepts it.
+3. Check your hashing: `python3 ~/tools/mygit.py hash-object FILE` must print the same id as `git hash-object FILE` for every file. Try a file with non-English text.
+4. `add` your files (including the subfolder) and `commit -m "First commit, by mygit"`. Make a change, `add` and commit again.
+5. Read it with real Git: `git log --stat`, `git cat-file -p HEAD`, `git cat-file -p HEAD^{tree}`, and `git fsck --full --strict`. Fix anything fsck reports.
+6. Run `git reset`, then `git status`: it should say the working tree is clean.
+7. Commit something with real Git and check `python3 ~/tools/mygit.py log` shows it. Then try `git gc` and see mygit's `log` break, because the objects are now in a pack.
+8. Do at least one exercise above, and keep running `git fsck --full --strict` after each change.
+
+| Function in mygit | Does what Git's | Writes |
+| --- | --- | --- |
+| `init()` | `git init` | `.git/HEAD`, `objects/`, `refs/heads/`, `refs/tags/` |
+| `hash_object(data, kind)` | `git hash-object -w` | `.git/objects/xx/yyyy…` (zlib of header + content) |
+| `read_object(sha)` | `git cat-file` | nothing |
+| `add(paths)` | `git add` | blobs, and `.git/mygit-index` |
+| `write_tree(entries)` | `git write-tree` | one tree per folder |
+| `commit(message)` | `git commit-tree` + `git update-ref` | a commit object, then the branch file |
+| `log()` | `git log --first-parent` | nothing |

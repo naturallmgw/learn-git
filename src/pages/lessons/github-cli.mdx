@@ -1,0 +1,587 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "The GitHub CLI and API"
+line: g
+module: g6
+meta: "about 55 minutes · real Git sessions · 1 playground · 4 challenges · 5-question quiz · 3 exercises"
+lede: "Git moves commits; it knows nothing about issues, pull requests or workflow runs. The GitHub CLI, gh, brings all of those to your terminal, and gh api reaches every corner of GitHub's REST and GraphQL APIs. Learn the everyday commands, then put them in a script that opens an issue, a branch and a pull request in one go."
+---
+import Fig from '../../components/Fig.astro';
+import Lab from '../../components/Lab.astro';
+import Quiz from '../../components/Quiz.astro';
+import Callout from '../../components/Callout.astro';
+
+## The picture
+
+<Fig name="g6-map" caption="Git talks to GitHub to move commits. <code>gh</code> talks to GitHub's API for everything else: issues, pull requests, Actions runs, releases. Every <code>gh</code> command is an API call, and <code>gh api</code> lets you make any call yourself." />
+
+Three ideas carry this lesson:
+
+1. **`gh` works next to Git, not instead of it.** You still commit, branch and push with `git`. `gh` does what you'd otherwise do on github.com: open issues, create and merge pull requests, watch workflow runs. Some `gh` commands (like `gh pr checkout`) run Git for you.
+2. **Every `gh` command is a call to GitHub's API.** GitHub has a **REST API** (web addresses like `repos/mitu/timetable/issues`) and a **GraphQL API** (one address, where you ask for exactly the fields you want). When `gh` has no command for something, `gh api` makes the call directly.
+3. **Anything you can type, you can script.** Because `gh` prints plain text or JSON and returns exit codes like any command, a few lines of shell turn a ten-click routine into one command.
+
+## Install and sign in
+
+Install `gh` from `cli.github.com` (or `winget install --id GitHub.cli` on Windows, `brew install gh` on macOS, your package manager on Linux). Station 3·1 showed the first sign-in; here's the full picture.
+
+```console
+$ gh auth login
+$ gh auth status
+```
+
+`gh auth login` asks which GitHub you use (GitHub.com, or a company's GitHub Enterprise server), which protocol Git should use (**HTTPS** or **SSH**), and how to sign in. **Login with a web browser** shows a one-time code and opens a page where you paste it and approve. `gh` then stores a token in your system's credential store. `gh auth status` lists the accounts you're signed in to, which one is active, the Git protocol and the token's **scopes** (what it's allowed to do).
+
+| Command | What it does |
+| --- | --- |
+| `gh auth login` | Sign in (`--web` to go straight to the browser; `--with-token` to read a token from standard input, for scripts) |
+| `gh auth status` | Who you're signed in as, and with which scopes |
+| `gh auth setup-git` | Make `gh` Git's credential helper for GitHub, so `git push` over HTTPS uses your `gh` login |
+| `gh auth refresh -s SCOPE` | Ask for an extra scope, for example `-s delete_repo` before deleting a repository |
+| `gh auth switch` | Switch between two signed-in accounts, such as personal and work |
+| `gh auth logout` | Forget the login on this computer |
+
+<Callout kind="warn" title="gh auth token prints a secret">
+<code>gh auth token</code> prints the token <code>gh</code> is using. It's useful for passing to another tool in a script, but it is a password: never paste its output into an issue, a chat or a file you commit. Station 9·1 covers tokens properly.
+</Callout>
+
+In scripts and in GitHub Actions there's nobody to click through a browser, so `gh` reads a token from the environment instead: if `GH_TOKEN` (or `GITHUB_TOKEN`) is set, `gh` uses it and skips the stored login. Without any login, every command stops with a message telling you to run `gh auth login`.
+
+### Which repository?
+
+Most `gh` commands act on "the current repository". `gh` works it out from the remotes of the Git repository you're in, looking for one that points at GitHub. It's the same information you can read yourself:
+
+```console run setup=g6-timetable
+$ git remote -v
+origin	https://github.com/mitu/timetable.git (fetch)
+origin	https://github.com/mitu/timetable.git (push)
+$ git config remote.origin.url | sed -E 's#^(https://github.com/|git@github.com:)##; s#\.git$##'
+mitu/timetable
+```
+
+`git config remote.origin.url` prints the address exactly as it's stored, and `sed` cuts off the front and the `.git`, which turns it into `OWNER/NAME`, which is what `gh` wants (and is handy in your own scripts). To act on another repository, add `-R OWNER/NAME` (or `--repo`) to almost any command, or set `GH_REPO`. If a repository has two GitHub remotes, like a fork with `origin` and `upstream` (station 3·5), `gh` asks once which one to use for pull requests and issues; `gh repo set-default` changes that answer.
+
+## Repositories: gh repo
+
+```console
+$ gh repo create timetable --public --clone
+$ gh repo create timetable --private --source=. --remote=origin --push
+$ gh repo clone mitu/timetable
+$ gh repo fork nadia/recipes --clone
+$ gh repo view
+$ gh repo view --web
+```
+
+- **`gh repo create NAME`** makes a repository on GitHub. With `--clone` it also clones the new, empty repository into a folder. With `--source=.` it uses the project you're in instead: it adds the remote (`--remote=origin`) and, with `--push`, pushes your commits. With no arguments at all it asks questions instead.
+- **`gh repo clone OWNER/NAME`** is `git clone` with a shorter address. For a fork, it also adds the original as a remote called `upstream`.
+- **`gh repo fork`** forks on GitHub; `--clone` clones your fork and sets up `origin` (yours) and `upstream` (theirs), the layout from station 3·5.
+- **`gh repo view`** prints the repository's description and README in the terminal; `--web` opens it in the browser. `gh browse` opens the current repository too (`gh browse app.js` opens a file, `gh browse 12` an issue or pull request).
+
+Under the hood, `--source=. --remote=origin --push` does exactly what you did by hand in station 3·2: `git remote add origin https://github.com/mitu/timetable.git`, then `git push -u origin main`.
+
+## Issues: gh issue
+
+```console
+$ gh issue list
+$ gh issue list --label bug --assignee @me
+$ gh issue list --state closed --search "calendar"
+$ gh issue create --title "Sort classes by start time" --body "Monday shows 10:00 before 09:00." --label bug
+$ gh issue view 12
+$ gh issue view 12 --comments
+$ gh issue comment 12 --body "I can take this."
+$ gh issue close 12 --comment "Fixed in #23"
+$ gh issue develop 12 --checkout
+```
+
+- **`gh issue list`** shows open issues (30 at most unless you give `--limit`). Filter with `--label`, `--assignee`, `--author`, `--milestone`, `--state open|closed|all`, or `--search` with the same search words as GitHub's search box. `@me` means you.
+- **`gh issue create`** opens an issue. Given `--title` and `--body`, it asks nothing and prints the new issue's address, such as `https://github.com/mitu/timetable/issues/12`. Without them it asks, or `--web` opens the form in your browser (with any issue templates from station 7·5).
+- **`gh issue view 12`** shows one issue; `--comments` adds the conversation. `gh issue comment` adds a comment, `gh issue close` closes it (with an optional closing comment, and `--reason "not planned"` for won't-fix), `gh issue reopen` reopens.
+- **`gh issue develop 12 --checkout`** creates a branch on GitHub **linked** to the issue (it appears under **Development** on the issue's page), fetches it and switches to it. `--name` chooses the branch name, `--base` the branch to start from.
+
+## Pull requests: gh pr
+
+The pull request commands cover the whole life of a pull request, from your side and from a reviewer's (line 7 explains pull requests and reviews).
+
+```console
+$ gh pr create --fill
+$ gh pr create --title "Sort classes by start time" --body "Closes #12" --base main --draft
+$ gh pr list
+$ gh pr status
+$ gh pr view 21
+$ gh pr diff 21
+$ gh pr checkout 21
+$ gh pr checks 21 --watch
+$ gh pr review 21 --approve --body "Lovely, thanks!"
+$ gh pr ready 23
+$ gh pr merge 21 --squash --delete-branch
+```
+
+| Command | What it does |
+| --- | --- |
+| `gh pr create` | Open a pull request for the current branch. `--fill` uses your commits for the title and body; `--base` picks the target branch; `--draft` makes a draft; `--reviewer sam` asks for a review; `--web` finishes in the browser |
+| `gh pr list` / `gh pr status` | All open pull requests / the ones that concern you: your current branch's, yours, and those waiting for your review |
+| `gh pr view 21` / `gh pr diff 21` | Read a pull request and its conversation / its changes as a diff |
+| `gh pr checkout 21` | Get pull request 21's branch on your computer and switch to it |
+| `gh pr checks 21` | The status checks (CI) on the pull request; `--watch` waits for them to finish |
+| `gh pr review 21` | Leave a review: `--approve`, `--request-changes` or `--comment`, with `--body` |
+| `gh pr ready 23` | Mark a draft as ready for review |
+| `gh pr merge 21` | Merge it: `--merge`, `--squash` or `--rebase`; `--delete-branch` deletes the branch on GitHub and on your computer; `--auto` merges by itself once the required checks pass |
+
+`gh pr create` works with the branch you're on. If that branch isn't on GitHub yet, `gh` asks where to push it; in a script, push it yourself first with `git push -u origin BRANCH`. Write `Closes #12` (or `Fixes #12`) in the body and GitHub closes issue 12 when the pull request is merged. Draft pull requests work in every public repository; in private repositories they need a plan that includes them, such as GitHub Team.
+
+### What gh pr checkout does
+
+`gh pr checkout` is Git underneath, and seeing the Git helps when something goes wrong. Sam's pull request #21 comes from a branch in the same repository, `dark-mode`. For that, `gh` fetches the branch and makes a local branch that tracks it:
+
+```console run
+$ git fetch origin
+From https://github.com/mitu/timetable
+ * [new branch]      dark-mode  -> origin/dark-mode
+$ git switch dark-mode
+Switched to a new branch 'dark-mode'
+branch 'dark-mode' set up to track 'origin/dark-mode'.
+$ git log --oneline -2
+04f8d1f Add dark mode
+c829359 Add styles
+```
+
+Nadia's pull request #22 comes from her **fork**, so its branch isn't in `mitu/timetable` at all. But GitHub keeps a hidden ref for every pull request, `refs/pull/NUMBER/head`, pointing at its newest commit. `git ls-remote` shows them, and you can fetch one into a branch of your own:
+
+```console run
+$ git ls-remote origin 'refs/pull/*'
+04f8d1f5ff612a556547089fd606fe4cda0ebe8e	refs/pull/21/head
+4acce45d1f3aab321cc998f5dde7609947ca4b51	refs/pull/22/head
+$ git fetch origin pull/22/head:pr-22
+From https://github.com/mitu/timetable
+ * [new ref]         refs/pull/22/head -> pr-22
+$ git switch pr-22
+Switched to branch 'pr-22'
+$ git log --oneline -2
+4acce45 Sort classes by start time
+c829359 Add styles
+$ git switch main
+Switched to branch 'main'
+Your branch is up to date with 'origin/main'.
+```
+
+`pull/22/head:pr-22` is a **refspec**: "fetch GitHub's `refs/pull/22/head` and store it as my branch `pr-22`". That trick works for any pull request on GitHub, with or without `gh`. `gh pr checkout 22` does the same and also remembers Nadia's fork, so that if she allowed maintainers to edit her branch, `git push` sends your commits to her pull request.
+
+## Actions from the terminal: gh run and gh workflow
+
+Line 8 is all about GitHub Actions. These commands save a lot of trips to the **Actions** tab:
+
+```console
+$ gh run list
+$ gh run list --workflow ci.yml --branch main --limit 5
+$ gh run watch
+$ gh run view
+$ gh run view 8123456789 --log-failed
+$ gh run rerun 8123456789 --failed
+$ gh run download 8123456789 --name build-ubuntu-latest
+$ gh workflow list
+$ gh workflow run deploy.yml --ref main -f environment=staging
+```
+
+- **`gh run list`** shows recent runs: status, workflow, branch, event and the run's id. Filter by `--workflow`, `--branch`, `--user` or `--status failure`.
+- **`gh run watch`** asks which running run to follow (or takes an id) and refreshes its jobs and steps until it finishes. Add `--exit-status` and it fails when the run fails, handy in scripts.
+- **`gh run view ID`** summarises a run; `--log` prints the whole log, `--log-failed` only the failed steps' logs, which is usually what you want.
+- **`gh run rerun ID --failed`** re-runs only the jobs that failed. `gh run download` fetches a run's artifacts.
+- **`gh workflow run FILE`** starts a workflow that has a `workflow_dispatch` trigger (station 8·3), with `-f name=value` for its inputs and `--ref` for the branch.
+
+`gh` is installed on GitHub's runners, so workflows can use it too. Give it the job's token in `GH_TOKEN` (and the permissions it needs). This workflow labels and thanks every new issue:
+
+```yaml workflow
+name: Welcome new issues
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  issues: write
+
+jobs:
+  welcome:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Label and thank
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.issue.number }}
+        run: |
+          gh issue edit "$NUMBER" --add-label triage
+          gh issue comment "$NUMBER" --body "Thanks for the report! We'll look at it soon."
+```
+
+There's no checkout, so `GH_REPO` tells `gh` which repository to act on. The `triage` label must already exist in the repository. If you forget `GH_TOKEN`, `gh` stops at once and its error message tells you to set it.
+
+## gh api: the whole of GitHub
+
+Every `gh` command is built on GitHub's API, but the API can do far more than the commands. `gh api` calls it directly, signed in as you.
+
+<Fig name="g6-api" caption="Two ways to ask GitHub for data. REST has an address per kind of thing and returns everything about it; GraphQL has one address, and you write a query naming exactly the fields you want, across several kinds of thing at once." />
+
+### REST
+
+The REST API has an **endpoint** (an address) for each kind of thing: `repos/OWNER/NAME` for a repository, `repos/OWNER/NAME/issues` for its issues, `users/NAME` for a person. `gh api` adds `https://api.github.com/` in front and prints the JSON answer.
+
+```console
+$ gh api repos/mitu/timetable
+$ gh api repos/mitu/timetable --jq '.stargazers_count'
+$ gh api repos/{owner}/{repo}/issues --jq '.[].title'
+$ gh api repos/{owner}/{repo}/issues --paginate --jq '.[] | "#\(.number) \(.title)"'
+$ gh api repos/{owner}/{repo}/issues -f title="Add a week view" -f body="Like a calendar."
+$ gh api -X PATCH repos/{owner}/{repo}/issues/12 -f state=closed
+$ gh api rate_limit --jq '.resources.core'
+```
+
+- **`--jq`** filters the JSON with a **jq** expression, so you print just what you need. `.stargazers_count` takes one field; `.[]` goes through each item of a list; `.[].title` prints each title; `"#\(.number) \(.title)"` builds a string from fields. (`gh` has jq built in; you don't need to install it.)
+- **`{owner}` and `{repo}`** are placeholders `gh` fills in from the current repository, so scripts work in any clone.
+- **`--paginate`**: lists come in pages (30 items by default). `--paginate` keeps asking for the next page until it has them all.
+- **`-f key=value`** adds a field to the request, and adding fields switches the method from GET (read) to **POST** (create): the fifth line creates an issue. `-X` (or `--method`) picks the method yourself, such as `PATCH` to change something or `DELETE`. `-F` is like `-f` but turns `true`, `false` and numbers into real JSON values.
+- **Rate limits**: the API counts your calls per hour. `gh api rate_limit` shows how many you have left and when the count resets. Signed-in users get thousands of REST calls an hour; scripts that loop over many repositories can still run out.
+
+GitHub's REST API documentation (search for "GitHub REST API" and the thing you want) lists every endpoint, its fields and the permissions a token needs for it.
+
+### GraphQL
+
+The **GraphQL** API has one endpoint, and instead of an address per thing you send a **query**: a description of the data you want, shaped like the answer. One query can fetch a repository's star count, its open issues and its last three releases at once, and nothing else.
+
+```console
+$ gh api graphql -f query='query { viewer { login } }'
+$ gh api graphql -f query='query { viewer { login } }' --jq '.data.viewer.login'
+$ gh api graphql -F owner='{owner}' -F name='{repo}' -f query='
+  query($owner: String!, $name: String!) {
+    repository(owner: $owner, name: $name) {
+      stargazerCount
+      issues(states: OPEN) { totalCount }
+      releases(last: 3) { nodes { tagName } }
+    }
+  }'
+```
+
+- `viewer` means "the signed-in user". The answer comes back inside `data`, mirroring the query.
+- `$owner` and `$name` are **variables**. Every `-F` or `-f` field other than `query` becomes a variable, so the query text never needs editing. With `-F`, the `{owner}` and `{repo}` placeholders are filled in from the current repository.
+- GraphQL names differ from REST names: `stargazerCount` here, `stargazers_count` in REST. GitHub's GraphQL **Explorer** (in its GraphQL API docs) lets you build a query with autocompletion before you put it in a script.
+
+| | REST | GraphQL |
+| --- | --- | --- |
+| Address | One per kind of thing: `repos/mitu/timetable/issues` | Always `graphql` |
+| You get | Everything about the thing, in fixed shapes | Exactly the fields you asked for |
+| Several kinds of thing | Several calls | One query |
+| Good for | Quick reads, creating and changing things, simple scripts | Reports that combine data; Projects boards (their API is GraphQL only) |
+
+### JSON from ordinary commands
+
+You often don't need `gh api` at all: most list and view commands take `--json FIELDS` to print JSON, and `--jq` to filter it. Run `gh issue list --json` with no fields to see which fields exist.
+
+```console
+$ gh issue list --json number,title,labels --jq '.[] | "#\(.number) \(.title)"'
+$ gh pr list --json number,title,author --jq '.[] | select(.author.login == "sam") | .number'
+$ gh pr view 21 --json state,mergeable --jq '.state'
+```
+
+`select(...)` keeps only the items where the condition is true. Prefer `--json` in scripts over cutting up the normal output: the normal, human-readable layout may change between versions of `gh`, the JSON fields don't.
+
+## Scripting GitHub
+
+Here's the routine Mitu does several times a week: open an issue for a task, make a branch named after it from the newest `main`, push it, and open a draft pull request that will close the issue. Ten clicks and four commands, every time. The script below does it in one:
+
+<Fig name="g6-script" caption="What new-task.sh does: one issue on GitHub, one branch named after its number starting from the newest <code>main</code>, a first commit, a push, and a draft pull request whose body closes the issue." />
+
+```bash
+#!/usr/bin/env bash
+# new-task.sh: open an issue, a branch and a draft pull request in one go.
+# Usage: ./new-task.sh "Sort classes by start time" [label]
+set -euo pipefail
+
+title="${1:?Usage: new-task.sh \"Issue title\" [label]}"
+label="${2:-enhancement}"
+
+# 1. Check we are ready: signed in to gh, inside a repository, nothing uncommitted.
+gh auth status >/dev/null 2>&1 || { echo "Sign in first: gh auth login" >&2; exit 1; }
+git rev-parse --is-inside-work-tree >/dev/null 2>&1 || { echo "Run this inside a Git repository." >&2; exit 1; }
+if [ -n "$(git status --porcelain)" ]; then
+  echo "You have uncommitted changes: commit or stash them first." >&2
+  exit 1
+fi
+
+# 2. Open the issue. gh prints its address; the number is the last part.
+url=$(gh issue create --title "$title" --body "Opened with new-task.sh." --label "$label" --assignee @me)
+number="${url##*/}"
+echo "Opened issue #$number: $url"
+
+# 3. Make a branch from the newest default branch, named after the issue.
+base=$(gh repo view --json defaultBranchRef --jq '.defaultBranchRef.name')
+slug=$(echo "$title" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' | sed 's/^-//; s/-$//')
+branch="$number-$slug"
+git fetch origin "$base"
+git switch -c "$branch" "origin/$base"
+
+# 4. A pull request needs at least one commit that the base branch doesn't have.
+git commit --allow-empty -m "Start work on #$number: $title"
+git push -u origin "$branch"
+
+# 5. Open a draft pull request that closes the issue when it's merged.
+gh pr create --draft --base "$base" --title "$title" --body "Closes #$number"
+```
+
+How it works, step by step:
+
+- **`set -euo pipefail`** makes the script stop at the first failing command (`-e`), treat an unset variable as an error (`-u`), and notice failures inside pipes (`pipefail`). Without it, a failed `gh issue create` would leave `url` empty and the script would carry on making nonsense.
+- **`${1:?Usage...}`** stops with a usage message if no title was given; **`${2:-enhancement}`** defaults the label.
+- **Step 1** checks before changing anything. `gh auth status` fails when you're not signed in; `git rev-parse --is-inside-work-tree` fails outside a repository; `git status --porcelain` prints one line per changed file in a stable, script-friendly format, so empty output means a clean tree.
+- **Step 2**: `gh issue create` with a title and body asks nothing and prints the address. `${url##*/}` is shell for "everything after the last `/`": the issue number.
+- **Step 3** asks the API for the default branch's name instead of assuming `main`, and builds a branch name like `12-sort-classes-by-start-time`: lower case, anything that isn't a letter or digit turned into one `-` (`tr -cs`), no dash at either end.
+- **Step 4**: GitHub refuses a pull request with no differences, so an empty commit (`--allow-empty`) gets it started. Your real commits follow on the same branch.
+- **Step 5**: the body `Closes #12` links the pull request to the issue and closes it on merge. `gh pr create` prints the pull request's address.
+
+Here is the Git half of that script, run for real (the issue number, 12, would come from step 2):
+
+```console run
+$ git fetch origin main
+From https://github.com/mitu/timetable
+ * branch            main       -> FETCH_HEAD
+$ git switch -c 12-sort-classes-by-start-time origin/main
+Switched to a new branch '12-sort-classes-by-start-time'
+branch '12-sort-classes-by-start-time' set up to track 'origin/main'.
+$ git commit --allow-empty -m "Start work on #12: Sort classes by start time"
+[12-sort-classes-by-start-time 948c34c] Start work on #12: Sort classes by start time
+$ git push -u origin 12-sort-classes-by-start-time
+To https://github.com/mitu/timetable.git
+ * [new branch]      12-sort-classes-by-start-time -> 12-sort-classes-by-start-time
+branch '12-sort-classes-by-start-time' set up to track 'origin/12-sort-classes-by-start-time'.
+$ git branch -vv
+* 12-sort-classes-by-start-time 948c34c [origin/12-sort-classes-by-start-time] Start work on #12: Sort classes by start time
+  dark-mode                     04f8d1f [origin/dark-mode] Add dark mode
+  main                          c829359 [origin/main] Add styles
+  pr-22                         4acce45 Sort classes by start time
+```
+
+Save the script somewhere on your `PATH` (for example `~/bin/new-task`), make it runnable with `chmod +x`, and starting a task becomes `new-task "Sort classes by start time" bug`. Check a script's syntax without running it with `bash -n new-task.sh`.
+
+<Callout kind="tip" title="Scripts that never stop to ask">
+<code>gh</code> asks questions when something is missing, which would hang a script with no one to answer. Give every value as a flag (as above), or set <code>GH_PROMPT_DISABLED=1</code> so it fails instead of asking. Check exit codes: <code>gh</code> returns non-zero on failure, so <code>set -e</code> and <code>if gh ...; then</code> work as with any command.
+</Callout>
+
+## Aliases and extensions
+
+### Aliases
+
+An **alias** is a short name for a longer `gh` command. They're stored in `gh`'s config file, so they work in every repository.
+
+```console
+$ gh alias set prs 'pr list --author @me'
+$ gh alias set bugs 'issue list --label bug'
+$ gh alias set mine 'issue list --assignee @me --label "$1"'
+$ gh alias set --shell todo 'gh issue list --assignee @me --json title --jq ".[].title" | sort'
+$ gh alias list
+$ gh alias delete bugs
+```
+
+- `gh prs` now runs `gh pr list --author @me`. Words after the alias are added to the end: `gh bugs --state closed`.
+- `$1`, `$2` in an alias are replaced by the words you type after it: `gh mine urgent` lists your issues labelled `urgent`.
+- `--shell` (or `-s`) runs the alias through a shell, so it can use pipes and other programs; it must then spell out `gh` itself.
+- `gh` ships with one alias already: `co`, for `pr checkout`, so `gh co 21` works out of the box.
+- Setting a name that exists fails unless you add `--clobber`.
+
+### Extensions
+
+**Extensions** add whole new commands to `gh`. An extension is a GitHub repository named `gh-SOMETHING`; installing it adds `gh SOMETHING`.
+
+```console
+$ gh extension search dashboard
+$ gh extension install dlvhdr/gh-dash
+$ gh dash
+$ gh extension list
+$ gh extension upgrade --all
+$ gh extension remove gh-dash
+$ gh extension create my-tool
+```
+
+`gh-dash` (by dlvhdr) is a popular example: a full-screen dashboard of your pull requests and issues. `gh extension browse` opens a browser for extensions inside the terminal. `gh extension create` starts your own, as a shell script or a Go or other compiled program.
+
+<Callout kind="warn" title="Extensions run as you">
+An extension is a program that runs with your <code>gh</code> login, so it can do anything you can on GitHub. Install extensions only from people and repositories you trust, read what a small one does before installing it, and remove the ones you no longer use.
+</Callout>
+
+## Try it
+
+The playground can't run `gh`, but its `github` commands stand in for the GitHub side: `github commit BRANCH "message" file=text` is a teammate pushing, `github merge BRANCH --squash --delete` is pressing **Squash and merge** (or `gh pr merge --squash --delete-branch`). Here `you/timetable` has Sam's open pull request on the branch `dark-mode`. Try the Git half of `new-task.sh`, check out Sam's branch the way `gh pr checkout` would, and merge things on GitHub.
+
+<Lab title="A repository with a teammate's pull request"
+  setup={['github create timetable --readme', 'github branch dark-mode', 'github commit dark-mode "Add dark mode" style.txt=dark', 'git clone https://github.com/you/timetable.git', 'cd timetable']}
+  intro="You're in ~/timetable. Try: git branch -a, git switch dark-mode (like gh pr checkout), git switch main, git switch -c 12-sort-classes, git commit --allow-empty -m 'Start work on #12', git push -u origin 12-sort-classes, github merge dark-mode --squash --delete, git pull, git fetch --prune." />
+
+## Challenges
+
+<Lab id="g6-1" title="The Git half of new-task.sh"
+  ask="Issue <b>#12</b>, <i>Sort classes by start time</i>, has just been opened. Make a branch <b>12-sort-classes</b> from <code>main</code>, change <code>app.txt</code> to <code>classes sorted by start</code>, commit it with the subject <b>Sort classes by start time</b> and a second paragraph <b>Fixes #12</b>, and push the branch to GitHub with an upstream, ready for <code>gh pr create</code>."
+  setup={['github create timetable --readme', 'github commit main "Add classes" app.txt=classes', 'git clone https://github.com/you/timetable.git', 'cd timetable']}
+  goal={[
+    ['The branch 12-sort-classes starts from main', 'g.has("12-sort-classes") && g.ancestor("main", "12-sort-classes")'],
+    ['Its commit changes app.txt', 'g.file("app.txt", "12-sort-classes") === "classes sorted by start"'],
+    ['The message is Sort classes by start time, with Fixes #12', 'g.has("12-sort-classes") && g.msg("12-sort-classes").split("\\n")[0] === "Sort classes by start time" && g.msg("12-sort-classes").includes("Fixes #12")'],
+    ['The branch is on GitHub and tracked', 'g.pushed("12-sort-classes") && g.upstream("12-sort-classes") === "origin/12-sort-classes"'],
+  ]}
+  hint="git switch -c 12-sort-classes, echo the new text into app.txt, then git commit -am 'Sort classes by start time' -m 'Fixes #12' (each -m is a paragraph), and git push -u origin 12-sort-classes."
+  solution={['git switch -c 12-sort-classes', 'echo "classes sorted by start" > app.txt', 'git commit -am "Sort classes by start time" -m "Fixes #12"', 'git push -u origin 12-sort-classes']} />
+
+<Lab id="g6-2" title="Merge like gh pr merge --squash --delete-branch"
+  ask="Your branch <b>12-sort-classes</b> (two commits) is pushed and its pull request is approved. Squash-merge it on GitHub and delete the branch there (<code>github merge 12-sort-classes --squash --delete</code>), then do the clean-up <code>gh</code> would do: bring your <code>main</code> up to date, delete your local branch, and remove the stale <code>origin/12-sort-classes</code>."
+  setup={['github create timetable --readme', 'git clone https://github.com/you/timetable.git', 'cd timetable', 'git switch -c 12-sort-classes', 'echo "sorted" > app.txt', 'git add app.txt', 'git commit -m "Sort classes by start time"', 'echo "sorted by start" > app.txt', 'git commit -am "Fix the sort order"', 'git push -u origin 12-sort-classes']}
+  goal={[
+    ['GitHub\'s main got one squashed commit', 'g.ghCount("main") === 2 && g.ghMerges("main") === 0 && g.ghFile("app.txt", "main") === "sorted by start"'],
+    ['The branch is gone on GitHub', '!g.ghHas("12-sort-classes")'],
+    ['Your main matches GitHub\'s', 'g.head() === "main" && g.same("main", "origin/main")'],
+    ['No local branch and no stale origin/12-sort-classes', '!g.has("12-sort-classes") && g.rb("origin/12-sort-classes") === null'],
+  ]}
+  hint="After github merge ..., git switch main and git pull. A squashed branch isn't merged as far as Git can tell, so delete it with git branch -D. git fetch --prune removes remote-tracking branches that are gone on GitHub."
+  solution={['github merge 12-sort-classes --squash --delete', 'git switch main', 'git pull', 'git branch -D 12-sort-classes', 'git fetch --prune']} />
+
+<Lab id="g6-3" title="Add a commit to a teammate's pull request"
+  ask="Sam's pull request comes from the branch <b>dark-mode</b> on GitHub. Get it onto your computer as a local branch that tracks <code>origin/dark-mode</code> (what <code>gh pr checkout</code> does), change <code>style.txt</code> to <code>dark by default</code>, commit, and push so the pull request gets your commit."
+  setup={['github create timetable --readme', 'git clone https://github.com/you/timetable.git', 'cd timetable', 'github branch dark-mode', 'github commit dark-mode "Add dark mode" style.txt=dark']}
+  goal={[
+    ['You have a dark-mode branch tracking origin/dark-mode', 'g.has("dark-mode") && g.upstream("dark-mode") === "origin/dark-mode"'],
+    ['GitHub\'s dark-mode has Sam\'s commit with yours on top', 'g.ghMsgs("dark-mode")[1] === "Add dark mode" && g.ghCount("dark-mode") === 3'],
+    ['style.txt says dark by default on GitHub', 'g.ghFile("style.txt", "dark-mode") === "dark by default"'],
+  ]}
+  hint="The branch was pushed after you cloned: git fetch first, then git switch dark-mode creates a tracking branch. Edit, git commit -am '...', git push."
+  solution={['git fetch', 'git switch dark-mode', 'echo "dark by default" > style.txt', 'git commit -am "Make dark mode the default"', 'git push']} />
+
+### Challenge 4: ask the API (written)
+
+Write the `gh` commands for each task, run them in one of your own repositories, and compare with the answers.
+
+1. Print the number of open issues labelled `bug` in the current repository, as a single number.
+2. Print the names of your public repositories (yours, not ones you only contribute to), one per line, using the REST API.
+3. Make an alias `gh review-me` that lists open pull requests waiting for your review.
+4. Print the titles of the current repository's last three releases with one GraphQL query.
+
+<details>
+<summary>Solution</summary>
+
+```console
+$ gh issue list --label bug --state open --limit 1000 --json number --jq 'length'
+$ gh api users/mitu/repos --paginate --jq '.[].name'
+$ gh alias set review-me 'pr list --search "review-requested:@me"'
+$ gh api graphql -F owner='{owner}' -F name='{repo}' -f query='
+  query($owner: String!, $name: String!) {
+    repository(owner: $owner, name: $name) {
+      releases(last: 3) { nodes { name tagName } }
+    }
+  }' --jq '.data.repository.releases.nodes[].name'
+```
+
+1. `--json number` makes a list of objects and jq's `length` counts them. Raise `--limit`: by default only 30 are fetched, so the count would stop at 30.
+2. Put your own user name in place of `mitu`. `users/NAME/repos` lists a user's public repositories; `--paginate` gets all pages. (`gh repo list` does the same without the API.)
+3. `review-requested:@me` is a GitHub search qualifier; `gh pr list --search` accepts any search words you'd type on github.com.
+4. `last: 3` takes the three newest; `nodes` holds the items. A release with no title has an empty `name`: change the `--jq` to end in `.tagName` to print the tags instead.
+</details>
+
+## When things go wrong
+
+- **`To get started with GitHub CLI, please run: gh auth login`.** Not signed in on this computer (or `GH_TOKEN` isn't set in this script). Run `gh auth login`.
+- **In a workflow: `gh: To use GitHub CLI in a GitHub Actions workflow, set the GH_TOKEN environment variable`.** Add `env: GH_TOKEN: ${{ github.token }}` to the step, and the `permissions:` the commands need.
+- **`HTTP 403` or `HTTP 404` from a command you know is right.** The token lacks a scope or permission (`gh auth status` shows scopes; `gh auth refresh -s SCOPE` adds one), or the repository is private and the token can't see it: the API answers 404 rather than admit a private repository exists.
+- **`gh` acts on the wrong repository.** It guessed from your remotes. Check `git remote -v`, use `-R OWNER/NAME`, or run `gh repo set-default`.
+- **`None of the git remotes configured for this repository point to a known GitHub host`.** The repository you're in has no remote on GitHub. `cd` into the right folder or use `-R`.
+- **`gh pr create` fails saying there are no commits between `main` and your branch.** The branch has nothing `main` lacks. Commit first (or `--allow-empty`, as in the script).
+- **A script hangs.** `gh` is waiting for an answer to a question. Pass every value as a flag, and set `GH_PROMPT_DISABLED=1` so it fails fast instead.
+- **`--jq` prints nothing or `null`.** The field name is wrong, or it's a list and you forgot `.[]`. Run the command without `--jq` and read the JSON first.
+
+## Quiz
+
+<Quiz q={[
+  {q: 'Which job is gh for, and which is git for?', o: ['gh replaces git for pushing and committing', 'They do the same things with different names', 'gh handles GitHub features such as issues, pull requests and workflow runs; git records and moves commits', 'git handles issues, gh handles branches'], a: 2, w: 'You keep committing and pushing with git. gh calls GitHub\'s API for everything else, and a few gh commands run git for you.'},
+  {q: 'What does gh api repos/{owner}/{repo}/issues -f title="Bug" do?', o: ['Creates an issue titled Bug in the current repository', 'Lists issues titled Bug', 'Searches every repository for Bug', 'Fails: placeholders are not allowed'], a: 0, w: 'gh fills in {owner} and {repo} from the current repository, and adding -f fields switches the request from GET to POST, which creates an issue.'},
+  {q: 'A workflow step runs gh pr list and fails at once, asking for GH_TOKEN. What fixes it?', o: ['Running gh auth login in the step', 'Adding env: GH_TOKEN: ${{ github.token }} to the step', 'Installing gh on the runner', 'Adding fetch-depth: 0'], a: 1, w: 'gh is already on GitHub\'s runners, but nobody can sign in interactively there. It reads the token from GH_TOKEN.'},
+  {q: 'Which is a good reason to use GraphQL instead of REST?', o: ['GraphQL needs no login', 'REST cannot create issues', 'GraphQL is the only way to list issues', 'You want several kinds of data in one request, with only the fields you name'], a: 3, w: 'GraphQL answers exactly the query you send, which can cover a repository, its issues and its releases at once. REST is often simpler for single reads and writes.'},
+  {q: 'How does git fetch origin pull/22/head:pr-22 help?', o: ['It merges pull request 22', 'It fetches the newest commit of pull request 22, even from a fork, into a local branch pr-22', 'It deletes pull request 22', 'It only works with gh installed'], a: 1, w: 'GitHub keeps refs/pull/NUMBER/head for every pull request. Any Git can fetch it; gh pr checkout uses the same idea.'},
+]} />
+
+## Exercises
+
+<details>
+<summary>1. Morning routine in four commands</summary>
+
+Write the `gh` commands to see, at the start of the day: the pull requests waiting for you, the issues assigned to you, whether the last CI run on `main` passed, and the failed log if it didn't.
+
+Answer:
+
+```console
+$ gh pr status
+$ gh issue list --assignee @me
+$ gh run list --branch main --limit 1
+$ gh run view --log-failed
+```
+
+`gh run view` with no id asks which run to show; pick the failed one (or pass its id from `gh run list`). Put the first three in a shell alias, `gh alias set --shell morning 'gh pr status; gh issue list --assignee @me; gh run list --branch main --limit 1'`, and the routine is `gh morning`.
+</details>
+
+<details>
+<summary>2. Read JSON with jq</summary>
+
+`gh pr list --json number,title,isDraft` prints:
+
+```json
+[
+  {"isDraft": false, "number": 21, "title": "Add dark mode"},
+  {"isDraft": true, "number": 23, "title": "Sort classes by start time"}
+]
+```
+
+What do these print? (a) `--jq '.[].number'` (b) `--jq '.[] | select(.isDraft) | .title'` (c) `--jq 'length'`
+
+Answer: (a) `21` and `23`, one per line. (b) `Sort classes by start time`, the only draft. (c) `2`, the number of items in the list.
+</details>
+
+<details>
+<summary>3. Extend new-task.sh</summary>
+
+Change the script so that (a) it refuses to run unless you're on the default branch, and (b) it opens the new pull request in your browser at the end.
+
+Answer: after `base=...`, add
+
+```bash
+current=$(git rev-parse --abbrev-ref HEAD)
+if [ "$current" != "$base" ]; then
+  echo "Switch to $base first (you are on $current)." >&2
+  exit 1
+fi
+```
+
+`git rev-parse --abbrev-ref HEAD` prints the current branch's name. For (b), add `gh pr view --web` as the last line: with no number, `gh pr view` shows the pull request of the current branch.
+</details>
+
+## Build: a script that opens an issue, a branch and a pull request in one go
+
+On your own computer, in a repository of yours on GitHub:
+
+1. Install `gh`, run `gh auth login`, and check with `gh auth status`. In your repository, run `gh repo view` to make sure `gh` finds it.
+2. Make a label for the script to use, if the repository doesn't have it: `gh label create enhancement --color a2eeef` (or pick a label that `gh label list` shows).
+3. Save `new-task.sh` from **Scripting GitHub** as `~/bin/new-task` (create `~/bin` and add it to your `PATH` if needed), and run `chmod +x ~/bin/new-task`. Check it with `bash -n ~/bin/new-task`.
+4. On `main`, with a clean tree, run `new-task "Try my new script" enhancement`. It should print the issue's address, switch you to a branch like `13-try-my-new-script`, push it and print the pull request's address.
+5. Check on GitHub: the issue is assigned to you and labelled; the draft pull request says `Closes #13` and shows the issue under **Development**.
+6. Commit a real change on the branch and push. Run `gh pr checks --watch` if you have CI. Then `gh pr ready` and `gh pr merge --squash --delete-branch`. The issue closes by itself.
+7. Add the aliases you'll use (`gh alias set prs 'pr list --author @me'`), and try one `gh api` call and one GraphQL query from this lesson.
+
+| Command | What it does |
+| --- | --- |
+| `gh auth login` / `gh auth status` | Sign in / check who you are and your scopes |
+| `gh repo create NAME --source=. --push` | Make a GitHub repository from the current project and push it |
+| `gh repo clone OWNER/NAME` / `gh repo view --web` | Clone / open the repository in the browser |
+| `gh issue list` / `create` / `view` / `close` | Work with issues (`--label`, `--assignee @me`, `--json`) |
+| `gh issue develop N --checkout` | A branch linked to issue N, checked out |
+| `gh pr create --fill` / `--draft` / `--base` | Open a pull request for the current branch |
+| `gh pr checkout N` / `gh pr status` / `gh pr checks` | Get a pull request's branch / what concerns you / its CI |
+| `gh pr merge N --squash --delete-branch` | Merge and tidy up |
+| `gh run list` / `watch` / `view --log-failed` / `rerun --failed` | Follow and fix Actions runs |
+| `gh workflow run FILE -f key=value` | Start a manual workflow |
+| `gh api ENDPOINT [--jq ...] [-f k=v] [-X METHOD]` | Call the REST API |
+| `gh api graphql -f query='...'` | Call the GraphQL API |
+| `gh alias set NAME 'command'` | A shortcut command |
+| `gh extension install OWNER/gh-NAME` | Add a command made by someone else |
+| `git fetch origin pull/N/head:BRANCH` | Fetch any pull request's newest commit with plain Git |

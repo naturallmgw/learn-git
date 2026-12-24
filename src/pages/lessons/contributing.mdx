@@ -1,0 +1,438 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Contributing to open source"
+line: s
+module: s4
+meta: "about 50 minutes · real Git sessions · 1 playground · 3 challenges · 5-question quiz · 3 exercises"
+lede: "Open source projects are built by strangers who decided to help. Learn how to find a project and a first issue that suits you, read the rules before you start, talk to the maintainers before you code, and carry a change from your own fork to a merged pull request, including the review in the middle. Code is only one of many ways in."
+---
+import Fig from '../../components/Fig.astro';
+import Lab from '../../components/Lab.astro';
+import Quiz from '../../components/Quiz.astro';
+import Callout from '../../components/Callout.astro';
+
+## The picture
+
+<Fig name="s4-fork-flow" caption="The fork workflow. You can't push to someone else's repository, so you fork it (your own copy on GitHub), clone your fork, fetch the original as <code>upstream</code>, push a branch to your fork and ask the original to pull it in. Every later push to that branch updates the pull request." />
+
+Three ideas carry this lesson:
+
+1. **A contribution is a conversation first and code second.** Read how the project wants to work, say what you plan to do, and agree on it before you spend a weekend on it. Most rejected pull requests were good code nobody had asked for.
+2. **The fork workflow gives you a place to push.** Your fork is `origin`, the original is `upstream`, each change gets its own branch, and the pull request goes from your branch to their `main`.
+3. **Review is help, not judgement.** Maintainers ask for changes because they will look after your code for years. You answer by pushing more commits to the same branch, and the pull request updates itself.
+
+## Why contribute, and what counts
+
+People contribute to open source to fix a bug that bothers them, to learn from experienced developers, to build a public record of their work, or simply to give something back to tools they use every day. All of those are good reasons.
+
+A **contribution** is anything that makes a project better: a bug fix or a feature, but just as much a clearer README, a translation, a careful bug report with steps to reproduce it, an answer to someone's question, or testing a release before it goes out. The last section of this lesson has a whole list. Many experienced contributors started with documentation, because it teaches you how a project works without needing to understand all of its code.
+
+## Find a project and a first issue
+
+### Start with what you use
+
+The best first project is one you already use: a library in your timetable app, a game engine plug-in, the theme of your blog. You know what it's for, you may already have noticed something wrong, and you'll care whether your change works. Huge, famous projects are possible too, but they have long review queues and strict rules; a small or medium project often answers within days.
+
+### Check that the project is alive
+
+Before investing time, spend five minutes on the repository's front page and tabs:
+
+| Look at | A healthy sign |
+| --- | --- |
+| Recent commits (the history on `main`) | Commits in the last few weeks or months |
+| Issues tab | Maintainers reply to new issues, labels are used |
+| Pull requests tab | Pull requests from outsiders get reviewed and merged, not left for months |
+| `README.md` | Says what the project is and how to build it |
+| `CONTRIBUTING.md` | Says how to contribute (GitHub links to it when you open an issue or pull request) |
+| `LICENSE` | An open source licence, so your contribution can be used freely (station 5) |
+| `CODE_OF_CONDUCT.md` | Expectations for how people treat each other, and who to contact if that goes wrong |
+
+<Callout kind="gh">
+On a public repository, the Insights tab has a <b>Community standards</b> page that ticks off which of these files the project has. GitHub also shows a link to <code>CONTRIBUTING.md</code> to everyone opening a new issue or pull request.
+</Callout>
+
+### Good first issues
+
+Many projects mark easy, well-explained issues with the label **good first issue** (and bigger ones with **help wanted**). GitHub's search finds them across all of GitHub. Type this into the search box at the top of any page:
+
+```text
+is:issue is:open label:"good first issue" language:python no:assignee
+```
+
+`is:open` skips finished issues, `language:` limits it to repositories mainly written in that language, and `no:assignee` skips issues someone has already taken. Inside one repository, `https://github.com/OWNER/REPO/contribute` lists its good first issues, and the issue list can be filtered by label. From the terminal, the GitHub CLI can do the same:
+
+```console
+$ gh issue list --repo nadia/timetable --label "good first issue"
+```
+
+A good first issue is small, clearly described and recently confirmed by a maintainer. Avoid issues that are years old with no replies (the project may have moved on) and issues where three people have already said "I'll do it".
+
+## Read the rules before you start
+
+Nadia runs a small open source timetable app. Mitu wants to help, so the first step is to fork it on GitHub: the **Fork** button at the top right of `github.com/nadia/timetable` makes `github.com/mitu/timetable`, a copy in Mitu's account (line 3, station 5 covers forks in detail). Then Mitu clones the fork and reads before touching anything:
+
+```console run setup=s4-nadia
+$ git clone https://github.com/mitu/timetable.git
+Cloning into 'timetable'...
+done.
+$ cd timetable
+$ ls
+CONTRIBUTING.md
+README.md
+check.sh
+days.txt
+$ cat CONTRIBUTING.md
+# Contributing to Timetable
+
+Thank you for helping! Before you start:
+
+1. Comment on the issue you want to work on, so nobody else starts it too.
+2. Make one branch per change, from the newest main.
+3. Run ./check.sh before you open a pull request.
+4. Sign off your commits (git commit -s): it means you agree to the DCO.
+```
+
+Four rules, and each one matters:
+
+- **Comment on the issue first**, so two people don't do the same work.
+- **One branch per change, from the newest main.** A pull request should do one thing, and start from what the project has now.
+- **Run `./check.sh`**, the project's tests. Don't make the maintainer find out that your change breaks something.
+- **Sign off your commits.** This project uses the **DCO** (Developer Certificate of Origin): by adding a `Signed-off-by:` line, you state that you wrote the change and have the right to contribute it. `git commit -s` adds that line for you.
+
+Some projects ask for a **CLA** (Contributor Licence Agreement) instead: a document you agree to once, usually by clicking a link that a bot posts on your first pull request. Read what it says before you agree, just as you would any agreement.
+
+Next, connect the clone to the original so you can always get Nadia's newest work:
+
+```console run
+$ git remote add upstream https://github.com/nadia/timetable.git
+$ git fetch upstream
+From https://github.com/nadia/timetable
+ * [new branch]      main       -> upstream/main
+$ git remote -v
+origin	https://github.com/mitu/timetable.git (fetch)
+origin	https://github.com/mitu/timetable.git (push)
+upstream	https://github.com/nadia/timetable.git (fetch)
+upstream	https://github.com/nadia/timetable.git (push)
+```
+
+`origin` is Mitu's fork, where Mitu can push. `upstream` is Nadia's repository, which Mitu can read but not push to. (The GitHub CLI's `gh repo fork nadia/timetable --clone` does the fork, the clone and the `upstream` remote in one go.)
+
+## Talk before you code
+
+Issue #12 in Nadia's project says "The timetable has no Friday". Before writing a line, Mitu comments on it:
+
+```markdown
+Hi! I'd like to work on this. My plan is to add Friday to days.txt and
+mention it in the README. Is that what you had in mind, or should Saturday
+come too? This would be my first contribution here.
+```
+
+A comment like this does four things: it claims the issue politely, it shows your plan so the maintainer can correct it *before* you build the wrong thing, it asks the one question that's unclear, and it lets them know you're new, so they can be a little more patient with you. Then wait for an answer; a day or two is normal.
+
+For anything bigger than a small fix, such as a new feature, a change in behaviour, or a large refactor, open an issue (or a Discussion, if the project uses them) describing the idea *first*. A maintainer may love it, may suggest a different approach, or may explain why the project won't take it. All three answers save you time.
+
+<Callout kind="tip" title="When nobody answers">
+If a week passes with no reply, it's fine to ask once more, kindly ("Just checking whether this is still wanted"). If the project seems inactive, pick another one. Never take silence as a yes for a big change.
+</Callout>
+
+## Make the change
+
+Nadia replied "Just Friday, thanks!" and assigned the issue to Mitu. Now the change, on its own branch:
+
+```console run
+$ git switch -c add-friday
+Switched to a new branch 'add-friday'
+$ echo "friday" >> days.txt
+$ ./check.sh
+check failed, not a day: friday
+$ sed -i 's/friday/Friday/' days.txt
+$ ./check.sh
+check passed: 5 days
+$ git add days.txt
+$ git commit -s -m "Add Friday to the timetable" -m "Closes #12"
+[add-friday c317726] Add Friday to the timetable
+ 1 file changed, 1 insertion(+)
+$ git log -1
+commit c3177263f51d9cec65d2942c7d518a53bd9630e4
+Author: Mitu Akter <mitu@example.com>
+Date:   Thu Jan 1 09:13:00 2026 +0600
+
+    Add Friday to the timetable
+
+    Closes #12
+
+    Signed-off-by: Mitu Akter <mitu@example.com>
+```
+
+The check caught a mistake (a small letter) before anyone else had to. The commit message has a subject that says what it does (line 1, station 8), a body line `Closes #12` that will close the issue when the pull request is merged into the default branch, and the `Signed-off-by:` trailer that `-s` added from Mitu's name and email.
+
+<Callout kind="warn" title="Match the project, not your habits">
+Follow the project's style, even where you'd do it differently: its code formatting, its commit message format (some use Conventional Commits, line 1, station 8), its file layout. If a formatter or linter is mentioned in <code>CONTRIBUTING.md</code>, run it. And keep the pull request to the one change you agreed: no "while I was there" reformatting of other files, which makes review much harder.
+</Callout>
+
+## Open the pull request
+
+Push the branch to your fork. `-u` also makes `origin/add-friday` the branch's upstream, so later pushes are just `git push`:
+
+```console run
+$ git push -u origin add-friday
+To https://github.com/mitu/timetable.git
+ * [new branch]      add-friday -> add-friday
+branch 'add-friday' set up to track 'origin/add-friday'.
+```
+
+Now open the pull request. On GitHub, your fork's page shows a banner, **Compare & pull request**, for a branch you've just pushed. The page it opens shows the direction at the top: *base repository* `nadia/timetable`, *base* `main`, then *head repository* `mitu/timetable`, *compare* `add-friday`. Check that direction, then write a title and description. From the terminal, the same thing is:
+
+```console
+$ gh pr create --repo nadia/timetable --base main --head mitu:add-friday \
+    --title "Add Friday to the timetable" --body-file pr.md
+```
+
+A good first description (if the project has a pull request template, GitHub fills it in for you; answer its questions):
+
+```markdown
+Adds Friday to days.txt, as discussed in #12.
+
+Closes #12
+
+How I tested it: ran ./check.sh, which passes with 5 days.
+
+This is my first pull request here, so please tell me if I've missed anything.
+```
+
+Two details on the pull request page:
+
+- **Let maintainers edit your branch.** A checkbox (labelled "Allow edits by maintainers", or "Allow edits and access to secrets by maintainers") lets them push small fixes straight to your branch instead of asking you. It's on by default for pull requests from a personal fork. Leave it on unless you have a reason not to.
+- **Checks may wait.** For a first-time contributor, many repositories hold their GitHub Actions runs until a maintainer approves them, so you may see checks waiting for approval. That's a safety rule on their side, not a problem with your change.
+
+## Respond to review
+
+Two days later Nadia reviews it: "Thanks! Could you also change the README? It still says Monday to Thursday." Meanwhile she has merged someone else's dark theme into `main`.
+
+The fix goes on the same branch. Because this project likes one tidy commit per change, Mitu makes the fix a **fixup commit** and folds it in with an autosquash rebase (line 2, station 7), which also moves the branch onto Nadia's newest `main`:
+
+```console run before=s4-nadia-dark
+$ sed -i 's/Monday to Thursday/Monday to Friday/' README.md
+$ git commit -a --fixup HEAD
+[add-friday 91bd35c] fixup! Add Friday to the timetable
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+$ git fetch upstream
+From https://github.com/nadia/timetable
+   3e68f4e..3dc9281  main       -> upstream/main
+$ git rebase -q -i --autosquash upstream/main
+$ git log --oneline -n 3
+6841ff4 Add Friday to the timetable
+3dc9281 Add a dark theme setting
+3e68f4e Start timetable app
+$ git show --stat --format=%s HEAD
+Add Friday to the timetable
+
+ README.md | 2 +-
+ days.txt  | 1 +
+ 2 files changed, 2 insertions(+), 1 deletion(-)
+$ git push --force-with-lease
+To https://github.com/mitu/timetable.git
+ + c317726...6841ff4 add-friday -> add-friday (forced update)
+```
+
+(`-q` only hides the rebase's progress lines.) The branch is now one commit, "Add Friday to the timetable", holding both files, on top of Nadia's "Add a dark theme setting". The rebase changed the commit's id, so the push needed force; `--force-with-lease` is the safe kind, and this is your own branch on your own fork (line 3, station 4). The pull request updates itself with the new commit.
+
+(When `git rebase -i` runs in your terminal, it opens the todo list in your editor with the `fixup!` line already moved under its commit; save and close it to go on.)
+
+Many projects are just as happy with an ordinary extra commit, such as "Mention Friday in the README", and squash everything when they merge. If you don't know which the project prefers, plain extra commits are the safe choice, because they let the reviewer see exactly what changed since their review. Never force-push a branch someone else has also pushed to without asking.
+
+Then answer on GitHub. Reply to each comment ("Done in the latest push"), resolve a conversation only when the project expects the author to (some reviewers prefer to resolve their own), and press **Re-request review** next to the reviewer's name if nothing happens. If you disagree with a request, say so politely and explain why: review is a discussion, and reviewers can be wrong too. And if a change takes you a while, say that as well, so the maintainer knows you haven't vanished.
+
+## After the merge
+
+Nadia squash-merges the pull request. GitHub makes one new commit on her `main` from the branch, closes issue #12 because of the `Closes #12` line, and offers a **Delete branch** button. Mitu tidies up locally:
+
+```console run before=s4-nadia-squash
+$ git switch main
+Switched to branch 'main'
+Your branch is up to date with 'origin/main'.
+$ git pull upstream main
+From https://github.com/nadia/timetable
+ * branch            main       -> FETCH_HEAD
+   3dc9281..0edada5  main       -> upstream/main
+Updating 3e68f4e..0edada5
+Fast-forward
+ README.md    | 2 +-
+ days.txt     | 1 +
+ settings.txt | 1 +
+ 3 files changed, 3 insertions(+), 1 deletion(-)
+ create mode 100644 settings.txt
+$ git push origin main
+To https://github.com/mitu/timetable.git
+   3e68f4e..0edada5  main -> main
+$ git push origin --delete add-friday
+To https://github.com/mitu/timetable.git
+ - [deleted]         add-friday
+$ git branch -d add-friday
+error: the branch 'add-friday' is not fully merged.
+If you are sure you want to delete it, run 'git branch -D add-friday'
+$ git branch -D add-friday
+Deleted branch add-friday (was 6841ff4).
+```
+
+Mitu deletes the branch on the fork first (pressing Delete branch on GitHub does the same). Then `git branch -d` refuses, because a squash merge made a *new* commit: Mitu's own commit isn't in `main`'s history, so Git thinks the branch isn't merged. Since you know it was merged, `-D` is right here. (Had the fork still had `add-friday`, `-d` would have compared with `origin/add-friday` instead, found the commit there and deleted the branch with a warning.) Updating your fork's `main` from `upstream` keeps it ready for the next contribution. Next time, start again from step one: a new branch from the newest `upstream/main`.
+
+## Etiquette
+
+| Do | Don't |
+| --- | --- |
+| Read `CONTRIBUTING.md` and the code of conduct first | Open a pull request that ignores the project's rules |
+| Comment on an issue before working on it | Take an issue someone else has claimed |
+| Keep each pull request to one change | Mix a fix, a feature and a reformat in one |
+| Explain what you changed, why, and how you tested it | Leave the description empty |
+| Be patient: maintainers are often volunteers | Ping again and again, or tag lots of people |
+| Thank reviewers and answer every comment | Argue in anger, or go silent halfway |
+| Use reactions (👍) to show you have the same problem | Comment "+1" or "any update?" on issues |
+| Report security problems privately (station 3) | Post a security hole in a public issue |
+| Understand every line you submit, and follow the project's policy on AI tools | Send changes you can't explain, or generated code the project doesn't accept |
+
+Projects are run by people with limited time. A small, well-explained, tested change that follows their rules is a gift. A large surprise is a chore, however good the code is.
+
+## Beyond code
+
+Every one of these is a real contribution, and maintainers often value them more than code:
+
+- **Documentation.** Fix a confusing sentence, add a missing example, update a screenshot. If something confused you as a newcomer, it confuses everyone.
+- **Bug reports.** A good report has the version, what you did, what you expected, what happened, and the shortest steps that make it happen again.
+- **Reproducing and triaging bugs.** Try someone else's bug report and say "I can reproduce this on version 2.1 on Windows" or "I can't, here's what I tried".
+- **Answering questions** in issues, Discussions or the project's chat.
+- **Testing** release candidates and new features before they ship.
+- **Translations**, design work, accessibility checks, and examples for the docs.
+- **Money.** Many projects accept sponsorship (station 5), which pays for maintainers' time.
+
+## Try it
+
+Nadia's timetable is on the playground's GitHub, and you have a fork. Clone your fork, add Nadia's repository as `upstream`, make a branch, commit and push it to your fork. To act as Nadia, switch the playground's GitHub to her repository with `github use nadia/timetable`, push a commit there with `github commit main 'Add a dark theme' settings.txt=dark`, and switch back with `github use you/timetable`.
+
+<Lab title="Nadia's project and your fork of it"
+  setup={['github repo nadia/timetable --readme', 'github commit main "Add Monday to Thursday" days.txt="Monday\\nTuesday\\nWednesday\\nThursday"', 'github fork']}
+  intro="Start with: git clone https://github.com/you/timetable.git, cd timetable, git remote add upstream https://github.com/nadia/timetable.git, git fetch upstream, git switch -c add-friday" />
+
+## Challenges
+
+<Lab id="s4-1" title="From fork to pushed branch"
+  ask="Nadia's timetable lists only Monday, and you've forked it. Clone your fork, add Nadia's repository as <b>upstream</b>, and on a new branch <b>add-tuesday</b> add a line <code>Tuesday</code> to <code>days.txt</code>. Commit it and push the branch to your fork, set up to track <code>origin/add-tuesday</code>. Don't change Nadia's repository."
+  setup={['github repo nadia/timetable --readme', 'github commit main "Add Monday" days.txt=Monday', 'github fork']}
+  goal={[
+    ['upstream is Nadia\'s repository', 'g.remote("upstream") === "https://github.com/nadia/timetable.git"'],
+    ['Your fork has add-tuesday with Monday and Tuesday', 'g.ghHas("add-tuesday") && g.ghFile("days.txt", "add-tuesday") === "Monday\\nTuesday"'],
+    ['add-tuesday tracks origin/add-tuesday', 'g.upstream("add-tuesday") === "origin/add-tuesday"'],
+    ['Nadia\'s repository is unchanged', 'Object.keys(g.world.remotes["https://github.com/nadia/timetable.git"].branches).join() === "main" && g.world.remotes["https://github.com/nadia/timetable.git"].branches.main === g.gh("main")'],
+  ]}
+  hint="git clone https://github.com/you/timetable.git, cd timetable, git remote add upstream with Nadia's address, git switch -c add-tuesday, echo 'Tuesday' >> days.txt, commit, then git push -u origin add-tuesday."
+  solution={['git clone https://github.com/you/timetable.git', 'cd timetable', 'git remote add upstream https://github.com/nadia/timetable.git', 'git switch -c add-tuesday', 'echo "Tuesday" >> days.txt', 'git commit -am "Add Tuesday"', 'git push -u origin add-tuesday']} />
+
+<Lab id="s4-2" title="Answer the review"
+  ask="Your pull request branch <b>add-friday</b> is pushed. Nadia's review says: <i>friday needs a capital F</i>. She has also added a dark theme to her <code>main</code> since. Fix the word, fold the fix into your <b>Add Friday</b> commit so the branch is still one commit, put it on top of Nadia's newest <code>main</code>, and update your fork."
+  setup={['github repo nadia/timetable --readme', 'github commit main "Add Monday" days.txt=Monday', 'github fork', 'git clone https://github.com/you/timetable.git', 'cd timetable', 'git remote add upstream https://github.com/nadia/timetable.git', 'git fetch upstream', 'git switch -c add-friday', 'echo "friday" >> days.txt', 'git commit -am "Add Friday"', 'git push -u origin add-friday', 'github use nadia/timetable', 'github commit main "Add dark theme" settings.txt=dark', 'github use you/timetable']}
+  goal={[
+    ['days.txt says Friday with a capital F', 'g.file("days.txt", "add-friday") === "Monday\\nFriday"'],
+    ['add-friday is one commit, Add Friday, on top of upstream/main', 'g.ancestor("upstream/main", "add-friday") && g.only("add-friday", "upstream/main") === 1 && g.msg("add-friday") === "Add Friday"'],
+    ['upstream/main is Nadia\'s newest main', 'g.rb("upstream/main") === g.world.remotes["https://github.com/nadia/timetable.git"].branches.main'],
+    ['Your fork has the new add-friday', 'g.pushed("add-friday")'],
+  ]}
+  hint="sed -i 's/friday/Friday/' days.txt, then git commit -a --fixup HEAD. git fetch upstream, then git rebase -i --autosquash upstream/main (the fixup line is already in place: save). The rebase rewrote the branch, so git push --force-with-lease."
+  solution={['sed -i "s/friday/Friday/" days.txt', 'git commit -a --fixup HEAD', 'git fetch upstream', 'git rebase -i --autosquash upstream/main', 'todo: pick Add Friday | fixup fixup! Add Friday', 'git push --force-with-lease']} />
+
+<Lab id="s4-3" title="Tidy up after a squash merge"
+  ask="Nadia squash-merged your pull request: her <code>main</code> now has <b>Add Friday (#7)</b>. Bring your <code>main</code> up to date with hers (no merge commit), update your fork's <code>main</code>, and delete <b>add-friday</b> both locally and on your fork. Finish on <b>main</b>."
+  setup={['github repo nadia/timetable --readme', 'github commit main "Add Monday" days.txt=Monday', 'github fork', 'git clone https://github.com/you/timetable.git', 'cd timetable', 'git remote add upstream https://github.com/nadia/timetable.git', 'git switch -c add-friday', 'echo "Friday" >> days.txt', 'git commit -am "Add Friday"', 'git push -u origin add-friday', 'github use nadia/timetable', 'github commit main "Add Friday (#7)" days.txt="Monday\\nFriday"', 'github use you/timetable']}
+  goal={[
+    ['Your main is Nadia\'s main', 'g.rb("upstream/main") !== null && g.same("main", "upstream/main") && g.msg("main") === "Add Friday (#7)"'],
+    ['Your fork\'s main matches', 'g.pushed("main")'],
+    ['add-friday is deleted locally', '!g.has("add-friday")'],
+    ['add-friday is deleted on your fork', '!g.ghHas("add-friday")'],
+    ['You are on main', 'g.head() === "main"'],
+  ]}
+  hint="git fetch upstream, git switch main, git merge --ff-only upstream/main, git push origin main. git branch -d refuses after a squash merge, so use -D. git push origin --delete add-friday removes it from your fork."
+  solution={['git fetch upstream', 'git switch main', 'git merge --ff-only upstream/main', 'git push origin main', 'git branch -D add-friday', 'git push origin --delete add-friday']} />
+
+## When things go wrong
+
+- **`Permission to nadia/timetable.git denied` (403) when you push.** You're pushing to the original. Check `git remote -v`: `origin` must be your fork. Fix it with `git remote set-url origin https://github.com/mitu/timetable.git`.
+- **The pull request shows dozens of commits you didn't make.** Your branch started from an old `main`, or you merged `upstream/main` into it the wrong way. Rebase it onto the newest `upstream/main` (`git fetch upstream`, `git rebase upstream/main`) and force-push with lease.
+- **You made your change on your fork's `main`.** Move it to a branch (capstone mission 4, station 7): `git branch my-fix`, then `git reset --hard upstream/main` on `main`. Keep your fork's `main` as a clean copy of upstream's.
+- **"This branch has conflicts that must be resolved."** Someone changed the same lines. Rebase onto the newest `upstream/main`, resolve the conflicts locally (line 2, station 3), and push with lease.
+- **The pull request was closed without merging.** It happens: the project changed direction, or someone else fixed it first. Thank them, ask whether anything else would be welcome, and don't take it personally.
+- **The CLA or DCO check fails.** For a DCO, every commit needs a `Signed-off-by:` line: `git commit --amend -s --no-edit` fixes the last one, and `git rebase --signoff upstream/main` adds it to all of them; then force-push with lease. For a CLA, follow the bot's link.
+
+## Quiz
+
+<Quiz q={[
+  {q: 'In the fork workflow, what are origin and upstream?', o: ['origin is the original project, upstream is your fork', 'origin is your fork on GitHub, upstream is the original project', 'Both are the original project', 'origin is your computer, upstream is GitHub'], a: 1, w: 'You clone your fork, so it is origin and you can push to it. You add the original as upstream to fetch its newest work.'},
+  {q: 'You found an issue you would like to fix. What should you do first?', o: ['Open a pull request straight away', 'Fork the project and rewrite the module', 'Read CONTRIBUTING.md and comment on the issue with your plan', 'Email the maintainer privately'], a: 2, w: 'Reading the rules and agreeing on a plan first means you build what the project wants, and nobody else starts the same work.'},
+  {q: 'What does git commit -s do?', o: ['Signs the commit with a GPG key', 'Squashes the commit into the previous one', 'Skips the pre-commit hooks', 'Adds a Signed-off-by line with your name and email to the message'], a: 3, w: 'The Signed-off-by trailer is how many projects record agreement to the Developer Certificate of Origin. It is not a cryptographic signature (that is -S, capital).'},
+  {q: 'A reviewer asks for a change on your open pull request. How do you update it?', o: ['Push more commits (or a rewritten branch) to the same branch on your fork', 'Close it and open a new pull request', 'Email the reviewer a patch', 'Ask the maintainer to edit main'], a: 0, w: 'A pull request follows its branch. Every push to that branch updates it; a rewritten branch needs git push --force-with-lease.'},
+  {q: 'After your pull request is squash-merged, git branch -d my-fix refuses. Why?', o: ['The branch is still checked out on GitHub', 'You have no permission to delete branches', 'Squash merging made a new commit, so your branch\'s commits are not in main\'s history', 'Branches can only be deleted on GitHub'], a: 2, w: 'Git checks whether the branch\'s commits are reachable from main. After a squash they are not, even though the changes are. Use git branch -D when you know it was merged.'},
+]} />
+
+## Exercises
+
+<details>
+<summary>1. Judge a project</summary>
+
+Pick a project you use and spend ten minutes on its GitHub page. Answer: When was the last commit on the default branch? How quickly were the last three issues answered? Does it have `CONTRIBUTING.md`, a licence and a code of conduct? Is there a good first issue? Would you contribute, and why?
+
+Answer: there's no single right answer. A project is a good first choice if it has recent activity, replies to newcomers within days, a contributing guide and an open source licence. If the last merged outside pull request is a year old, look elsewhere, or start with an issue or a documentation fix to see whether anyone answers.
+</details>
+
+<details>
+<summary>2. Write the comment and the description</summary>
+
+Issue #41 on a recipe site says "Search ignores accents: 'pate' doesn't find 'pâté'". Write (a) the comment you'd post before starting, and (b) the pull request description afterwards.
+
+Answer (one good version):
+
+(a) "Hi, I'd like to take this one. I think the fix is to normalise both the search text and the recipe titles (remove accents) before comparing, in `search.js`. Does that sound right, or would you rather keep accents and add a setting? This would be my first contribution."
+
+(b) "Makes search ignore accents by normalising the query and titles before comparing. Closes #41. Tested: added a test for 'pate' matching 'pâté' and ran the test suite, which passes. I didn't change how results are sorted."
+
+Both say what, why and how it was checked, and the description links the issue with a closing keyword.
+</details>
+
+<details>
+<summary>3. Fix a missing sign-off</summary>
+
+Your pull request has three commits, and the DCO check says none of them is signed off. Write the commands to fix it.
+
+Answer:
+
+```console
+$ git fetch upstream
+$ git rebase --signoff upstream/main
+$ git log --format=%B -n 3
+$ git push --force-with-lease
+```
+
+`git rebase --signoff` replays each commit and adds a `Signed-off-by:` line. `git log --format=%B` shows the full messages so you can check. Only sign off if you really did write the changes and may contribute them.
+</details>
+
+## Build: a first contribution, from fork to pull request
+
+Do this with a real project (a small one you use), or with a practice repository of a friend's:
+
+1. Find the project and a good first issue (or a documentation fix). Read `README.md`, `CONTRIBUTING.md`, the licence and the code of conduct.
+2. Comment on the issue with your plan, and wait for a reply.
+3. Fork the repository on GitHub. Clone your fork, then `git remote add upstream` with the original's address and `git fetch upstream`.
+4. Make a branch from the newest `upstream/main`: `git switch -c my-fix upstream/main` (or update your `main` first and branch from it).
+5. Make the change, run the project's tests or checks, and commit with a clear message (`-s` if the project uses the DCO).
+6. `git push -u origin my-fix`, then open the pull request from GitHub's **Compare & pull request** banner. Check the direction (their `main` ← your branch), link the issue with `Closes #N`, and say how you tested.
+7. Answer review by pushing to the same branch. Rebase onto `upstream/main` and `git push --force-with-lease` if the project wants a tidy history.
+8. After it's merged: update your `main` from `upstream`, delete the branch locally and on your fork, and thank the reviewer.
+
+| Command | What it does |
+| --- | --- |
+| `gh repo fork OWNER/REPO --clone` | Fork, clone and add `upstream` in one go |
+| `git remote add upstream URL` | Connect your clone to the original project |
+| `git fetch upstream` | Get the original's newest commits |
+| `git switch -c NAME upstream/main` | Start a branch from the original's newest main |
+| `git commit -s -m "..."` | Commit with a `Signed-off-by:` line (DCO) |
+| `git push -u origin NAME` | Push your branch to your fork |
+| `gh pr create --repo OWNER/REPO` | Open a pull request from the terminal |
+| `git rebase upstream/main` then `git push --force-with-lease` | Update your pull request branch |
+| `git branch -D NAME`, `git push origin --delete NAME` | Delete the branch after a squash merge |

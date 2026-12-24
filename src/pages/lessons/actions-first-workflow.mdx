@@ -1,0 +1,639 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "GitHub Actions: your first workflow"
+line: g
+module: g1
+meta: "about 45 minutes · real Git sessions · 1 playground · 4 challenges · 5-question quiz · 3 exercises"
+lede: "GitHub can run commands for you every time something happens in your repository: a push, a pull request, a press of a button. Write your first workflow file, push it, watch it run on a fresh virtual machine, read its log line by line, and learn the words (workflow, event, job, step, runner, action) that every later station uses."
+---
+import Fig from '../../components/Fig.astro';
+import Lab from '../../components/Lab.astro';
+import Quiz from '../../components/Quiz.astro';
+import Callout from '../../components/Callout.astro';
+
+## The picture
+
+<Fig name="g1-anatomy" caption="An event (a push, a pull request, or the <b>Run workflow</b> button) starts a workflow. Each job in the workflow gets a fresh machine called a runner, which runs the job's steps in order. A step either uses a ready-made action or runs shell commands. If every step succeeds, the job passes." />
+
+Three ideas carry this lesson:
+
+1. **A workflow is just a file in your repository.** It's a YAML file in `.github/workflows/`. You write it, commit it and push it like any other file; pushing it is what switches it on.
+2. **Events start workflows; jobs run on runners; steps do the work.** Each job gets a brand-new virtual machine, runs its steps one after another, and is thrown away afterwards.
+3. **A step passes when its command exits with 0.** Anything else fails the step, skips the rest of the job and puts a red cross on your commit. The log shows you exactly where.
+
+## What GitHub Actions is
+
+**GitHub Actions** is GitHub's automation service. You describe, in a file, "when *this* happens, run *these* commands", and GitHub runs them on its own computers. People use it to:
+
+- run the tests on every push and pull request (station 8·2, **continuous integration**),
+- build a website and publish it (station 8·4, GitHub Pages),
+- publish a release when a tag is pushed (station 8·5),
+- do chores: label new issues, close stale ones, check spelling, resize images.
+
+It's built into every repository on GitHub. Public repositories can use GitHub's standard runners for free; private repositories get a monthly allowance of free minutes that depends on the account's plan, and then pay per minute. You'll find the current numbers on GitHub's billing pages; this lesson's workflows use a few seconds each.
+
+### The words you need
+
+| Word | What it is |
+| --- | --- |
+| **Workflow** | One automated process, written as a YAML file in `.github/workflows/`. A repository can have many. |
+| **Event** | Something that happens and can start a workflow: a `push`, a `pull_request`, a press of **Run workflow** (`workflow_dispatch`), a timer, a new issue. |
+| **Run** | One execution of a workflow, started by one event. Every push makes a new run. |
+| **Job** | A group of steps that run on the same machine. A workflow has one or more jobs; by default they run at the same time, on separate machines. |
+| **Step** | One task inside a job: either an action (`uses:`) or shell commands (`run:`). Steps run in order. |
+| **Runner** | The machine that runs a job. GitHub-hosted runners are fresh virtual machines (Ubuntu, Windows or macOS), made for one job and then deleted. |
+| **Action** | A reusable, packaged step that someone wrote, such as `actions/checkout`, which copies your repository onto the runner. |
+
+<Callout kind="core" title="Actions is not part of Git">
+Git knows nothing about Actions. To Git, <code>.github/workflows/hello.yml</code> is an ordinary file. GitHub looks for files in that folder whenever an event happens, reads them from the commit the event is about, and decides which ones to run. That's why everything in this lesson starts with a normal commit and push.
+</Callout>
+
+## Your first workflow file
+
+Here is a whole workflow. It runs on every push, and also when you press a button, and it says hello in its log.
+
+```yaml workflow
+name: Hello
+run-name: Hello from ${{ github.actor }}
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  greet:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v4
+
+      - name: Say hello
+        run: echo "Hello, $GITHUB_ACTOR! This run was started by a $GITHUB_EVENT_NAME event."
+
+      - name: Look around
+        run: |
+          echo "Branch: $GITHUB_REF_NAME"
+          echo "Commit: $GITHUB_SHA"
+          ls -la
+          git log --oneline
+```
+
+Line by line:
+
+| Line | Meaning |
+| --- | --- |
+| `name: Hello` | The workflow's name, shown in the Actions tab. Optional; without it GitHub shows the file's path. |
+| `run-name: ...` | The title of each run in the list. Optional; without it GitHub uses the commit message. `${{ github.actor }}` is an **expression**: GitHub replaces it with the user name of whoever started the run. |
+| `on:` | Which events start the workflow. Here: `push` (any push to any branch) and `workflow_dispatch` (the **Run workflow** button). |
+| `jobs:` | The jobs, each under a name you choose. This workflow has one, called `greet`. |
+| `runs-on: ubuntu-latest` | Which kind of runner the job needs. Others: `windows-latest`, `macos-latest`, or a specific version such as `ubuntu-24.04`. |
+| `steps:` | The list of steps. Each starts with `-`, YAML's way of writing a list item. |
+| `name: Check out the code` | A label for the step, shown in the log. Optional, but it makes the log easy to read. |
+| `uses: actions/checkout@v4` | Run the action in the repository `github.com/actions/checkout`, at version tag `v4`. It copies your repository's files onto the runner. Without it, the runner starts with an empty folder. |
+| `run: echo "..."` | Run a shell command. On Linux and macOS runners it runs with `bash`. |
+| `run:` followed by a bar | A **block**: every indented line below it is one command, run as one script. |
+
+`$GITHUB_ACTOR`, `$GITHUB_EVENT_NAME`, `$GITHUB_REF_NAME` and `$GITHUB_SHA` are **environment variables** that GitHub sets on every runner: who started the run, which event, which branch, which commit. There are about thirty of them; these are the ones you'll use most:
+
+| Environment variable | Same value as the expression | Example |
+| --- | --- | --- |
+| `GITHUB_ACTOR` | `${{ github.actor }}` | `mitu` |
+| `GITHUB_REPOSITORY` | `${{ github.repository }}` | `mitu/hello-actions` |
+| `GITHUB_EVENT_NAME` | `${{ github.event_name }}` | `push` |
+| `GITHUB_REF_NAME` | `${{ github.ref_name }}` | `main` |
+| `GITHUB_SHA` | `${{ github.sha }}` | the full 40-character commit id |
+| `GITHUB_WORKSPACE` | `${{ github.workspace }}` | the folder your code is checked out into |
+| `RUNNER_OS` | `${{ runner.os }}` | `Linux` |
+
+Inside `run:` commands, prefer the environment variables. Expressions are filled in by GitHub *before* the shell sees the script, which matters for safety when the value comes from someone else (station 8·3 explains). Outside `run:`, as in `run-name:`, expressions are the only way.
+
+<Callout kind="warn" title="YAML is fussy about spaces">
+Indent with spaces, never tabs, and keep each level lined up: <code>runs-on</code> and <code>steps</code> must start in the same column under <code>greet</code>. A step's <code>name</code> and its <code>uses</code> or <code>run</code> line up too, two spaces in from the dash. Most broken workflows are broken by one wrong space.
+</Callout>
+
+## Commit it and push it
+
+A workflow only runs once it's on GitHub. Mitu makes a repository for it first, and connects it to an empty repository `mitu/hello-actions` that Mitu made on github.com (station 3·2):
+
+```console run setup=g1-hello
+$ mkdir hello-actions
+$ cd hello-actions
+$ git init
+Initialized empty Git repository in /home/mitu/hello-actions/.git/
+$ echo "# Hello, Actions" > README.md
+$ git add README.md
+$ git commit -m "Start hello-actions"
+[main (root-commit) 3bebbec] Start hello-actions
+ 1 file changed, 1 insertion(+)
+ create mode 100644 README.md
+$ git remote add origin https://github.com/mitu/hello-actions.git
+$ git push -u origin main
+To https://github.com/mitu/hello-actions.git
+ * [new branch]      main -> main
+branch 'main' set up to track 'origin/main'.
+```
+
+Now the workflow. The folder must be called exactly `.github/workflows` (with the dot, and with the *s*); the file can have any name ending in `.yml` or `.yaml`.
+
+```console run
+$ mkdir -p .github/workflows
+$ cat > .github/workflows/hello.yml <<'EOF'
+name: Hello
+run-name: Hello from ${{ github.actor }}
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  greet:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v4
+
+      - name: Say hello
+        run: echo "Hello, $GITHUB_ACTOR! This run was started by a $GITHUB_EVENT_NAME event."
+
+      - name: Look around
+        run: |
+          echo "Branch: $GITHUB_REF_NAME"
+          echo "Commit: $GITHUB_SHA"
+          ls -la
+          git log --oneline
+EOF
+$ git status --short
+?? .github/
+$ git add .github/workflows/hello.yml
+$ git commit -m "Add hello workflow"
+[main ebbf440] Add hello workflow
+ 1 file changed, 23 insertions(+)
+ create mode 100644 .github/workflows/hello.yml
+$ git push
+To https://github.com/mitu/hello-actions.git
+   3bebbec..ebbf440  main -> main
+```
+
+`mkdir -p` makes both folders at once (and doesn't complain if they exist). `git status --short` shows the new folder as untracked (`??`), the same as any new file. That push is a `push` event, so on the real GitHub the workflow starts within a few seconds.
+
+<Callout kind="warn" title="Refused: a token without the workflow scope">
+If you push over HTTPS with a classic personal access token (station 3·1), the token needs the <b>workflow</b> scope to add or change files in <code>.github/workflows</code>. Without it, GitHub refuses the whole push with a <code>[remote rejected]</code> line that says it is refusing to allow a Personal Access Token to create or update a workflow without the workflow scope. Make a new token with that scope ticked (for a fine-grained token, give it <b>Workflows</b> read and write permission), or push over SSH, which has no such limit.
+</Callout>
+
+## Watching it run: the Actions tab
+
+Open the repository on GitHub and press the **Actions** tab.
+
+- **The left sidebar** lists the workflows by `name`: here, **Hello**. Press one to see only its runs. **All workflows** shows everything.
+- **The main list** shows runs, newest first. Each row has a status icon, the run's title (from `run-name`, or the commit message), the workflow's name and run number (**Hello #1**), the event and branch, who started it and how long it took.
+- **Status icons:** a yellow circle means queued or in progress; a green tick, success; a red cross, failure; a grey circle with a line, cancelled or skipped.
+
+The same icon appears next to the commit on the **Code** tab and in the commit list, and on pull requests in the checks box. Press any of them to jump to the run.
+
+### Reading the log
+
+Press the run. Its **Summary** page shows the jobs as boxes (one here, **greet**), with any errors or warnings ("annotations") listed underneath. Press **greet** to open its log. Each step is a row you can expand:
+
+- **Set up job**: GitHub prepares the runner, and lists the runner's image version and the actions it downloaded.
+- **Check out the code**, **Say hello**, **Look around**: your steps, by the names you gave them.
+- **Post Check out the code**: some actions tidy up after the job; the checkout action removes the credentials it used.
+- **Complete job**: the runner is cleaned up.
+
+Expand **Say hello** and you'll see something like this:
+
+```text
+Run echo "Hello, $GITHUB_ACTOR! This run was started by a $GITHUB_EVENT_NAME event."
+  echo "Hello, $GITHUB_ACTOR! This run was started by a $GITHUB_EVENT_NAME event."
+  shell: /usr/bin/bash -e {0}
+Hello, mitu! This run was started by a push event.
+```
+
+The first lines (shown grey on GitHub) are the runner telling you what it's about to run, and with which shell. The last line is what your command printed. In **Look around**, `ls -la` lists the checked-out files, including `.git`, `.github` and `README.md`, and `git log --oneline` prints only **one** commit. That surprises everyone the first time: the checkout action fetches just the one commit being built, to save time. Give it `with: fetch-depth: 0` when a job needs the whole history.
+
+Useful things on the log page:
+
+- Each line has a number; press it to get a link to that exact line, handy for pointing a teammate at an error.
+- The search box finds text in the log.
+- The gear menu lets you show timestamps, view the raw log, or download the log.
+
+### Try the step on your own computer
+
+A `run:` step is just shell commands, so you can try them on your own computer before pushing. Set the variables GitHub would set, and run the command with `bash -e`, the way the runner does:
+
+```console run
+$ GITHUB_ACTOR=mitu GITHUB_EVENT_NAME=push bash -e -c 'echo "Hello, $GITHUB_ACTOR! This run was started by a $GITHUB_EVENT_NAME event."'
+Hello, mitu! This run was started by a push event.
+```
+
+## When a step fails
+
+A step **fails** when its command finishes with a non-zero **exit code**. Every program returns a number when it ends: 0 means "all good", anything else means "something went wrong". Test tools, compilers and linters all use this, which is why Actions can tell a broken build from a working one without understanding any of them.
+
+The runner runs `bash` with `-e`, which stops a script at the first command that fails. You can see both behaviours locally (`false` is a command that does nothing and fails; `$?` holds the last exit code):
+
+```console run
+$ bash -e -c 'echo "one"; false; echo "two"'; echo "exit code: $?"
+one
+exit code: 1
+```
+
+`two` was never printed: the script stopped at `false` and passed its exit code on. In a workflow, the same thing makes the step fail, and then:
+
+- the step gets a red cross and its log opens at the error, with a line like `Error: Process completed with exit code 1.`,
+- the remaining steps in that job are **skipped** (grey),
+- the job fails, so the run fails, and the commit gets a red cross,
+- GitHub sends you a notification, by default an email, because you started the failed run.
+
+<Callout kind="tip" title="Skip a run on purpose">
+Put <code>[skip ci]</code> (or <code>[ci skip]</code>, <code>[no ci]</code>, <code>[skip actions]</code>, <code>[actions skip]</code>) anywhere in a commit message, and GitHub won't start <code>push</code> or <code>pull_request</code> workflows for it. Handy for a typo fix in a README. Don't use it to dodge required checks: a pull request that needs a check will simply wait for it.
+</Callout>
+
+## Events: choosing when a workflow runs
+
+The `on:` key lists events. These three cover most workflows:
+
+| Event | Starts a run when... | Notes |
+| --- | --- | --- |
+| `push` | commits or tags are pushed | The run uses the workflow file as it is in the pushed commit. |
+| `pull_request` | a pull request is opened, gets new commits, or is reopened | The run tests what the pull request *would* produce: GitHub makes a temporary merge of the branch into the base branch and checks that out. |
+| `workflow_dispatch` | someone presses **Run workflow** | Also from the terminal: `gh workflow run hello.yml`. The workflow file must be on the default branch for the button to appear. |
+
+There are dozens more, such as `schedule` (a timer, station 8·3), `release`, `issues`, `issue_comment` and `merge_group` (for merge queues, station 7·4).
+
+### Filters
+
+Most workflows shouldn't run for *every* push. Filters narrow it down:
+
+```yaml
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+```
+
+This runs for pushes to `main` that change something other than documentation, for pull requests whose base branch is `main`, and on request. The filters are:
+
+| Filter | Meaning |
+| --- | --- |
+| `branches`, `branches-ignore` | Only (or never) these branches. For `pull_request`, it's the **base** branch, the one the pull request will merge into. |
+| `tags`, `tags-ignore` | Only (or never) pushes of these tags, such as `v*`. |
+| `paths`, `paths-ignore` | Only if the push changes (or doesn't only change) files matching these patterns. |
+
+Patterns use `*` (anything except `/`) and `**` (anything, including `/`). You can't use `branches` and `branches-ignore` for the same event; pick one. Quote patterns that start with `*`, because a bare `*` means something else in YAML.
+
+<Callout kind="note" title="One file, several shapes">
+<code>on: push</code>, <code>on: [push, pull_request]</code> and the map form with <code>push:</code> on its own line all work. Use the map form as soon as you need a filter or a second line under an event.
+</Callout>
+
+## uses and run: the two kinds of step
+
+Every step is one of two kinds.
+
+**`run:`** runs shell commands on the runner. Each step is a new shell process, but all steps in a job share the same machine and folder, so files made in one step are there in the next. You can change the folder or the shell:
+
+```yaml
+      - name: Install and test
+        working-directory: app
+        shell: bash
+        run: |
+          npm ci
+          npm test
+```
+
+**`uses:`** runs an **action**: a packaged piece of code, usually from another GitHub repository. You give it settings with `with:`:
+
+```yaml
+      - name: Check out the whole history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+```
+
+`actions/checkout@v4` means: the repository `actions/checkout`, at the Git ref `v4`. That ref is a tag the action's authors move to each new `4.x` release, so you get fixes without changing your file. Actions can also come from a folder in your own repository (`uses: ./.github/actions/setup`, station 8·3) or from a Docker image (`uses: docker://alpine:3.20`).
+
+You find actions in the **GitHub Marketplace** (on github.com, the **Marketplace** link, or the sidebar of GitHub's workflow editor). Actions published by GitHub itself are in the `actions` organization: `actions/checkout`, `actions/setup-node`, `actions/setup-python`, `actions/cache`, `actions/upload-artifact` and others you'll meet in the next stations. An action from anyone else runs with access to your job, so choose them like you'd choose any code you run: station 8·3 shows how to pin one to an exact commit.
+
+A step can't have both `uses:` and `run:`. If you need both, write two steps.
+
+## More than one job
+
+Jobs run **at the same time**, each on its own fresh runner, unless one `needs` another:
+
+```yaml workflow
+name: Three jobs
+
+on: push
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Building..."
+
+  test:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Testing, after build passed"
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Linting, at the same time as build"
+```
+
+`build` and `lint` start together. `test` waits for `build`, and is skipped if `build` fails. The run's **Summary** page draws this as a small graph. Because each job has its own machine, files don't carry over from `build` to `test`; station 8·2 shows how to pass them on with artifacts.
+
+## Running and re-running by hand
+
+Because `hello.yml` has `workflow_dispatch`, its page in the Actions tab shows a **Run workflow** button. Press it, choose a branch, and press the green **Run workflow** in the menu. The new run's event is `workflow_dispatch`, so the log says "started by a workflow_dispatch event".
+
+On a finished run you can also:
+
+| Button | What it does |
+| --- | --- |
+| **Re-run all jobs** | Runs every job again, with the same commit and the same workflow file. |
+| **Re-run failed jobs** | Runs only the jobs that failed (and any that depend on them). Saves time when one flaky job failed. |
+| Re-run one job | The circular-arrow icon next to a job on the Summary page. |
+| **Enable debug logging** | A tick box in the re-run dialog: the new attempt's log shows extra detail from the runner and actions. |
+| **Cancel workflow** | Stops a run that is still going. |
+
+A re-run is a new **attempt** of the same run, not a new run: the run keeps its number, and a menu on the run's page lets you look at earlier attempts. Re-running never picks up a newer commit or an edited workflow file; for that, push a new commit or press **Run workflow**. Runs can be re-run for up to 30 days after they first ran.
+
+To stop a workflow from running at all without deleting its file, open it in the Actions tab, press the **...** menu, and choose **Disable workflow**.
+
+## Starter workflows
+
+You don't have to write workflows from nothing. On a repository with no workflows, the **Actions** tab opens on a page of suggestions, picked by looking at your code (a Node.js project gets Node.js workflows, and so on). With workflows already there, press **New workflow** to get the same page.
+
+- **Configure** on a suggestion opens it in GitHub's editor, already filled in.
+- **set up a workflow yourself** opens the editor on an empty file called `.github/workflows/main.yml`.
+- The editor checks your YAML as you type, and its sidebar searches the Marketplace for actions.
+- **Commit changes...** saves the file as a commit, straight onto a branch on GitHub.
+
+Here is the **Simple workflow** starter, with its comments taken out. It runs on pushes and pull requests to `main`, and by hand:
+
+```yaml workflow
+name: CI
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run a one-line script
+        run: echo Hello, world!
+
+      - name: Run a multi-line script
+        run: |
+          echo Add other actions to build,
+          echo test, and deploy your project.
+```
+
+Mitu commits this starter on github.com as `blank.yml`. That commit exists only on GitHub, so Mitu's computer doesn't have it until Mitu pulls:
+
+```console run before=g1-starter
+$ git pull
+From https://github.com/mitu/hello-actions
+   ebbf440..325f7f6  main       -> origin/main
+Updating ebbf440..325f7f6
+Fast-forward
+ .github/workflows/blank.yml | 22 ++++++++++++++++++++++
+ 1 file changed, 22 insertions(+)
+ create mode 100644 .github/workflows/blank.yml
+$ ls .github/workflows
+blank.yml
+hello.yml
+$ git log --oneline
+325f7f6 (HEAD -> main, origin/main) Create blank.yml
+ebbf440 Add hello workflow
+3bebbec Start hello-actions
+```
+
+Now the repository has two workflows. A push to `main` starts **both**, as two separate runs; each file is independent.
+
+<Callout kind="tip" title="Always pull after editing on GitHub">
+Editing a workflow in GitHub's editor is quick, but it makes a commit you don't have locally. Pull before you start your next change, or your next push will be rejected (station 3·4).
+</Callout>
+
+## Try it
+
+A pretend GitHub repository, `you/hello-actions`, is ready. Clone it, write a workflow file with `printf` (the playground has no editor; `\n` makes a new line, and the spaces matter), commit, push, and see the file arrive on GitHub. The playground can't run the workflow, but it shows you the Git side exactly.
+
+<Lab title="A repository waiting for its first workflow"
+  setup={['github create hello-actions --readme']}
+  intro="Try: git clone https://github.com/you/hello-actions.git, cd hello-actions, mkdir -p .github/workflows, printf 'name: Hello\non: push\njobs:\n  greet:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo Hello\n' > .github/workflows/hello.yml, cat .github/workflows/hello.yml, git add .github, git commit -m 'Add hello workflow', git push" />
+
+## Challenges
+
+<Lab id="g1-1" title="Add a workflow through a pull request"
+  ask="On a new branch <b>add-hello</b>, add a workflow file <code>.github/workflows/hello.yml</code> (with a job that has <code>runs-on</code>), commit it as <b>Add hello workflow</b>, push the branch, merge it on GitHub with <code>github merge add-hello --delete</code>, then bring your local <code>main</code> up to date."
+  setup={['github create hello-actions --readme', 'git clone https://github.com/you/hello-actions.git', 'cd hello-actions']}
+  goal={[
+    ['GitHub\'s main has .github/workflows/hello.yml', 'g.ghFile(".github/workflows/hello.yml", "main") !== null'],
+    ['The workflow has a job with runs-on', '(g.ghFile(".github/workflows/hello.yml", "main") || "").indexOf("runs-on:") >= 0'],
+    ['The commit is called Add hello workflow', 'g.msg("origin/main^2") === "Add hello workflow"'],
+    ['The branch is gone on GitHub', '!g.ghHas("add-hello") && g.ghMerges("main") === 1'],
+    ['Your main matches GitHub\'s', 'g.pushed("main") && g.head() === "main"'],
+  ]}
+  hint="git switch -c add-hello, mkdir -p .github/workflows, printf the file, git add .github, git commit -m 'Add hello workflow', git push -u origin add-hello, github merge add-hello --delete, git switch main, git pull."
+  solution={['git switch -c add-hello', 'mkdir -p .github/workflows', 'printf "name: Hello\\non: push\\njobs:\\n  greet:\\n    runs-on: ubuntu-latest\\n    steps:\\n      - run: echo Hello\\n" > .github/workflows/hello.yml', 'git add .github', 'git commit -m "Add hello workflow"', 'git push -u origin add-hello', 'github merge add-hello --delete', 'git switch main', 'git pull']} />
+
+<Lab id="g1-2" title="Bring the starter workflow home"
+  ask="You committed GitHub's starter workflow <code>.github/workflows/blank.yml</code> on github.com (the commit <b>Create blank.yml</b>), so your computer doesn't have it yet. Get it, then change its <code>on:</code> line so it can also be run by hand (add <code>workflow_dispatch</code> to the list), commit that as <b>Allow manual runs</b>, and push."
+  setup={['github create hello-actions --readme', 'git clone https://github.com/you/hello-actions.git', 'cd hello-actions', 'github commit main "Create blank.yml" .github/workflows/blank.yml="name: CI\\non: [push, pull_request]\\njobs:\\n  build:\\n    runs-on: ubuntu-latest\\n    steps:\\n      - uses: actions/checkout@v4\\n      - run: echo Hello, world!"']}
+  goal={[
+    ['Your main has the starter commit', 'g.msgs("main").indexOf("Create blank.yml") >= 0'],
+    ['GitHub\'s blank.yml can be run by hand', '(g.ghFile(".github/workflows/blank.yml", "main") || "").indexOf("workflow_dispatch") >= 0'],
+    ['It still runs on push and pull_request', '(g.ghFile(".github/workflows/blank.yml", "main") || "").indexOf("push, pull_request") >= 0'],
+    ['The newest commit on GitHub is Allow manual runs', 'g.ghMsgs("main")[0] === "Allow manual runs" && g.ghMsgs("main")[1] === "Create blank.yml"'],
+  ]}
+  hint="git pull first. Then sed -i 's/push, pull_request]/push, pull_request, workflow_dispatch]/' .github/workflows/blank.yml, check with cat, and git commit -am 'Allow manual runs' then git push."
+  solution={['git pull', 'sed -i "s/push, pull_request]/push, pull_request, workflow_dispatch]/" .github/workflows/blank.yml', 'git commit -am "Allow manual runs"', 'git push']} />
+
+<Lab id="g1-3" title="The workflow that never runs"
+  ask="Sam pushed a workflow, but the Actions tab stays empty. The file is at <code>.github/workflow/hello.yml</code>: the folder is missing its <b>s</b>, so GitHub ignores it. Move it to <code>.github/workflows/hello.yml</code> with Git, commit as <b>Move workflow into .github/workflows</b>, and push."
+  setup={['github create hello-actions --readme', 'github commit main "Add hello workflow" .github/workflow/hello.yml="name: Hello\\non: push\\njobs:\\n  greet:\\n    runs-on: ubuntu-latest\\n    steps:\\n      - run: echo Hello"', 'git clone https://github.com/you/hello-actions.git', 'cd hello-actions']}
+  goal={[
+    ['GitHub has .github/workflows/hello.yml', 'g.ghFile(".github/workflows/hello.yml", "main") !== null'],
+    ['The misplaced file is gone', 'g.ghFile(".github/workflow/hello.yml", "main") === null'],
+    ['The file\'s contents didn\'t change', 'g.ghFile(".github/workflows/hello.yml", "main") !== null && g.ghFile(".github/workflows/hello.yml", "main") === g.file(".github/workflow/hello.yml", "HEAD~1")'],
+    ['Message: Move workflow into .github/workflows', 'g.ghMsgs("main")[0] === "Move workflow into .github/workflows"'],
+  ]}
+  hint="git mv .github/workflow/hello.yml .github/workflows/hello.yml, then git commit -m 'Move workflow into .github/workflows' and git push."
+  solution={['git mv .github/workflow/hello.yml .github/workflows/hello.yml', 'git commit -m "Move workflow into .github/workflows"', 'git push']} />
+
+### Challenge 4: run it for real (on github.com)
+
+The playground can't run workflows, so this one happens on GitHub. Use any repository of yours (a public one costs nothing).
+
+1. Add the `hello.yml` workflow from this lesson, commit and push it.
+2. In the Actions tab, find the run. What does the **Say hello** step print? How many commits does `git log --oneline` show in **Look around**, and why?
+3. Run the workflow by hand with **Run workflow**. What's different in the log?
+4. Make it fail: add a step `run: exit 3`, push, and find the error in the log. Which steps after it ran?
+5. Remove the failing step, push again, and re-run the **failed** run with debug logging on. Does the re-run pass?
+
+<details>
+<summary>Solution</summary>
+
+1. `mkdir -p .github/workflows`, save the file as `.github/workflows/hello.yml`, then `git add .github`, `git commit -m "Add hello workflow"`, `git push`. If the push is refused about the `workflow` scope, see the warning in "Commit it and push it".
+2. Press the run, then the **greet** job, then expand **Say hello**: `Hello, <your user name>! This run was started by a push event.` **Look around** shows one commit, because `actions/checkout` fetches only the commit being built (`fetch-depth: 1` is its default).
+3. The run's event is `workflow_dispatch`, so the message ends `started by a workflow_dispatch event.`, and the run list shows it as a manual run started by you.
+4. The new step gets a red cross and `Error: Process completed with exit code 3.` Steps after it are skipped (grey), and the commit gets a red cross. Only steps before it ran.
+5. No: re-running the failed run uses the **same commit**, which still has `exit 3`, so it fails again (with more detail in the log). Your fix is a new commit, which started its own new run when you pushed it; that one passes.
+</details>
+
+## When things go wrong
+
+- **Nothing appears in the Actions tab.** Check the path: it must be `.github/workflows/` exactly, at the top of the repository, and the file must end in `.yml` or `.yaml`. Check `on:`: a push to `feature` doesn't start a workflow filtered to `branches: [main]`. And check the file is on GitHub (`git push` succeeded, and you pushed the branch you think).
+- **A run fails at once with "Invalid workflow file".** The YAML is broken or uses a key wrongly. The error names the file and the line. Usual causes: a tab, a wrong indent, `runs_on` instead of `runs-on`, or `uses:` and `run:` in one step. The `actionlint` tool checks workflows on your computer before you push.
+- **`command not found` in a step.** The runner doesn't have that tool, or the step ran before the one that installs it. Steps run strictly in order.
+- **A file from one job is missing in the next.** Jobs run on separate machines. Use artifacts (station 8·2), or do both things in one job.
+- **The push is refused about the workflow scope.** Your HTTPS token can't change workflows. Give it the `workflow` scope, or use SSH.
+- **The Run workflow button is missing.** The workflow needs `workflow_dispatch` in `on:`, and the file must be on the default branch.
+- **Pushed the fix, but re-run still fails.** A re-run uses the old commit. Look at the newest run instead.
+
+## Quiz
+
+<Quiz q={[
+  {q: 'Where must a workflow file be for GitHub to find it?', o: ['Anywhere, as long as it ends in .yml', 'In .github/workflows/ at the top of the repository', 'In a workflows/ folder next to README.md', 'In the repository settings on github.com'], a: 1, w: 'GitHub only reads .yml and .yaml files in .github/workflows/. A file in .github/workflow/ (no s) or any other folder is ignored.'},
+  {q: 'What is the difference between uses: and run: in a step?', o: ['uses: runs a packaged action; run: runs shell commands', 'uses: runs on Windows; run: runs on Linux', 'They are the same; run: is older', 'uses: runs once per workflow; run: once per job'], a: 0, w: 'A step either runs an action (uses:, with settings under with:) or shell commands (run:). It cannot do both.'},
+  {q: 'A job has five steps and step 2 exits with code 1. What happens?', o: ['Steps 3 to 5 still run, and the job passes', 'GitHub retries step 2 three times', 'Step 2 fails, steps 3 to 5 are skipped, and the job and run fail', 'Only the log shows a warning'], a: 2, w: 'A non-zero exit code fails the step. By default the remaining steps are skipped, the job fails, and the commit gets a red cross.'},
+  {q: 'Your run failed. You push a commit that fixes it, then press Re-run all jobs on the failed run. Does the re-run use your fix?', o: ['Yes, re-runs always use the newest commit', 'Only if you tick Enable debug logging', 'Only for pull_request events', 'No: a re-run uses the same commit and workflow file as the original run'], a: 3, w: 'A re-run is another attempt of the same run, on the same commit. Your push started a new run of its own; look at that one.'},
+  {q: 'Why does git log --oneline in a workflow show only one commit?', o: ['actions/checkout fetches only the commit being built unless you set fetch-depth: 0', 'GitHub deletes old commits on runners', 'Runners use an old Git that cannot show history', 'Because the workflow ran on a pull request'], a: 0, w: 'The checkout action makes a shallow clone with fetch-depth 1 by default, which is fast. fetch-depth: 0 fetches all history.'},
+]} />
+
+## Exercises
+
+<details>
+<summary>1. When does it run?</summary>
+
+```yaml
+on:
+  push:
+    branches: [main]
+    paths: ['src/**']
+  pull_request:
+```
+
+For each, does the workflow run? (a) Mitu pushes a commit to `main` that changes only `README.md`. (b) Sam pushes a commit to `main` that changes `src/app.js`. (c) Rafi pushes a commit to the branch `fix-menu` that changes `src/menu.js`. (d) Rafi opens a pull request from `fix-menu` into `main`. (e) Nadia presses **Run workflow**.
+
+Answer: (a) No: `paths` requires a change under `src/`. (b) Yes. (c) No: `push` is limited to `main`. (d) Yes: `pull_request` has no filters, so any pull request runs it (and each later push to `fix-menu` runs it again while the pull request is open). (e) There is no button: the workflow has no `workflow_dispatch`.
+</details>
+
+<details>
+<summary>2. Find the four mistakes</summary>
+
+```yaml
+name: Check
+on: push
+jobs:
+  check:
+    runs_on: ubuntu-latest
+    steps:
+      - name: Get code
+        uses: actions/checkout@v4
+        run: ls
+      -name: Test
+        run: npm test
+```
+
+Answer:
+
+1. `runs_on` should be `runs-on` (with a hyphen).
+2. The first step has both `uses:` and `run:`; split it into two steps.
+3. `-name:` needs a space after the dash: `- name:`.
+4. `npm test` runs before anything installs the dependencies. Add a step with `run: npm ci` before it (and, in station 8·2, `actions/setup-node`).
+
+The fixed file:
+
+```yaml workflow
+name: Check
+on: push
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Get code
+        uses: actions/checkout@v4
+      - name: List files
+        run: ls
+      - name: Install
+        run: npm ci
+      - name: Test
+        run: npm test
+```
+</details>
+
+<details>
+<summary>3. Write a two-job workflow</summary>
+
+Write a workflow named **Report** that runs on pushes to `main` and by hand. Job `count` prints how many files the repository has. Job `thanks` runs only after `count` succeeds and prints a thank-you message naming whoever started the run.
+
+Answer:
+
+```yaml workflow
+name: Report
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  count:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Count files
+        run: echo "This repository has $(git ls-files | wc -l) files."
+
+  thanks:
+    needs: count
+    runs-on: ubuntu-latest
+    steps:
+      - name: Say thank you
+        run: echo "Thank you, $GITHUB_ACTOR!"
+```
+
+`git ls-files` lists tracked files and `wc -l` counts the lines. `thanks` needs no checkout, because it doesn't use any files.
+</details>
+
+## Build: a workflow that greets you on every push
+
+Do this on your computer and on GitHub:
+
+1. Make a new public repository on GitHub, say `hello-actions`, with no README. Make a matching folder on your computer, `git init`, add a `README.md`, commit, `git remote add origin ...` and `git push -u origin main`.
+2. `mkdir -p .github/workflows` and save the `hello.yml` workflow from this lesson in it. Change the greeting to something of your own.
+3. `git add .github`, `git commit -m "Add hello workflow"`, `git push`.
+4. Open the **Actions** tab. Watch the run go from yellow to green. Open the **greet** job and expand **Say hello**: your greeting, with your user name in it.
+5. Press the line number of your greeting and copy the link: that's how you point someone at a log line.
+6. Press **Run workflow** and check the event in the greeting changes.
+7. Add the **Simple workflow** starter from **New workflow**, commit it on GitHub, then `git pull` on your computer.
+8. Break one workflow on purpose (`run: exit 1`), push, read the failure, fix it, push again. You've now seen the whole loop: commit, push, run, read, fix.
+
+| Command or key | What it does |
+| --- | --- |
+| `mkdir -p .github/workflows` | Make the folder workflows must live in |
+| `git add .github`, `git commit`, `git push` | Install or change a workflow: it's just a file |
+| `on: push`, `pull_request`, `workflow_dispatch` | Run on pushes, on pull requests, on a button press |
+| `runs-on: ubuntu-latest` | The kind of runner a job needs |
+| `uses: actions/checkout@v4` | Copy the repository onto the runner |
+| `run: ...` | Run shell commands; exit code 0 passes, anything else fails |
+| `needs: other-job` | Wait for another job to pass first |
+| `[skip ci]` in a commit message | Don't start push or pull_request workflows for this commit |
+| `gh workflow run hello.yml` | Start a `workflow_dispatch` workflow from the terminal |
+| `git pull` | Get workflow files committed on github.com |

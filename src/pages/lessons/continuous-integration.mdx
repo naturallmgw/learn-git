@@ -1,0 +1,757 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Continuous integration: test every push"
+line: g
+module: g2
+meta: "about 55 minutes · real Git sessions · 1 playground · 4 challenges · 5-question quiz · 3 exercises"
+lede: "Continuous integration means every change is tested the moment it's pushed, so a broken build is caught in minutes, not weeks. Set up a workflow that installs Node.js and runs your tests on three versions at once, make it fast with caching, keep its reports as artifacts, make the result a required check on pull requests, and show it off with a status badge."
+---
+import Fig from '../../components/Fig.astro';
+import Lab from '../../components/Lab.astro';
+import Quiz from '../../components/Quiz.astro';
+import Callout from '../../components/Callout.astro';
+
+## The picture
+
+<Fig name="g2-matrix" caption="A matrix build. One push to a pull request starts one job per Node.js version, all at the same time. Each job reports a check on the pull request, and when the checks are required, the merge button waits for all of them." />
+
+Three ideas carry this lesson:
+
+1. **Continuous integration (CI) runs your tests on every push and pull request**, on a clean machine, so "it works on my computer" stops being an excuse. Your test command's exit code decides green or red.
+2. **A matrix runs the same job many times with different settings**, such as three Node.js versions, in parallel. You find out in one run whether your code works everywhere you promise it does.
+3. **CI only protects you if it's enforced.** Make the checks *required* on `main` (station 7·4), and a red check physically blocks the merge.
+
+## What continuous integration is
+
+Before CI, teams merged everybody's work once in a while and then spent days making it build again. **Continuous integration** turns that around: integrate (merge) small changes often, and check each one automatically as it arrives.
+
+In practice, CI on GitHub is a workflow (station 8·1) that, on every push and pull request:
+
+1. checks out the code on a fresh runner,
+2. installs the language and the project's dependencies,
+3. runs the tests (and often a linter and a build),
+4. reports pass or fail as a **check** on the commit and the pull request.
+
+The runner knows nothing about your tests. It runs your command and looks at the exit code: 0 is a pass, anything else is a fail. Every test tool works this way, so CI works with any language.
+
+<Callout kind="note" title="CI=true">
+GitHub sets the environment variable <code>CI</code> to <code>true</code> on every runner. Many tools notice it and behave better for machines: no colours or progress bars, no questions waiting for an answer, and test runners that won't sit and watch for file changes.
+</Callout>
+
+## The project: a timetable app
+
+Mitu's timetable app is a small Node.js project with two tests, already on GitHub as `mitu/timetable`. It has no dependencies yet, which keeps things simple; everything below works the same with hundreds.
+
+```console run setup=g2-timetable
+$ git ls-files
+.gitignore
+README.md
+package.json
+src/time.js
+test/time.test.js
+$ cat package.json
+{
+  "name": "timetable",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  }
+}
+```
+
+`npm test` runs the `test` script: `node --test`, Node.js's built-in test runner, which finds files named like `*.test.js` and runs them. CI needs one more file: `package-lock.json`, the **lock file**, which records the exact version of every dependency. `npm install` writes it (even for a project with no dependencies), and it belongs in the repository:
+
+```console run
+$ npm install --silent
+$ git status --short
+?? package-lock.json
+$ node --test --test-reporter=dot
+..
+```
+
+`--silent` just hides npm's one-line summary. Then the tests: on your own computer, `npm test` prints each test with a tick and how long it took. The times change on every run, so this page uses Node.js's **dot reporter** instead, which prints one dot per passing test. Two tests, two dots: all good.
+
+## The CI workflow
+
+Here is the whole workflow. Mitu saves it as `.github/workflows/ci.yml`:
+
+```yaml workflow
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: [22, 24, 26]
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run the tests
+        run: npm test
+```
+
+What each part does:
+
+| Part | Meaning |
+| --- | --- |
+| `push: branches: [main]` | Test every push to `main`. |
+| `pull_request:` | Test every pull request, whatever branch it comes from, and again each time it gets new commits. |
+| `timeout-minutes: 10` | Stop the job if it runs longer than 10 minutes. Without it, a stuck test could run for hours (the default limit is 6 hours) and use up your minutes. |
+| `strategy: matrix: node-version: [22, 24, 26]` | Run this job three times, once per value. Inside the job, `${{ matrix.node-version }}` is that run's value. |
+| `fail-fast: false` | Let all three finish even if one fails (explained below). |
+| `actions/setup-node@v4` with `node-version` | Install that version of Node.js on the runner and put it first on the `PATH`. |
+| `cache: npm` | Save npm's download folder between runs, keyed on `package-lock.json` (see "Caching"). |
+| `npm ci` | Install exactly what the lock file says. |
+| `npm test` | Run the tests. Its exit code decides the job's result. |
+
+<Callout kind="tip" title="Why push only to main, but every pull request?">
+If <code>push</code> had no branch filter, a push to a branch with an open pull request would start <b>two</b> runs: one for the push and one for the pull request. Testing pushes to <code>main</code> and all pull requests covers every change once, as long as everyone works through pull requests.
+</Callout>
+
+### npm ci, not npm install
+
+`npm ci` ("clean install") is made for CI. It deletes any `node_modules` folder, installs exactly the versions in `package-lock.json`, and **fails** if the lock file and `package.json` disagree, instead of quietly updating the lock file like `npm install` would. So CI tests what you committed, not whatever versions happened to be newest that day. That's also why `actions/setup-node` with `cache: npm` insists on finding a lock file.
+
+### Commit it on a branch
+
+Mitu works on a branch, so the new workflow is tested by its own pull request:
+
+```console run
+$ git switch -c add-ci
+Switched to a new branch 'add-ci'
+$ mkdir -p .github/workflows
+$ cat > .github/workflows/ci.yml <<'EOF'
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: [22, 24, 26]
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run the tests
+        run: npm test
+EOF
+$ git add package-lock.json .github/workflows/ci.yml
+$ git commit -m "Run tests on three Node versions"
+[add-ci fdfd9a4] Run tests on three Node versions
+ 2 files changed, 43 insertions(+)
+ create mode 100644 .github/workflows/ci.yml
+ create mode 100644 package-lock.json
+$ git push -u origin add-ci
+To https://github.com/mitu/timetable.git
+ * [new branch]      add-ci -> add-ci
+branch 'add-ci' set up to track 'origin/add-ci'.
+```
+
+The push itself starts nothing, because `push` is filtered to `main`. Mitu then opens a pull request from `add-ci` (station 7·2), and **that** starts the workflow. A pull request's workflows come from its own branch, so a pull request that adds or changes a workflow tests itself.
+
+On the pull request, the checks box at the bottom of the **Conversation** tab lists three checks, named after the workflow and job: **CI / test (22) (pull_request)**, **CI / test (24) (pull_request)** and **CI / test (26) (pull_request)**. Each shows a spinner, then a tick or a cross, and a **Details** link to its log. The **Checks** tab of the pull request shows the same runs with their logs.
+
+## When the tests fail
+
+Mitu adds a function that turns minutes into "1 h 5 min", with tests, commits it and pushes it to the same branch:
+
+```console run
+$ cat >> src/time.js <<'EOF'
+
+// 65 -> "1 h 5 min", 40 -> "40 min"
+export function formatDuration(minutes) {
+  const h = minutes / 60;
+  const m = minutes % 60;
+  return h >= 1 ? `${h} h ${m} min` : `${m} min`;
+}
+EOF
+$ sed -i "s/{ minutesBetween }/{ minutesBetween, formatDuration }/" test/time.test.js
+$ cat >> test/time.test.js <<'EOF'
+
+test('a short journey', () => {
+  assert.equal(formatDuration(40), '40 min');
+});
+
+test('a journey over an hour', () => {
+  assert.equal(formatDuration(65), '1 h 5 min');
+});
+EOF
+$ git commit -qam "Add formatDuration"
+$ git push -q
+```
+
+(`-q` makes `git commit` and `git push` quiet.) The new commit starts a new run on the pull request, and a few seconds later all three checks are red: **Some checks were not successful**. Mitu presses **Details** next to one of them, and the **Run the tests** step is expanded at the failure. To get the same answer locally, Mitu runs the tests on the laptop:
+
+```console run show=4
+$ node --test --test-reporter=dot
+...X
+
+Failed tests:
+
+...
+$ node --test --test-reporter=dot > /dev/null; echo "exit code: $?"
+exit code: 1
+```
+
+Three dots and an `X`: one test failed, and the test runner exits with code 1, which is exactly what turned the step red on GitHub. The failure details (here and in the Actions log, with timings and the stack trace left out) say why:
+
+```text
+✖ a journey over an hour
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+
+  + '1.0833333333333333 h 5 min'
+  - '1 h 5 min'
+```
+
+65 divided by 60 isn't a whole number. The fix is to round down, then push again:
+
+```console run
+$ sed -i 's|const h = minutes / 60;|const h = Math.floor(minutes / 60);|' src/time.js
+$ node --test --test-reporter=dot
+....
+$ git commit -qam "Fix hours in formatDuration"
+$ git push -q
+```
+
+Four dots. The new push starts a new run, and the checks turn green. This is the whole CI loop: push, read the red check, reproduce it locally, fix, push.
+
+<Callout kind="tip" title="Run the CI commands yourself first">
+Everything in a <code>run:</code> step is an ordinary command. Before pushing, run <code>npm ci</code> and <code>npm test</code> locally, and most red checks never happen. When CI fails but your computer passes, the difference is usually something CI does and you don't: a clean install, another Node version, another operating system, or a file you forgot to commit.
+</Callout>
+
+## Matrix builds
+
+A **matrix** makes several jobs from one description. Each key under `matrix` is a list; GitHub makes one job for every combination. Two keys with 3 and 2 values make 6 jobs. Each job's name gets its values in brackets: `test (22)`, or `test (ubuntu-latest, 24)`.
+
+Here's a bigger one: three operating systems and two Node versions, minus one combination, plus one experimental extra:
+
+```yaml workflow
+name: CI everywhere
+
+on: [push, pull_request]
+
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.experimental == true }}
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        node-version: [22, 24]
+        exclude:
+          - os: macos-latest
+            node-version: 22
+        include:
+          - os: ubuntu-latest
+            node-version: 26
+            experimental: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: npm
+      - run: npm ci
+      - run: npm test
+```
+
+| Key | Effect |
+| --- | --- |
+| `exclude` | Drop combinations. 3 × 2 = 6, minus macOS with 22, leaves 5. |
+| `include` | Add combinations, or add extra values (here `experimental`) to matching ones. This adds a 6th job. |
+| `runs-on: ${{ matrix.os }}` | The runner itself can come from the matrix. |
+| `continue-on-error` | If this job fails, the run still counts as passed. Here only for the experimental job. |
+| `max-parallel: 4` | Run at most four of the jobs at once (the default is as many as GitHub can). |
+
+<Callout kind="warn" title="Quote version numbers that end in 0">
+YAML reads <code>3.10</code> as the number 3.1. For Python, write <code>python-version: ['3.12', '3.13', '3.14']</code> with quotes, or one day you'll ask for 3.1 by accident. Node's whole numbers (22, 24) are safe either way.
+</Callout>
+
+## Failing fast, and when not to
+
+`strategy.fail-fast` decides what happens when one matrix job fails while others are still queued or running:
+
+- `fail-fast: true` (the default): GitHub **cancels** the rest. You get the bad news sooner and save minutes.
+- `fail-fast: false`: every job runs to the end, so you see *which* versions fail. If only Node 22 fails, that's a clue (a feature it doesn't have); if all three fail, it's your code.
+
+For a matrix of versions, `false` is usually more useful. For a long, expensive matrix where any failure means "stop and fix", keep the default.
+
+"Fail fast" is also a habit for the whole workflow:
+
+- Put quick checks first: a linter that takes 5 seconds should run before a 5-minute test suite, as an earlier step or as a separate job the others `need`.
+- Set `timeout-minutes` so a stuck job ends quickly.
+- Keep the test command strict: it must exit non-zero on any failure. A script that prints errors but exits 0 makes CI green when it shouldn't be.
+
+## Setting up Python
+
+The same pattern works for any language: a `setup-` action, an install step, a test step. For Python:
+
+```yaml workflow
+name: Python tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.12', '3.13', '3.14']
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run the tests
+        run: python -m unittest discover -v
+```
+
+`cache: pip` keys the cache on `requirements.txt`, so that file must exist (an empty one is fine for a project with no dependencies). `python -m unittest discover` finds files named `test*.py` and exits with 1 if any test fails. If you use pytest, install it in `requirements.txt` and run `pytest` instead. GitHub's runners also come with a system Python, but `setup-python` lets you choose the version and test several.
+
+Other languages have their own official setup actions: `actions/setup-java`, `actions/setup-go`, `actions/setup-dotnet`, and more.
+
+## Caching dependencies
+
+Every job starts on an empty machine, so without help, every run downloads every dependency again. A **cache** saves a folder at the end of one run and restores it at the start of the next.
+
+<Fig name="g2-cache" caption="The cache is looked up by a key made from the runner's operating system and a hash of the lock file. Same lock file, same key: a hit, and the download folder comes back in seconds. A changed lock file makes a new key: a miss, a full download, and a new cache entry saved when the job ends." />
+
+With `actions/setup-node` and `cache: npm`, that's all done for you: it caches npm's download folder (`~/.npm`, not `node_modules`) under a key built from a hash of `package-lock.json`. `setup-python` with `cache: pip` does the same for pip. When the log says the cache was restored, `npm ci` installs from the local copies instead of the network.
+
+For other tools, or to control the details, use `actions/cache` yourself:
+
+```yaml
+      - name: Cache npm's download folder
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: ${{ runner.os }}-npm-${{ hashFiles('**/package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-npm-
+```
+
+| Input | Meaning |
+| --- | --- |
+| `path` | The folder (or folders) to save and restore. |
+| `key` | The exact name of the cache entry. `hashFiles()` gives a hash of the matching files, so the key changes when the lock file does. |
+| `restore-keys` | If there is no exact match, use the newest entry whose key starts with one of these. An older cache is still better than none. |
+
+Rules worth knowing:
+
+- Caches belong to the repository. A run can use caches made on its own branch or on the default branch (and a pull request's run can use its base branch's), but not a sibling branch's.
+- A cache entry can't be changed once saved. A new lock file means a new key and a new entry.
+- Each repository has a total size limit. Entries that haven't been used for about a week are removed, and when the limit is reached the least recently used go first.
+- The Actions tab has a **Caches** page (under **Management** in the sidebar) listing every entry, where you can delete them.
+- Cache only things that are safe to share and can be downloaded again. Never put secrets in a cache.
+
+## Artifacts: keeping files from a run
+
+When a job ends, its runner is deleted with everything on it. An **artifact** is a file or folder you upload from a job to keep: a test report, a built website, a compiled program. Artifacts appear in the **Artifacts** section at the bottom of the run's **Summary** page, where anyone with read access can download them as a zip file, and later jobs can download them.
+
+This version of the workflow saves a test report from each Node version, then a second job collects them:
+
+```yaml workflow
+name: CI with reports
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: [22, 24, 26]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: npm
+      - run: npm ci
+
+      - name: Run the tests and write a JUnit report
+        run: >
+          node --test
+          --test-reporter=spec --test-reporter-destination=stdout
+          --test-reporter=junit --test-reporter-destination=report.xml
+
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-report-node-${{ matrix.node-version }}
+          path: report.xml
+          retention-days: 14
+
+  summary:
+    needs: test
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download every report
+        uses: actions/download-artifact@v4
+        with:
+          pattern: test-report-*
+          path: reports
+      - name: List them
+        run: ls -R reports
+```
+
+Points to notice:
+
+- The test step uses two reporters at once: readable `spec` output for the log, and a `junit` XML file, a format many tools can read.
+- `if: always()` uploads the report **even when the tests failed**, which is exactly when you want it. Without it, the upload step would be skipped after a failure. (Station 8·3 covers conditions.)
+- Artifact names must be unique within a run, so the name includes the Node version.
+- `retention-days` sets how long GitHub keeps it. The default is 90 days for public repositories, and a repository's settings can lower it. Artifacts count towards your account's storage.
+- `download-artifact` with `pattern` fetches every matching artifact into its own subfolder of `reports`.
+- `>` in YAML folds the following lines into one long line, handy for a long command.
+
+## Required status checks
+
+A red check is only advice. Anyone with write access can still press **Merge pull request**. To make CI a gate, require its checks on `main`, as station 7·4 ([Protecting main](/learn-git/lessons/protected-branches/)) shows in full:
+
+1. Let the workflow run at least once (GitHub only offers checks it has seen recently).
+2. **Settings**, then **Rules**, then **Rulesets**, then your ruleset for `main` (or **New branch ruleset**).
+3. Tick **Require status checks to pass**, press **Add checks**, and search for each job: `test (22)`, `test (24)`, `test (26)`.
+4. Save. Now the merge button stays disabled until all three are green on the pull request's latest commit.
+
+<Callout kind="warn" title="Matrix names and skipped jobs">
+Required checks are matched by job name, so changing the matrix (say, from 22, 24, 26 to 24, 26, 28) leaves the ruleset waiting for a <code>test (22)</code> that will never come, and every pull request is stuck. Also, a job that is <b>skipped</b> reports success, so a required job that is skipped (by an <code>if:</code>, or because a job it needs failed) doesn't block anything.
+</Callout>
+
+A common fix for both is one summary job that depends on the matrix and is the only required check:
+
+```yaml workflow
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: [22, 24, 26]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: npm
+      - run: npm ci
+      - run: npm test
+
+  all-tests-passed:
+    needs: test
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fail if any test job did not pass
+        if: needs.test.result != 'success'
+        run: exit 1
+      - run: echo "Every Node version passed."
+```
+
+`if: always()` makes the summary job run even when a test job failed, so it is never skipped; `needs.test.result` is `success` only if every job of the matrix passed. Require just `all-tests-passed`, and change the matrix whenever you like.
+
+## Status badges
+
+A **status badge** is a small picture that shows whether a workflow is passing, usually at the top of the README. Every workflow has one at this address:
+
+```text
+https://github.com/OWNER/REPO/actions/workflows/ci.yml/badge.svg
+```
+
+where `ci.yml` is the workflow's file name. Wrap it in a Markdown image and a link to the workflow's runs:
+
+```markdown
+[![CI](https://github.com/mitu/timetable/actions/workflows/ci.yml/badge.svg)](https://github.com/mitu/timetable/actions/workflows/ci.yml)
+```
+
+The badge shows the latest run's result on the default branch's pushes as **passing** or **failing**. Add `?branch=NAME` to show another branch, or `?event=push` to count only push runs. You don't have to type it: on the workflow's page in the Actions tab, the **...** menu has **Create status badge**, which writes the Markdown for you.
+
+## Merge it and add the badge
+
+Sam approves the pull request; the three checks are green; Sam presses **Merge pull request**. Mitu brings `main` up to date, tidies up, and adds the badge:
+
+```console run before=g2-merge
+$ git switch main
+Switched to branch 'main'
+Your branch is up to date with 'origin/main'.
+$ git pull
+From https://github.com/mitu/timetable
+   b355683..9740fe8  main       -> origin/main
+Updating b355683..9740fe8
+Fast-forward
+ .github/workflows/ci.yml | 31 +++++++++++++++++++++++++++++++
+ package-lock.json        | 12 ++++++++++++
+ src/time.js              |  7 +++++++
+ test/time.test.js        | 10 +++++++++-
+ 4 files changed, 59 insertions(+), 1 deletion(-)
+ create mode 100644 .github/workflows/ci.yml
+ create mode 100644 package-lock.json
+$ git branch -d add-ci
+Deleted branch add-ci (was 51719d2).
+$ git fetch --prune
+From https://github.com/mitu/timetable
+ - [deleted]         (none)     -> origin/add-ci
+$ echo "" >> README.md
+$ echo "[![CI](https://github.com/mitu/timetable/actions/workflows/ci.yml/badge.svg)](https://github.com/mitu/timetable/actions/workflows/ci.yml)" >> README.md
+$ git commit -qam "Add CI badge"
+$ git push
+To https://github.com/mitu/timetable.git
+   9740fe8..1ac40a4  main -> main
+$ git log --oneline --graph -6
+* 1ac40a4 (HEAD -> main, origin/main) Add CI badge
+*   9740fe8 Merge pull request #1 from mitu/add-ci
+|\
+| * 51719d2 Fix hours in formatDuration
+| * c1c2022 Add formatDuration
+| * fdfd9a4 Run tests on three Node versions
+|/
+* b355683 Start timetable with journey times
+```
+
+The badge commit is a push to `main`, so it starts the workflow too, and a few seconds later the README on GitHub shows a green **CI passing** badge.
+
+## Try it
+
+A pretend `you/timetable` repository with a test is ready. Clone it, add a CI workflow on a branch, push it, merge it with `github merge`, and add a badge. Remember that the playground shows the Git side; it can't run the workflow.
+
+<Lab title="A timetable project waiting for CI"
+  setup={['github create timetable --readme', 'github commit main "Add journey times and a test" src/time.js="export const add = (a, b) => a + b;" test/time.test.js="// two tests here"']}
+  intro="Try: git clone https://github.com/you/timetable.git, cd timetable, git switch -c add-ci, mkdir -p .github/workflows, printf 'name: CI\non: [push, pull_request]\njobs:\n  test:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        node-version: [22, 24, 26]\n    steps:\n      - uses: actions/checkout@v4\n      - run: npm test\n' > .github/workflows/ci.yml, git add .github, git commit -m 'Add CI', git push -u origin add-ci, github merge add-ci --delete, git switch main, git pull" />
+
+## Challenges
+
+<Lab id="g2-1" title="Put the downloaded workflow in place"
+  ask="You downloaded a CI workflow as <code>ci.yml</code> into the top of your project. On a new branch <b>add-ci</b>, move it to <code>.github/workflows/ci.yml</code>, change its versions from <code>[18, 20]</code> to <code>[22, 24, 26]</code>, commit as <b>Run tests on three Node versions</b>, push, merge it on GitHub with <code>github merge add-ci --delete</code>, and update your <code>main</code>."
+  setup={['github create timetable --readme', 'github commit main "Add tests" test/time.test.js="// tests"', 'git clone https://github.com/you/timetable.git', 'cd timetable', 'printf "name: CI\\non: [push, pull_request]\\njobs:\\n  test:\\n    runs-on: ubuntu-latest\\n    strategy:\\n      matrix:\\n        node-version: [18, 20]\\n    steps:\\n      - uses: actions/checkout@v4\\n      - run: npm test\\n" > ci.yml']}
+  goal={[
+    ['GitHub\'s main has .github/workflows/ci.yml', 'g.ghFile(".github/workflows/ci.yml", "main") !== null'],
+    ['It tests Node 22, 24 and 26', '(g.ghFile(".github/workflows/ci.yml", "main") || "").indexOf("node-version: [22, 24, 26]") >= 0'],
+    ['No ci.yml is left at the top', 'g.ghFile("ci.yml", "main") === null && g.file("ci.yml") === null'],
+    ['Merged from add-ci with the right message', 'g.msg("origin/main^2") === "Run tests on three Node versions" && !g.ghHas("add-ci")'],
+    ['Your main matches GitHub\'s', 'g.pushed("main") && g.head() === "main"'],
+  ]}
+  hint="git switch -c add-ci, mkdir -p .github/workflows, mv ci.yml .github/workflows/ci.yml, sed -i 's/18, 20/22, 24, 26/' .github/workflows/ci.yml, git add .github, commit, git push -u origin add-ci, github merge add-ci --delete, git switch main, git pull."
+  solution={['git switch -c add-ci', 'mkdir -p .github/workflows', 'mv ci.yml .github/workflows/ci.yml', 'sed -i "s/18, 20/22, 24, 26/" .github/workflows/ci.yml', 'git add .github', 'git commit -m "Run tests on three Node versions"', 'git push -u origin add-ci', 'github merge add-ci --delete', 'git switch main', 'git pull']} />
+
+<Lab id="g2-2" title="From red to green"
+  ask="Pull request #1 from <b>add-hours</b> is red on every Node version: <code>wholeHours(65)</code> should be 1, but <code>src/hours.js</code> divides without rounding down. Switch to the branch, change <code>minutes / 60</code> to <code>Math.floor(minutes / 60)</code>, commit as <b>Round hours down</b>, and push. When the checks are green, squash-merge it on GitHub (<code>github merge add-hours --squash --delete</code>) and update your <code>main</code>."
+  setup={['github create timetable --readme', 'github commit add-hours "Add wholeHours" src/hours.js="export const wholeHours = (minutes) => minutes / 60;"', 'git clone https://github.com/you/timetable.git', 'cd timetable']}
+  goal={[
+    ['GitHub\'s main has the fix', '(g.ghFile("src/hours.js", "main") || "").indexOf("Math.floor(minutes / 60)") >= 0'],
+    ['It arrived as one squashed commit', 'g.ghMerges("main") === 0 && /^Round hours down \\(#\\d+\\)$/.test(g.ghMsgs("main")[0] || "")'],
+    ['The branch is gone on GitHub', '!g.ghHas("add-hours")'],
+    ['Your main matches GitHub\'s', 'g.pushed("main") && g.head() === "main"'],
+  ]}
+  hint="git switch add-hours, sed -i 's|minutes / 60|Math.floor(minutes / 60)|' src/hours.js, git commit -am 'Round hours down', git push. Then github merge add-hours --squash --delete, git switch main, git pull."
+  solution={['git switch add-hours', 'sed -i "s|minutes / 60|Math.floor(minutes / 60)|" src/hours.js', 'git commit -am "Round hours down"', 'git push', 'github merge add-hours --squash --delete', 'git switch main', 'git pull']} />
+
+<Lab id="g2-3" title="Show the badge"
+  ask="The repository <code>you/timetable</code> has a workflow <code>.github/workflows/ci.yml</code>. Add its status badge, as a Markdown image linked to the workflow's runs, on a new last line of <code>README.md</code>, commit as <b>Add CI badge</b>, and push to <code>main</code>."
+  setup={['github create timetable --readme', 'github commit main "Add CI" .github/workflows/ci.yml="name: CI\\non: [push, pull_request]\\njobs:\\n  test:\\n    runs-on: ubuntu-latest\\n    steps:\\n      - uses: actions/checkout@v4\\n      - run: npm test"', 'git clone https://github.com/you/timetable.git', 'cd timetable']}
+  goal={[
+    ['README.md on GitHub has the badge image', '(g.ghFile("README.md", "main") || "").indexOf("![CI](https://github.com/you/timetable/actions/workflows/ci.yml/badge.svg)") >= 0'],
+    ['The image links to the workflow\'s runs', '(g.ghFile("README.md", "main") || "").indexOf("](https://github.com/you/timetable/actions/workflows/ci.yml)") >= 0'],
+    ['The heading is still the first line', '(g.ghFile("README.md", "main") || "").split("\\n")[0] === "# timetable"'],
+    ['The newest commit on GitHub is Add CI badge', 'g.ghMsgs("main")[0] === "Add CI badge"'],
+  ]}
+  hint="echo '[![CI](https://github.com/you/timetable/actions/workflows/ci.yml/badge.svg)](https://github.com/you/timetable/actions/workflows/ci.yml)' >> README.md, then git commit -am 'Add CI badge' and git push."
+  solution={['echo "[![CI](https://github.com/you/timetable/actions/workflows/ci.yml/badge.svg)](https://github.com/you/timetable/actions/workflows/ci.yml)" >> README.md', 'git commit -am "Add CI badge"', 'git push']} />
+
+### Challenge 4: make CI a gate (on github.com)
+
+1. In a public repository of yours with a small Node.js project, add the CI workflow from this lesson and let it run once on `main`.
+2. Create a ruleset for `main` that requires a pull request (0 approvals if you work alone) and requires the three `test` checks.
+3. On a branch, break a test on purpose and open a pull request. What does the merge box say? Can you merge?
+4. Change `fail-fast` to `true`, push to the same branch, and look at the run. What happened to the other two jobs?
+5. Fix the test, push, and merge when green. Then change the matrix to `[24, 26]` on a new pull request. What happens to the required checks?
+
+<details>
+<summary>Solution</summary>
+
+1. Save `.github/workflows/ci.yml`, commit with `package-lock.json`, push to `main`; the Actions tab shows the run with three jobs.
+2. **Settings**, **Rules**, **Rulesets**, **New branch ruleset**: target the default branch, tick **Require a pull request before merging** and **Require status checks to pass**, then **Add checks** and pick `test (22)`, `test (24)` and `test (26)`. Create it.
+3. The checks go red; the merge box says the required checks have failed (or that merging is blocked), and the merge button is disabled. Only someone on the ruleset's bypass list could merge.
+4. As soon as the first job fails, GitHub cancels the other two still running; they show as cancelled (grey), and their logs stop part-way.
+5. The new pull request's run has only `test (24)` and `test (26)`, so the ruleset waits forever for `test (22)`, shown as "Expected: waiting for status to be reported", and the pull request can't merge. Edit the ruleset to remove `test (22)` (and add new names), or switch to the single `all-tests-passed` job from this lesson and require only that.
+</details>
+
+## When things go wrong
+
+- **"Dependencies lock file is not found".** `setup-node` with `cache: npm` needs `package-lock.json` in the repository. Run `npm install` locally and commit the lock file (and check it isn't in `.gitignore`).
+- **`npm ci` fails with "package.json and package-lock.json are not in sync".** Someone changed `package.json` without updating the lock file. Run `npm install` locally and commit both.
+- **Green on your computer, red in CI.** Read the log for the first error. Common causes: a file you didn't commit (`git status`), a different Node version (check the matrix job's name), case-sensitive file names (`Time.js` vs `time.js` works on Windows and macOS, fails on Linux), or a test that depends on the time zone or the current date.
+- **A required check says "Expected: waiting for status to be reported".** No job with that exact name ran: the matrix changed, the workflow didn't trigger for this event or branch, or the workflow file is invalid.
+- **Two runs for every push to a pull request.** Your `push` event has no branch filter. Limit `push` to `main`.
+- **The run is slow.** Turn on caching, put fast checks first, and trim the matrix to versions you really support.
+- **The tests fail but the job is green.** The test command exits 0 even on failure. Run it locally and check `echo $?`.
+
+## Quiz
+
+<Quiz q={[
+  {q: 'How does a CI job decide whether your tests passed?', o: ['It reads the test output for the word FAIL', 'From the test command\'s exit code: 0 passes, anything else fails', 'GitHub runs its own test runner', 'It compares the output with the previous run'], a: 1, w: 'Every run: step passes or fails on its exit code. Test runners exit non-zero when any test fails, which is all CI needs.'},
+  {q: 'A matrix has node-version: [22, 24, 26] and os: [ubuntu-latest, windows-latest]. How many jobs run?', o: ['2', '3', '5', '6'], a: 3, w: 'A matrix makes one job per combination: 3 versions times 2 systems is 6 jobs.'},
+  {q: 'With the default fail-fast: true, what happens when one matrix job fails?', o: ['GitHub cancels the matrix jobs still queued or running', 'The other jobs run to the end', 'The failed job is retried', 'The whole workflow is disabled'], a: 0, w: 'fail-fast cancels the rest to save time. Set fail-fast: false to see every version\'s result.'},
+  {q: 'Why use npm ci rather than npm install in CI?', o: ['It is the only command that works on Linux', 'It skips the tests', 'It installs exactly what package-lock.json says and fails if it disagrees with package.json', 'It uploads packages to the cache'], a: 2, w: 'npm ci gives a clean, exact install from the lock file, so CI tests what you committed.'},
+  {q: 'What makes a failing check actually stop a pull request from being merged?', o: ['Adding a status badge to the README', 'Setting fail-fast: true', 'Uploading an artifact', 'Requiring the check in a ruleset or branch protection rule for the base branch'], a: 3, w: 'Without a rule, a red check is only information. Require status checks to pass (station 7·4) turns it into a gate.'},
+]} />
+
+## Exercises
+
+<details>
+<summary>1. Add a lint job that runs first</summary>
+
+The timetable project gets a linter, run with `npm run lint`. Change the CI workflow so a `lint` job (Node 24 only) runs first, and the three test jobs start only if it passes.
+
+Answer:
+
+```yaml workflow
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+
+  test:
+    needs: lint
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: [22, 24, 26]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: npm
+      - run: npm ci
+      - run: npm test
+```
+
+`needs: lint` makes all three test jobs wait for the lint job, and skips them if it fails. A typo found by the linter then costs seconds, not three full test runs.
+</details>
+
+<details>
+<summary>2. Which cache key?</summary>
+
+You use `actions/cache` with `key: ${{ runner.os }}-npm-${{ hashFiles('**/package-lock.json') }}` and `restore-keys: ${{ runner.os }}-npm-`. For each run, is it an exact hit, a partial hit through `restore-keys`, or a miss? (a) The second push of the day, no dependency changes. (b) A push that adds a new dependency. (c) The first run ever on a Windows runner.
+
+Answer: (a) Exact hit: same lock file, same hash, same key. (b) No exact match (the lock file changed), but `restore-keys` finds the older Linux entry, a partial hit: most packages come from the cache, the new one is downloaded, and a new entry is saved under the new key at the end. (c) A miss: no key starts with `Windows-npm-` yet. The job downloads everything and saves the first Windows entry.
+</details>
+
+<details>
+<summary>3. Badge for another branch</summary>
+
+Mitu keeps a long-lived `release` branch and wants a second badge in the README showing CI for that branch only. Write it.
+
+Answer:
+
+```markdown
+[![CI on release](https://github.com/mitu/timetable/actions/workflows/ci.yml/badge.svg?branch=release)](https://github.com/mitu/timetable/actions/workflows/ci.yml?query=branch%3Arelease)
+```
+
+`?branch=release` makes the badge show the latest run on `release`. The link goes to the workflow's runs filtered to that branch. For the badge to show anything, the workflow must run on pushes to `release`, so its `push` filter needs `branches: [main, release]`.
+</details>
+
+## Build: tests on three versions of Node for every pull request
+
+On your computer and on GitHub:
+
+1. Make a small Node.js project: `npm init -y`, set `"type": "module"` and `"test": "node --test"` in `package.json`, and write one function in `src/` with two tests in `test/`. Run `npm test` until it passes.
+2. Run `npm install` to write `package-lock.json`. Add a `.gitignore` with `node_modules/`. Commit everything and push to a new public repository.
+3. On a branch `add-ci`, add `.github/workflows/ci.yml` from this lesson. Commit, push, and open a pull request. Watch three jobs run, one per Node version. Look for the cache step in the **Set up Node.js** step's log.
+4. Merge the pull request when it's green. Then, in **Settings**, **Rules**, **Rulesets**, require `test (22)`, `test (24)` and `test (26)` (or add the `all-tests-passed` job and require that).
+5. Open a second pull request that breaks a test. Check the merge button is blocked. Read the failure in the log, reproduce it with `npm test`, fix, push, and merge.
+6. Add the upload step from "Artifacts" and download a report from a run's Summary page.
+7. Add the status badge to your README from **Create status badge**, commit and push to `main`, and see it turn green.
+
+| Command or key | What it does |
+| --- | --- |
+| `npm install` | Write or update `package-lock.json` (commit it) |
+| `npm ci` | Clean, exact install from the lock file (use in CI) |
+| `npm test` | Run the project's tests; exit code 0 means they passed |
+| `actions/setup-node@v4` with `node-version`, `cache: npm` | Install a Node version and cache npm downloads |
+| `actions/setup-python@v5` with `python-version`, `cache: pip` | The same for Python |
+| `strategy: matrix:` | Run the job once per combination of values |
+| `fail-fast: false` | Let every matrix job finish even if one fails |
+| `actions/cache@v4` | Cache any folder under a key you choose |
+| `actions/upload-artifact@v4`, `download-artifact@v4` | Keep files from a job; pass them to later jobs |
+| `.../actions/workflows/ci.yml/badge.svg` | The workflow's status badge |

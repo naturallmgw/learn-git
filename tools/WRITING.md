@@ -54,7 +54,8 @@ no "coming soon", no TODOs.
 ## Real Git sessions: ```console run
 
 Show Git commands in fenced blocks whose language is `console` and whose meta starts with `run`.
-Write only the `$ ` command lines (and optional `# ` comment lines); then run
+Write only the `$ ` command lines (and optional `# ` comment lines above the first command; a comment
+further down is written `$ # like this` and is shown as a comment); then run
 
     python3 tools/run-sessions.py src/pages/lessons/<slug>.mdx
 
