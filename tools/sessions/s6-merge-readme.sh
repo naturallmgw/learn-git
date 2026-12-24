@@ -1,0 +1,2 @@
+# s6: Sam approves pull request #1 (fix-readme); CI passes and Mitu squash-merges it; GitHub deletes the branch
+as Sam sam@example.com mitu/exam-countdown 'git fetch -q && git merge -q --ff-only origin/main && git merge -q --squash origin/fix-readme && GIT_AUTHOR_NAME="Mitu Akter" GIT_AUTHOR_EMAIL=mitu@example.com git commit -qm "docs: say what the site does (#1)" && BYPASS=1 git push -q && git push -q origin --delete fix-readme'

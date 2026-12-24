@@ -106,7 +106,13 @@ def parse_block(body):
 def normalise(out, sbx):
     out = out.replace(sbx + '/gh/', 'https://github.com/').replace(sbx + '/home/mitu', '/home/mitu').replace(sbx, '')
     out = re.sub(r'https://github.com/([\w.-]+/[\w.-]+?)(\.git)?/?(?=[\s\'"]|$)', lambda m: 'https://github.com/' + m.group(1) + '.git' if m.group(2) else 'https://github.com/' + m.group(1), out)
-    lines = [l.rstrip() for l in out.split('\n')]
+    # progress output uses \r to redraw a line (and \r plus spaces to clear it): show each
+    # drawn part on its own line and drop the clearing ones
+    lines = []
+    for l in out.replace('\r\n', '\n').split('\n'):
+        parts = l.split('\r')
+        if len(parts) == 1: lines.append(l.rstrip()); continue
+        lines += [p.rstrip() for p in parts if p.strip()]
     while lines and lines[-1] == '': lines.pop()
     return lines
 

@@ -1,0 +1,2 @@
+# s6: Nadia approves pull request #7, CI passes, Mitu presses Squash and merge; GitHub deletes the branch
+as Sam sam@example.com mitu/exam-countdown 'git fetch -q && git switch -q main && git merge -q --ff-only origin/main && git merge -q --squash origin/2-soonest-first && GIT_AUTHOR_NAME="Mitu Akter" GIT_AUTHOR_EMAIL=mitu@example.com git commit -qm "feat: list exams soonest first (#7)" -m "Co-authored-by: Nadia <nadia@example.com>" && BYPASS=1 git push -q && git push -q origin --delete 2-soonest-first'

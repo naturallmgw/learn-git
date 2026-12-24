@@ -127,7 +127,9 @@ railway map. Read the top of that file and its `World.prototype.api` (the goal h
   `g.ghMsgs(b)`, `g.ghFile(f, b)`, `g.ghTag(t)`, `g.ghBranches()`, `g.pushed(b)` (GitHub's b equals
   local b), `g.ghMerges(b)`, `g.ghAncestor(a, b)`.
 - Goals must be false at the start and true after the solution; `node tools/check.mjs` (after a
-  build) verifies this for every challenge, and also that every solution command succeeds.
+  build) verifies this for every challenge, and also that every solution command succeeds. A
+  solution step that is meant to stop (a merge or rebase that hits a conflict) starts with
+  `#ok-fail ` (for example `#ok-fail git rebase origin/main`); the prefix is hidden from learners.
 - In JSX attribute strings use single quotes for shell quoting inside (`hint="git commit -m 'Fix'"`),
   never `&quot;` and never `\"`. Inside the `{[...]}` arrays, normal JavaScript string rules apply
   (`'git commit -m "Fix"'`). `ask` may contain simple HTML (`<b>`, `<code>`).

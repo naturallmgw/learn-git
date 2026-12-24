@@ -1,0 +1,2 @@
+# s5: Mitu squash-merges Lena's pull request #13 on GitHub (GitHub keeps Lena as the author)
+as Sam sam@example.com mitu/timetable-kit 'git pull -q && git fetch -q origin refs/pull/13/head && git merge -q --squash FETCH_HEAD && GIT_AUTHOR_NAME=Lena GIT_AUTHOR_EMAIL=lena@example.com GIT_COMMITTER_NAME="Mitu Akter" GIT_COMMITTER_EMAIL=mitu@example.com git commit -qs -m "feat: add Bangla day names with days({ locale: \"bn\" }) (#13)" && git push -q'

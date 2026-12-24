@@ -1,0 +1,719 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Maintaining an open source project"
+line: s
+module: s5
+meta: "about 60 minutes · real Git sessions · 1 playground · 4 challenges · 5-question quiz · 3 exercises"
+lede: "Station 4 was the contributor's side of open source; this is the other side of the table. Learn what your licence really means once strangers use your code, how templates, labels and triage turn a flood of issues into a short list, which community files to add, how to say no kindly, what a version number promises, how sponsorship works, and how to keep going without burning out."
+---
+import Fig from '../../components/Fig.astro';
+import Lab from '../../components/Lab.astro';
+import Quiz from '../../components/Quiz.astro';
+import Callout from '../../components/Callout.astro';
+
+## The picture
+
+<Fig name="s5-triage" caption="Triage. Every new issue arrives already labelled <code>triage</code> by its form, gets read within a week, and leaves on one of five tracks. The files in the box do part of the sorting before a maintainer ever sees the issue." />
+
+Three ideas carry this lesson:
+
+1. **A maintainer's main job is decisions, not code.** Which issues matter, which pull requests fit, what goes in the next release, what the project will never do. Make them quickly and kindly, and write them down so you don't make them twice.
+2. **Let files and robots do the repeated work.** A licence answers "may I use this?"; issue forms ask reporters the right questions; a pull request template reminds contributors of your rules; labels, saved replies and a stale workflow keep the list short. Each one saves a conversation.
+3. **A version number is a promise, and so is your time.** Semantic versioning tells users what an upgrade will cost them; a support policy says how long old versions get fixes. Promise only what you can keep, including how often you'll reply.
+
+## The project: timetable-kit
+
+Mitu has published a small JavaScript library, **timetable-kit**, with helpers for weekly timetables. People they've never met now install it, report bugs and send pull requests. Rafi and Nadia have each contributed a change. Here is the repository:
+
+```console run setup=s5-kit
+$ git clone https://github.com/mitu/timetable-kit.git
+Cloning into 'timetable-kit'...
+done.
+$ cd timetable-kit
+$ ls
+LICENSE
+README.md
+check.sh
+package.json
+src
+$ cat src/week.js
+// SPDX-License-Identifier: MIT
+// timetable-kit: small helpers for weekly timetables.
+
+const WEEK = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"];
+const WEEKEND = ["Saturday", "Sundy"];
+
+function days(options = {}) {
+  if (options.weekend) return WEEK.concat(WEEKEND);
+  return WEEK.slice();
+}
+
+module.exports = { days };
+$ ./check.sh
+check passed: days() returns 5 days
+```
+
+`check.sh` is the project's test (it loads the library and calls `days()`). Did you spot the bug? Nobody has yet; it comes back in the section on releases.
+
+## Licences in practice
+
+[Line 7, station 6](/learn-git/lessons/readme-and-docs/) explained how to *choose* a licence. Once other people use and change your code, a few practical questions follow.
+
+**Mark every file, not only the repository.** The `LICENSE` file covers the repository, but files get copied out of it. One line at the top, an **SPDX identifier**, says which licence a file is under, in a form tools can read. SPDX is a standard list of licence names (`MIT`, `Apache-2.0`, `GPL-3.0-only`, `CC-BY-4.0`...). Put the same name in your package's metadata (`"license": "MIT"` in `package.json`, `license = "MIT"` in `pyproject.toml`), so registries and licence scanners show it:
+
+```console run
+$ head -3 LICENSE
+MIT License
+
+Copyright (c) 2025 Mitu Akter
+$ head -1 src/week.js
+// SPDX-License-Identifier: MIT
+$ grep license package.json
+  "license": "MIT",
+```
+
+**Contributions come in under your licence.** When Rafi sent a pull request, who owns those lines? Rafi does: contributors keep the copyright on what they write. They license it to the project, usually under the project's own licence ("inbound equals outbound"), and GitHub's terms of service say exactly that for contributions to a repository that has a licence. Many projects make it explicit with one of two tools ([line 9, station 4](/learn-git/lessons/contributing/) showed the contributor's side):
+
+| | DCO (Developer Certificate of Origin) | CLA (Contributor Licence Agreement) |
+| --- | --- | --- |
+| What the contributor does | Adds `Signed-off-by: Name <email>` to each commit, with `git commit -s` | Agrees to a document once, usually by clicking a link a bot posts |
+| What it says | "I wrote this, or have the right to submit it under the project's licence" | The contributor grants the project (often a company) broad rights, sometimes including relicensing |
+| Good for | Most community projects: light, no paperwork | Projects owned by a company or foundation that needs those rights |
+
+timetable-kit uses the DCO. You can see who signed off, and who has ever contributed, straight from Git:
+
+```console run
+$ git log -3 --format="%h %an: %s%n%(trailers:key=Signed-off-by)"
+90fe5a2 Mitu Akter: Release 1.3.0
+
+8cee351 Nadia: docs: show the weekend option in the README
+Signed-off-by: Nadia <nadia@example.com>
+
+505218d Rafi: feat: add weekend days with days({ weekend: true })
+Signed-off-by: Rafi <rafi@example.com>
+$ git shortlog -sne HEAD
+     2	Mitu Akter <mitu@example.com>
+     1	Nadia <nadia@example.com>
+     1	Rafi <rafi@example.com>
+```
+
+`%(trailers:key=Signed-off-by)` prints only that trailer line from each message; Mitu's own release commit wasn't signed off, which a project's DCO check would flag. A small GitHub App (search the Marketplace for "DCO") can check every pull request's commits automatically. `git shortlog -sne` counts commits per author with their email; that list matters for the next point.
+
+**Changing the licence later is hard.** Because every contributor owns their lines, moving from MIT to something else needs the permission of everyone in that `shortlog` (or rewriting their code), unless a CLA gave the project that right. Choose carefully at the start.
+
+**Your dependencies' licences bind you too.** If timetable-kit copied in code under GPL-3.0, everyone distributing timetable-kit would have to follow the GPL. Code pasted from a forum answer or a blog post has a licence too (often not one you can use freely). The **Dependencies** tab of the dependency graph ([station 3](/learn-git/lessons/dependabot-and-code-scanning/)) shows each package's licence, and licence-checking tools can fail CI if a dependency's licence isn't on your allowed list. And remember: a licence isn't a contract to support anyone. "Provided as is, without warranty" is in the MIT text for a reason.
+
+## Issue forms and a pull request template
+
+[Line 7, station 5](/learn-git/lessons/issues-and-projects/) built a full bug-report form. As a maintainer you want forms that do *triage for you*: every new issue gets the label `triage`, reporters are asked for exactly what you'd otherwise have to ask for, and questions and security reports are sent elsewhere before they become issues at all. Mitu adds four files.
+
+A short bug form, `.github/ISSUE_TEMPLATE/bug_report.yml`. It asks for the one thing that saves the most time: the smallest code that shows the problem.
+
+```yaml
+name: Bug report
+description: timetable-kit gives a wrong result or an error.
+labels: ["bug", "triage"]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      placeholder: "1.3.0"
+    validations:
+      required: true
+  - type: textarea
+    id: code
+    attributes:
+      label: The smallest code that shows the problem
+      render: js
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What did you expect, and what happened instead?
+    validations:
+      required: true
+```
+
+A feature form, `.github/ISSUE_TEMPLATE/feature_idea.yml`, that sets expectations before anyone writes code, asks about the *problem* rather than only the solution, and finds out who's willing to help:
+
+```yaml
+name: Feature idea
+description: Suggest something timetable-kit could do.
+title: "[Idea]: "
+labels: ["enhancement", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        timetable-kit is kept small on purpose. Ideas that take a few lines
+        and help most users are the likeliest to be accepted.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would it solve?
+      description: Describe what you're trying to do, not only the solution you have in mind.
+    validations:
+      required: true
+  - type: textarea
+    id: api
+    attributes:
+      label: What could it look like in code?
+      placeholder: 'days({ locale: "bn" })'
+      render: js
+  - type: dropdown
+    id: help
+    attributes:
+      label: Would you like to make the change yourself?
+      options:
+        - Yes, and I know how
+        - Yes, with some guidance
+        - No, I'm only suggesting it
+    validations:
+      required: true
+```
+
+The chooser's settings, `.github/ISSUE_TEMPLATE/config.yml`, turn off blank issues and send two kinds of message elsewhere:
+
+```yaml
+blank_issues_enabled: false
+contact_links:
+  - name: Ask a question
+    url: https://github.com/mitu/timetable-kit/discussions/categories/q-a
+    about: Questions like "how do I...?" get faster answers in Discussions.
+  - name: Report a security problem
+    url: https://github.com/mitu/timetable-kit/security/advisories/new
+    about: Please report security problems privately, never in an issue.
+```
+
+And a **pull request template**, `.github/pull_request_template.md`. When someone opens a pull request, GitHub fills the description box with it. Use it for the questions every pull request should answer and for a short checklist of your rules; the `<!-- -->` comment is a hint that doesn't show once the pull request is posted:
+
+```markdown
+## What this changes
+
+<!-- One or two sentences. Link the issue it fixes, e.g. "Closes #12". -->
+
+## Why
+
+## How I tested it
+
+- [ ] `./check.sh` passes
+- [ ] I updated the README if the way people use the library changed
+
+## Checklist
+
+- [ ] My commits are signed off (`git commit -s`), as CONTRIBUTING.md asks
+- [ ] This pull request does one thing
+- [ ] "Allow edits by maintainers" is ticked, so a maintainer can make small fixes
+```
+
+A pull request template can also live in the top folder or `docs/`. For several kinds of pull request, put files in `.github/PULL_REQUEST_TEMPLATE/`; contributors then pick one by adding `?template=NAME.md` to the address of the compare page, so link to those addresses from `CONTRIBUTING.md`. Keep templates short: a twenty-item checklist gets ticked without being read.
+
+Mitu saves the four files and sends them through a pull request, signed off like everyone else's commits:
+
+```console run before=s5-templates
+$ find .github -type f | sort
+.github/ISSUE_TEMPLATE/bug_report.yml
+.github/ISSUE_TEMPLATE/config.yml
+.github/ISSUE_TEMPLATE/feature_idea.yml
+.github/pull_request_template.md
+$ git switch -c templates
+Switched to a new branch 'templates'
+$ git add .github
+$ git commit -s -m "Add issue forms and a pull request template"
+[templates 9fe4657] Add issue forms and a pull request template
+ 4 files changed, 81 insertions(+)
+ create mode 100644 .github/ISSUE_TEMPLATE/bug_report.yml
+ create mode 100644 .github/ISSUE_TEMPLATE/config.yml
+ create mode 100644 .github/ISSUE_TEMPLATE/feature_idea.yml
+ create mode 100644 .github/pull_request_template.md
+$ git log -1 --format=%B
+Add issue forms and a pull request template
+
+Signed-off-by: Mitu Akter <mitu@example.com>
+$ git push -u origin templates
+To https://github.com/mitu/timetable-kit.git
+ * [new branch]      templates -> templates
+branch 'templates' set up to track 'origin/templates'.
+```
+
+Templates and forms only work from the **default branch**, so they start helping once Sam merges this pull request (number 12).
+
+## Labels and triage
+
+**Triage** (a word from hospitals: sorting patients by urgency) is the habit of looking at every new issue and pull request soon after it arrives and deciding what happens to it. It isn't fixing; it's sorting. A project that triages weekly feels alive even if fixes are slow. A project where issues sit unanswered for months feels abandoned, however good the code.
+
+### A label scheme for maintainers
+
+The default labels are a start. Maintainers add labels for *state*, which say what the issue is waiting for:
+
+| Label | Means | Who acts next |
+| --- | --- | --- |
+| `triage` | New; nobody has looked yet (added by the forms) | A maintainer |
+| `needs: more info` | We asked the reporter a question | The reporter |
+| `needs: reproduction` | We couldn't make it happen; we need steps that do | The reporter |
+| `good first issue` | Small, well described, a fine first contribution | Anyone new |
+| `help wanted` | We'd welcome a pull request, but won't do it soon ourselves | Anyone |
+| `blocked` | Waits on something outside the project | Nobody, for now |
+
+Create labels on the **Labels** page, or from the terminal with the GitHub CLI ([line 8, station 6](/learn-git/lessons/github-cli/)), which is handy for copying a scheme between repositories:
+
+```console
+$ gh label create "needs: more info" --color FBCA04 --description "Waiting for the reporter to answer"
+$ gh label create "triage" --color D4C5F9 --description "New, not looked at yet"
+$ gh label clone mitu/timetable-kit --repo mitu/another-project
+$ gh issue edit 21 --remove-label triage --add-label "needs: more info"
+```
+
+### The triage routine
+
+Once a week, filter the issue list with `is:open label:triage` and give each one a track from the picture above:
+
+- **Can you reproduce it?** Try the reporter's code. If you can't, or something is missing, ask one clear question and label it `needs: more info`.
+- **Is it a question?** Answer it, or use **Convert to discussion** in the issue's sidebar so the answer is findable later.
+- **Is it already reported?** Comment `Duplicate of #8` (GitHub marks it as a duplicate and links the two) and close it.
+- **Does it fit the project?** If not, say so now, kindly (below), and close it as **not planned**.
+- **Otherwise accept it.** Swap `triage` for `bug` or `enhancement`, add `good first issue` or `help wanted` if it suits, and a milestone if it belongs in the next release.
+
+You don't have to do this alone. The repository role **Triage** (Settings &gt; Collaborators and teams) lets a trusted helper label, assign, close and reopen issues and pull requests without being able to push code. It's a good first step for a regular contributor on the way to becoming a maintainer.
+
+**Saved replies** save typing. Under your personal **Settings &gt; Saved replies**, store answers you write again and again ("Thanks! Could you add the smallest code that shows this?"); then in any comment box, the saved replies button (or <kbd>Ctrl</kbd> + <kbd>.</kbd>) inserts one. Edit it a little each time, so it doesn't read like a machine.
+
+A workflow can close issues where the reporter never answered. Many projects run a "stale bot" on *everything* older than 60 days, which mostly annoys people whose real bugs get closed unfixed. A kinder use is to apply it only to issues that are waiting on the reporter:
+
+```yaml workflow
+name: Close unanswered questions
+
+on:
+  schedule:
+    - cron: "0 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  issues: write
+  pull-requests: write
+
+jobs:
+  stale:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/stale@v9
+        with:
+          only-labels: "needs: more info"
+          days-before-stale: 21
+          days-before-close: 14
+          days-before-pr-stale: -1
+          days-before-pr-close: -1
+          stale-issue-label: "stale"
+          stale-issue-message: >
+            We still need the information asked for above to work on this.
+            If we don't hear back in two weeks, this issue will be closed;
+            you can reopen it any time with the details.
+          close-issue-message: >
+            Closing this for now, as we couldn't reproduce it without more
+            information. Thank you for reporting it, and do reopen it with the
+            details if it still happens.
+          close-issue-reason: not_planned
+```
+
+`only-labels` limits it to issues labelled `needs: more info`. After 21 quiet days it adds the `stale` label and posts the first message; 14 days later it closes the issue as not planned. Any new comment removes `stale` and starts the clock again. `-1` switches it off for pull requests.
+
+### Triaging a pull request from a stranger
+
+A newcomer, Lena, has opened pull request #13 from her fork: Bangla day names. You can't fetch her fork's branch by name without adding her fork as a remote, but you don't need to: GitHub keeps every pull request in the base repository under a special ref, `refs/pull/NUMBER/head`. Mitu updates `main` (Sam has merged the templates) and fetches the pull request into a local branch:
+
+```console run before=s5-pr
+$ git switch main
+Switched to branch 'main'
+Your branch is up to date with 'origin/main'.
+$ git pull -q
+$ git fetch --prune -q
+$ git branch -d templates
+Deleted branch templates (was 9fe4657).
+$ git fetch origin pull/13/head:pr-13
+From https://github.com/mitu/timetable-kit
+ * [new ref]         refs/pull/13/head -> pr-13
+$ git log --format="%h %an: %s%n%(trailers:key=Signed-off-by)" main..pr-13
+ec51d78 Lena: feat: add Bangla day names with days({ locale: "bn" })
+Signed-off-by: Lena <lena@example.com>
+$ git diff --stat main...pr-13
+ README.md   | 2 ++
+ src/bn.js   | 2 ++
+ src/week.js | 1 +
+ 3 files changed, 5 insertions(+)
+$ git switch pr-13
+Switched to branch 'pr-13'
+$ ./check.sh
+check passed: days() returns 5 days
+$ node -e 'console.log(require("./src/week.js").days({ locale: "bn" }).join(" "))'
+সোমবার মঙ্গলবার বুধবার বৃহস্পতিবার শুক্রবার
+$ git switch main
+Switched to branch 'main'
+Your branch is up to date with 'origin/main'.
+```
+
+One commit, signed off, three small files, the check passes and the feature works. (`gh pr checkout 13` does the fetch and switch in one step.) A first pull request deserves a quick, warm review: thank Lena by name, and if something small is missing, such as a line in the README, either suggest it in the review or, since her pull request has **Allow edits by maintainers** ticked, push a small commit to her branch yourself and say so. Mitu approves it and squash-merges it. GitHub keeps Lena as the author, so she's in the next `git shortlog` too.
+
+## Community health files
+
+GitHub calls the files that tell people how a project works **community health files**. Most you've met already:
+
+| File | What it's for | Station |
+| --- | --- | --- |
+| `README.md` | What it is, how to install and use it | 7·6 |
+| `LICENSE` | What people may do with it | 7·6, and above |
+| `CONTRIBUTING.md` | How to get a change accepted | 7·6 |
+| `CODE_OF_CONDUCT.md` | How people treat each other, and who to tell when they don't | 7·6 |
+| `SECURITY.md` | How to report a vulnerability privately | 9·3 |
+| Issue forms, pull request templates | What to tell you when reporting or contributing | above |
+| `SUPPORT.md` | Where to get help, and what help to expect | below |
+| `.github/FUNDING.yml` | Shows a **Sponsor** button with ways to support the project | below |
+| `GOVERNANCE.md` | Who decides what, and how someone becomes a maintainer | for bigger projects |
+
+They can sit in the top folder, `docs/` or `.github/`, and GitHub links them where people need them: `CONTRIBUTING.md` when someone opens a pull request, `SUPPORT.md` when someone opens an issue, `SECURITY.md` on the Security tab. **Insights &gt; Community standards** shows which ones a public repository has. And a public repository named `.github` in your account or organisation can hold defaults for all of them, used by every repository that has none of its own.
+
+`SUPPORT.md` is the most underrated one. It answers the question behind half of all issues ("where do I ask?") and sets expectations about time. Mitu adds it with a `FUNDING.yml` (explained under Sponsors) after Lena's pull request is merged:
+
+```console run before=s5-merge-lena
+$ git pull -q
+$ git branch -D pr-13
+Deleted branch pr-13 (was ec51d78).
+$ git switch -c community
+Switched to a new branch 'community'
+$ cat > SUPPORT.md <<'EOF'
+# Getting help with timetable-kit
+
+- **How do I...?** Ask in Discussions, in the Q&A category. Search first: your
+  question may already have an answer.
+- **Found a bug?** Open an issue with the bug report form, with the smallest code
+  that shows it.
+- **A security problem?** Report it privately, as SECURITY.md explains.
+
+timetable-kit is looked after by two volunteers in their spare time. We read new
+issues and discussions once a week, usually on Saturdays. There is no paid support.
+EOF
+$ cat > .github/FUNDING.yml <<'EOF'
+github: [mitu]
+open_collective: timetable-kit
+EOF
+$ git add SUPPORT.md .github/FUNDING.yml
+$ git commit -s -m "Add a support guide and a Sponsor button"
+[community b454f62] Add a support guide and a Sponsor button
+ 2 files changed, 12 insertions(+)
+ create mode 100644 .github/FUNDING.yml
+ create mode 100644 SUPPORT.md
+$ git push -u origin community
+To https://github.com/mitu/timetable-kit.git
+ * [new branch]      community -> community
+branch 'community' set up to track 'origin/community'.
+```
+
+## Discussions
+
+Issues are a to-do list: each one should end with something done or decided. Questions, ideas that aren't ready, show-and-tell and announcements don't fit that shape, and they clutter the list. **Discussions** is a forum inside the repository for them. Turn it on in **Settings &gt; General &gt; Features &gt; Discussions**.
+
+- **Categories** organise it. New repositories start with Announcements, General, Ideas, Polls, Q&A and Show and tell. Each has a format: an *announcement* category only lets maintainers start threads, *question and answer* lets someone mark a reply as **the answer** (shown at the top, so the next person finds it), and *poll* asks people to vote.
+- **Move things across.** **Convert to discussion** (in an issue's sidebar) turns a question that arrived as an issue into a discussion. **Create issue from discussion** does the opposite once an idea is agreed and becomes real work.
+- **Pin** the important threads ("Roadmap for 2.0", "Read this before asking") to the top.
+- **Forms** work here too: a YAML file in `.github/DISCUSSION_TEMPLATE/`, named after a category's slug (`ideas.yml`), shapes new posts in that category.
+
+The `config.yml` link above already sends "how do I...?" questions to the Q&A category. The real win is that answers there are found by search, and other users start answering each other. That's the moment a project stops depending on one person.
+
+## Saying no kindly
+
+Most feature requests are reasonable ideas that don't fit *this* project. Every feature you accept is code you'll maintain for years, document, and keep working through every later change. Saying no is part of the job, and a clear, early, kind no is far better for everyone than silence or a vague "maybe one day".
+
+A good no has four parts:
+
+1. **Thanks** for the time they spent.
+2. **The decision**, plainly.
+3. **The reason**, about the project and not the person: scope, maintenance cost, a better place for it.
+4. **A way forward**: a plugin point, another library, a fork, or what *would* be accepted.
+
+For example, to a large pull request that adds calendar syncing:
+
+> Thank you for this, Rafi; it's clearly a lot of careful work. I'm going to close it, though: timetable-kit is meant to stay a small, dependency-free library, and syncing with calendar services would bring in network code and accounts we can't look after. It would make a great separate package that uses timetable-kit, and I'd happily link to it from the README. If you'd like, the part that formats a week as iCalendar text could be a small, separate pull request here.
+
+Then close it as **not planned** (for issues) or close the pull request. Write recurring decisions down ("timetable-kit has no network features", in the README or a `docs/decisions` file), so next time you can link to them instead of arguing again.
+
+When a conversation turns nasty, you have tools, and your code of conduct is what gives you the right to use them:
+
+- **Hide** a comment (its menu, **Hide**, with a reason such as Off-topic or Abuse), or edit out the insult.
+- **Lock conversation** (issue sidebar) with a reason: off-topic, too heated, resolved or spam. Only collaborators can comment while it's locked.
+- **Interaction limits** (**Settings &gt; Moderation options &gt; Interaction limits**) restrict who can comment, open issues and pull requests for a set time, from 24 hours to six months: for example, only people who have contributed before. Useful when a project suddenly gets attention from the wrong crowd.
+- **Block** a user from your account or organisation, and **report** abuse to GitHub.
+
+## Releases and semver promises
+
+[Line 3, station 6](/learn-git/lessons/tags-and-releases/) explained semantic versioning, and [line 8, station 5](/learn-git/lessons/releasing/) automated releases. For a maintainer, a version number is a promise to every user: **PATCH** means "safe, just fixes", **MINOR** means "new things, nothing you use changed", **MAJOR** means "something you use may break; read the notes". Keeping it means knowing what your **public API** is (whatever users can call or rely on: documented functions, options, return values, file formats, and for many projects the supported language versions) and treating any change to it seriously.
+
+Meanwhile, Sam (now a co-maintainer) has merged Mitu's community files, a fix for the "Sundy" bug, and a change to what `days()` returns. Mitu looks at what's waiting to be released:
+
+```console run before=s5-v2
+$ git switch main
+Switched to branch 'main'
+Your branch is up to date with 'origin/main'.
+$ git pull -q
+$ git fetch --prune -q
+$ git branch -d community
+Deleted branch community (was b454f62).
+$ git log --oneline --first-parent v1.3.0..main
+368eace (HEAD -> main, origin/main, origin/HEAD) chore: release 2.0.0
+f0d3117 feat!: days() returns objects with a name and a short name (#16)
+860fa30 fix: spell Sunday correctly (#15)
+9fa6478 Merge pull request #14 from mitu/community
+cf31932 feat: add Bangla day names with days({ locale: "bn" }) (#13)
+5ce42b6 Merge pull request #12 from mitu/templates
+$ git log -1 --format=%B --grep="BREAKING CHANGE" main
+feat!: days() returns objects with a name and a short name (#16)
+
+BREAKING CHANGE: days() now returns objects like { name: "Monday", short: "Mon" }. For the old list of names, use days().map((d) => d.name).
+
+Signed-off-by: Sam <sam@example.com>
+```
+
+`--first-parent` shows only the commits that landed on `main` itself (each merged pull request once, not the commits inside it). A `feat` and a `fix` would make 1.4.0, but `feat!` and the `BREAKING CHANGE:` footer (Conventional Commits, line 1, station 8) mean code that does `days().join(", ")` stops working. So this is **2.0.0**, and the release notes must say, at the top, what breaks and exactly how to update.
+
+Before breaking anything, good maintainers ask three questions:
+
+- **Is the break worth it?** Every major version costs every user time. Group breaking changes into a few major releases rather than one each month.
+- **Can we deprecate first?** Release a MINOR version that still accepts the old way but prints a warning (`console.warn("days() will return objects in 2.0; use dayNames() for names")`) and documents the new way. People then upgrade at their own pace, and the next MAJOR removes the old way.
+- **What happens to users who can't upgrade yet?** That's the support policy.
+
+Mitu tags 2.0.0, then keeps the promise the README makes ("1.x gets bug fixes for six months after 2.0"): a `v1.x` branch from the last 1.x release, with the Sunday fix copied over by cherry-pick ([line 2, station 8](/learn-git/lessons/cherry-pick/)) and released as 1.3.1:
+
+```console run
+$ git tag -a v2.0.0 -m "Version 2.0.0"
+$ git push origin v2.0.0
+To https://github.com/mitu/timetable-kit.git
+ * [new tag]         v2.0.0 -> v2.0.0
+$ git switch -c v1.x v1.3.0
+Switched to a new branch 'v1.x'
+$ git cherry-pick -x $(git log -1 --format=%h --grep="^fix: spell Sunday" main)
+Auto-merging src/week.js
+[v1.x 437aa86] fix: spell Sunday correctly (#15)
+ Author: Sam <sam@example.com>
+ Date: Thu Jan 1 10:00:00 2026 +0600
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+$ sed -i 's/"version": "1.3.0"/"version": "1.3.1"/' package.json
+$ git commit -s -am "chore: release 1.3.1"
+[v1.x 79e0278] chore: release 1.3.1
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+$ git tag -a v1.3.1 -m "Version 1.3.1"
+$ git push -u origin v1.x
+To https://github.com/mitu/timetable-kit.git
+ * [new branch]      v1.x -> v1.x
+branch 'v1.x' set up to track 'origin/v1.x'.
+$ git push origin v1.3.1
+To https://github.com/mitu/timetable-kit.git
+ * [new tag]         v1.3.1 -> v1.3.1
+$ git log --oneline --graph --first-parent main v1.x -9
+* 79e0278 (HEAD -> v1.x, tag: v1.3.1, origin/v1.x) chore: release 1.3.1
+* 437aa86 fix: spell Sunday correctly (#15)
+| * 368eace (tag: v2.0.0, origin/main, origin/HEAD, main) chore: release 2.0.0
+| * f0d3117 feat!: days() returns objects with a name and a short name (#16)
+| * 860fa30 fix: spell Sunday correctly (#15)
+| * 9fa6478 Merge pull request #14 from mitu/community
+| * cf31932 feat: add Bangla day names with days({ locale: "bn" }) (#13)
+| * 5ce42b6 Merge pull request #12 from mitu/templates
+|/
+* 90fe5a2 (tag: v1.3.0) Release 1.3.0
+```
+
+`$(git log -1 --format=%h --grep=...)` finds the fix's id by its message so you don't copy it by hand; `-x` adds "(cherry picked from commit ...)" to the message, recording where it came from. Now users of 1.x get the fix without the breaking change, and users of 2.x already have it.
+
+Write your promises down, in the README or `SECURITY.md`: which versions are supported and for how long, which language versions you test on, and roughly how often you release. Some other promises worth making, and keeping:
+
+- **0.x means anything may change.** Below 1.0.0, semver lets any release break things. Go to 1.0.0 once people rely on the project; staying at 0.x forever just hides breaking changes.
+- **Never change a published release.** If 2.0.0 is broken, publish 2.0.1. Moving a tag or replacing a package version breaks people's lock files and trust.
+- **Pre-releases for big changes.** `2.0.0-beta.1` lets brave users test a major version before you commit to it.
+
+## Sponsors and money
+
+Most open source is unpaid, and that's fine. But money can buy a maintainer time, and there are honest ways to ask for it:
+
+- **GitHub Sponsors** lets people and companies pay you monthly or once, through GitHub. You apply in your account settings with a profile saying what the money is for; GitHub takes no fee on sponsorships from personal accounts. It's available in many, not all, countries (GitHub's documentation lists them).
+- **Open Collective** and similar fiscal hosts hold money for a project rather than a person, with public accounts of income and spending: useful when several maintainers share it.
+- **Other routes**: Ko-fi, Liberapay, Patreon; companies that pay maintainers through subscriptions (Tidelift); grants from foundations and public funds for open source infrastructure; paid support or consulting.
+
+The `.github/FUNDING.yml` Mitu committed above makes a **Sponsor** button appear at the top of the repository, listing the ways to support it. Its keys name platforms: `github` (up to four GitHub Sponsors usernames), `open_collective`, `ko_fi`, `liberapay`, `patreon`, `tidelift` and several more, plus `custom` for up to four other links. It only shows once the file is on the default branch and **Sponsorships** is ticked in **Settings &gt; General &gt; Features**.
+
+<Callout kind="note" title="Money changes expectations">
+A sponsor paying a few dollars a month is thanking you, not hiring you. Say so on your Sponsors profile (what the money supports, and that it doesn't buy priority), so nobody feels owed. If a company wants guaranteed fixes, that's a support contract: a separate, written agreement.
+</Callout>
+
+## Burnout, and how to keep going
+
+Maintainer burnout is common and well documented: the work never ends, it arrives at all hours, users can be demanding or rude, and it's easy to feel that every unanswered issue is a personal failure. Projects die not because the code is bad but because the one person holding them up is exhausted. Look after the person, and the project follows.
+
+- **Set office hours, and say them.** "We read issues on Saturdays" in `SUPPORT.md` turns a stream of interruptions into a weekly task. Nobody is owed an answer within hours.
+- **Turn the noise down.** Watch the repository with **Custom** settings, or **Participating and @mentions** only, and read the rest at triage time. Set your GitHub status to **Busy** when you're away.
+- **Share the keys.** One maintainer is a single point of failure (the "bus factor" is how many people would have to disappear before a project stalls). Notice regular contributors, give them the **Triage** role, then **Write** or **Maintain**, and add them to `CODEOWNERS` ([line 7, station 3](/learn-git/lessons/code-review/)). Sam becoming a co-maintainer is the best thing that happened to timetable-kit.
+- **Automate the boring parts.** Forms, labels, CI, Dependabot, the stale workflow and release automation each remove a chore.
+- **Keep scope small.** The easiest feature to maintain is the one you said no to.
+- **Step back properly when it's time.** Say so in the README ("looking for a new maintainer"), hand the repository over with **Transfer ownership**, or **archive** it (**Settings &gt; General &gt; Danger Zone &gt; Archive this repository**), which makes it read-only, with a banner, but keeps it available for everyone who uses it. Ending a project clearly is a kindness, not a failure.
+
+## Try it
+
+The pretend GitHub has `you/timetable-kit` with a pull request from a newcomer on the branch `lena/bangla-days`. Fetch it, look at it, try adding a commit to it, merge it the way GitHub would, then tag a release. `github commit BRANCH "message" file=text` plays more contributors.
+
+<Lab title="timetable-kit with a newcomer's pull request"
+  setup={['github create timetable-kit --readme', 'git clone https://github.com/you/timetable-kit.git', 'cd timetable-kit', 'printf "days: Monday Tuesday Wednesday Thursday Friday\\nweekend: Saturday Sundy\\n" > week.txt', 'git add week.txt', 'git commit -m "Start timetable-kit"', 'git tag -a v1.3.0 -m "Version 1.3.0"', 'git push --follow-tags', 'github commit lena/bangla-days "feat: add Bangla day names" bn.txt="সোমবার মঙ্গলবার বুধবার বৃহস্পতিবার শুক্রবার"']}
+  intro="You're in ~/timetable-kit. Try: git fetch, git log --oneline main..origin/lena/bangla-days, git diff main...origin/lena/bangla-days, git switch lena/bangla-days, github merge lena/bangla-days --squash --delete, git switch main, git pull, git tag -a v1.4.0 -m 'Version 1.4.0', git push --follow-tags" />
+
+## Challenges
+
+<Lab id="s5-1" title="Finish a newcomer's pull request"
+  ask="Lena's pull request on the branch <code>lena/bangla-days</code> adds <code>bn.txt</code> but forgot the README. She ticked <b>Allow edits by maintainers</b>, so: fetch, switch to her branch, add the line <code>Bangla day names are in bn.txt.</code> to the end of <code>README.md</code>, commit it with the message <b>docs: mention the Bangla day names</b>, and push it to her branch. Then squash-merge the pull request on GitHub, deleting the branch (<code>github merge BRANCH --squash --delete</code>), and bring your <code>main</code> up to date."
+  setup={['github create timetable-kit --readme', 'git clone https://github.com/you/timetable-kit.git', 'cd timetable-kit', 'echo "days: Monday Tuesday Wednesday Thursday Friday" > week.txt', 'git add week.txt', 'git commit -m "Start timetable-kit"', 'git push', 'github commit lena/bangla-days "feat: add Bangla day names" bn.txt="সোমবার মঙ্গলবার বুধবার বৃহস্পতিবার শুক্রবার"']}
+  goal={[
+    ['GitHub\'s main has bn.txt and the README line', 'g.ghFile("bn.txt", "main") !== null && g.ghFile("README.md", "main") !== null && g.ghFile("README.md", "main").split("\\n").pop() === "Bangla day names are in bn.txt."'],
+    ['It was squash-merged into one commit', 'g.ghMerges("main") === 0 && g.ghCount("main") === 3'],
+    ['Lena\'s branch is gone from GitHub', '!g.ghHas("lena/bangla-days")'],
+    ['Your main matches GitHub\'s', 'g.pushed("main") && g.head() === "main"'],
+  ]}
+  hint="git fetch, git switch lena/bangla-days, echo 'Bangla day names are in bn.txt.' >> README.md, git commit -am '...', git push. Then github merge lena/bangla-days --squash --delete, git switch main, git pull."
+  solution={['git fetch', 'git switch lena/bangla-days', 'echo "Bangla day names are in bn.txt." >> README.md', 'git commit -am "docs: mention the Bangla day names"', 'git push', 'github merge lena/bangla-days --squash --delete', 'git switch main', 'git pull']} />
+
+<Lab id="s5-2" title="Add a pull request template and a support guide"
+  ask="On a new branch <b>community-files</b>, add two files: <code>.github/pull_request_template.md</code> with the two lines <code>## What this changes</code> and <code>## How I tested it</code>, and <code>SUPPORT.md</code> containing exactly <code>Questions go to Discussions. We reply on Saturdays.</code> Commit both in one commit with the message <b>Add a pull request template and a support guide</b>, and push the branch with an upstream. Leave <code>main</code> alone."
+  setup={['github create timetable-kit --readme', 'git clone https://github.com/you/timetable-kit.git', 'cd timetable-kit']}
+  goal={[
+    ['The template has both headings', 'g.file(".github/pull_request_template.md", "community-files") === "## What this changes\\n## How I tested it"'],
+    ['SUPPORT.md says where questions go', 'g.file("SUPPORT.md", "community-files") === "Questions go to Discussions. We reply on Saturdays."'],
+    ['One commit with the right message', 'g.only("community-files", "main") === 1 && g.msg("community-files") === "Add a pull request template and a support guide"'],
+    ['Pushed with an upstream', 'g.pushed("community-files") && g.upstream("community-files") === "origin/community-files"'],
+    ['main is unchanged', 'g.count("main") === 1'],
+  ]}
+  hint="git switch -c community-files. echo '## What this changes' > .github/pull_request_template.md, then echo '## How I tested it' >> the same file. Make SUPPORT.md with echo, git add both by name, commit, git push -u origin community-files."
+  solution={['git switch -c community-files', 'mkdir .github', 'echo "## What this changes" > .github/pull_request_template.md', 'echo "## How I tested it" >> .github/pull_request_template.md', 'echo "Questions go to Discussions. We reply on Saturdays." > SUPPORT.md', 'git add .github/pull_request_template.md SUPPORT.md', 'git commit -m "Add a pull request template and a support guide"', 'git push -u origin community-files']} />
+
+<Lab id="s5-3" title="Keep the 1.x promise"
+  ask="Version <b>v2.0.0</b> is out, but you promised 1.x users bug fixes. Make a branch <b>v1.x</b> starting at the tag <b>v1.3.0</b>, copy the commit <b>fix: spell Sunday correctly</b> from <code>main</code> onto it with <code>git cherry-pick -x</code>, put an annotated tag <b>v1.3.1</b> on the result, and push the branch (with an upstream) and the tag. Don't bring the breaking change along."
+  setup={['github create timetable-kit --readme', 'git clone https://github.com/you/timetable-kit.git', 'cd timetable-kit', 'printf "days: Monday Tuesday Wednesday Thursday Friday\\nweekend: Saturday Sundy\\n" > week.txt', 'git add week.txt', 'git commit -m "feat: add the weekend"', 'git tag -a v1.3.0 -m "Version 1.3.0"', 'sed -i "s/Sundy/Sunday/" week.txt', 'git commit -am "fix: spell Sunday correctly"', 'sed -i "s/days: /days (objects): /" week.txt', 'git commit -am "feat!: days() returns objects"', 'git tag -a v2.0.0 -m "Version 2.0.0"', 'git push --follow-tags']}
+  goal={[
+    ['v1.x is v1.3.0 plus one commit', 'g.ancestor("v1.3.0", "v1.x") && g.only("v1.x", "v1.3.0") === 1'],
+    ['That commit is the Sunday fix, cherry-picked with -x', 'g.has("v1.x") && g.msg("v1.x").indexOf("fix: spell Sunday correctly") === 0 && g.msg("v1.x").indexOf("cherry picked from commit") >= 0'],
+    ['v1.x has the fix but not the breaking change', 'g.file("week.txt", "v1.x") === "days: Monday Tuesday Wednesday Thursday Friday\\nweekend: Saturday Sunday"'],
+    ['v1.3.1 is an annotated tag on v1.x', 'g.tag("v1.3.1") === g.id("v1.x") && g.tagMsg("v1.3.1") !== null'],
+    ['GitHub has the branch (tracked) and the tag', 'g.pushed("v1.x") && g.upstream("v1.x") === "origin/v1.x" && g.ghTag("v1.3.1") === g.id("v1.x")'],
+  ]}
+  hint="git switch -c v1.x v1.3.0, then git log --oneline main to find the fix's id, and git cherry-pick -x ID (main~1 also names it). Tag with git tag -a v1.3.1 -m '...', then git push -u origin v1.x and git push origin v1.3.1."
+  solution={['git switch -c v1.x v1.3.0', 'git cherry-pick -x main~1', 'git tag -a v1.3.1 -m "Version 1.3.1"', 'git push -u origin v1.x', 'git push origin v1.3.1']} />
+
+### Challenge 4: say no kindly (written)
+
+Three messages arrive in one week. Write a reply to each, of two to five sentences, that a maintainer could post as it is.
+
+1. An issue: "Add Google Calendar sync!!! This library is useless without it."
+2. A pull request from a first-time contributor that reformats every file with a different code style and also fixes one real typo.
+3. A comment on a two-year-old issue: "Any update? This is urgent for my company."
+
+<details>
+<summary>Solution</summary>
+
+Sample replies (yours can differ; check each has thanks, a clear decision, a reason and a way forward):
+
+1. "Thanks for the suggestion. Calendar sync is out of scope for timetable-kit: it's a small library with no network code, and we can't look after accounts and online services (see 'What timetable-kit won't do' in the README). A separate package built on timetable-kit would be a great home for it, and we'd link to it. Closing as not planned." Then close it as **not planned**. Don't answer the tone; answer the request.
+2. "Thank you for your first pull request, and well spotted on the typo! We can't take the formatting changes: they touch every file, which makes everyone else's open work conflict, and we follow the style in CONTRIBUTING.md. Could you open a new pull request with just the typo fix? I'll merge it straight away." (Or, if they ticked Allow edits by maintainers, keep only the typo commit yourself and say so.)
+3. "Thanks for the nudge. Nobody is working on this at the moment; it's labelled help wanted, and a pull request would be very welcome (I'm happy to review one). If it's urgent for a company, sponsoring the work or contributing a developer's time is the quickest route." Then leave it open. Don't promise a date you can't keep.
+</details>
+
+## When things go wrong
+
+- **Nobody uses the issue forms.** They only work from the default branch, at `.github/ISSUE_TEMPLATE/`, and a YAML mistake hides a form. Open the file on GitHub: it shows a preview of the form, or the error.
+- **The Sponsor button doesn't appear.** `FUNDING.yml` must be in `.github/` (or the top folder or `docs/`) on the default branch, with valid keys, and **Sponsorships** ticked in Settings &gt; General &gt; Features.
+- **A contributor's commits aren't signed off.** Ask kindly and show how: `git commit --amend -s --no-edit` for the last commit, or `git rebase --signoff main` for every commit on the branch, then `git push --force-with-lease` to their own branch.
+- **You released a breaking change in a minor version by mistake.** Release a patch that restores the old behaviour straight away, then put the change in the next major. Don't argue that "nobody should have relied on that".
+- **The issue count keeps climbing.** That's normal for a used project; it isn't a debt to pay off. Triage new ones weekly, label well, close what you'll never do (kindly), and let `help wanted` issues wait for helpers.
+- **You dread opening GitHub.** That's the signal to act: turn notifications down, set a status, ask for a co-maintainer, or announce a break. Projects survive maintainers taking holidays.
+
+## Quiz
+
+<Quiz q={[
+  {q: 'Rafi contributed code to your MIT-licensed project with a DCO sign-off. You now want to change the licence. What do you need?', o: ['Nothing: the project owner can relicense at will', 'Permission from every contributor whose code you keep, such as Rafi, or to rewrite their code', 'Only GitHub\'s permission', 'A new tag'], a: 1, w: 'Contributors keep the copyright on their lines and licensed them under MIT. Without a CLA giving the project more rights, relicensing needs each contributor\'s agreement. git shortlog -sne lists who they are.'},
+  {q: 'What does a pull request template do?', o: ['Runs the tests', 'Blocks pull requests that are not signed off', 'Fills in the description box of every new pull request, for example with questions and a checklist', 'Chooses reviewers automatically'], a: 2, w: 'It is just starting text in the description. Tests are CI, sign-off checks are an app, and automatic reviewers come from CODEOWNERS.'},
+  {q: 'Which use of a stale workflow is kindest?', o: ['Closing every issue older than 60 days', 'Closing only issues that wait for the reporter, such as those labelled needs: more info, after a warning', 'Closing pull requests from first-time contributors', 'Locking all closed issues at once'], a: 1, w: 'Closing real bugs because nobody fixed them yet annoys people and loses information. Limiting it to issues waiting on the reporter, with a warning first, is fair to everyone.'},
+  {q: 'Your library is at 1.3.0. The next release fixes a bug and changes what a public function returns. Which version is it?', o: ['1.3.1', '1.4.0', '1.3.0 again, replacing the old one', '2.0.0'], a: 3, w: 'Any change that can break users\' code needs a new MAJOR version, whatever else it contains. And a published version is never replaced.'},
+  {q: 'Which of these is the best answer to a feature request that does not fit the project?', o: ['Thank them, say no plainly, explain why in terms of the project, suggest another way, and close it as not planned', 'Leave it open with no reply so they are not upset', 'Say maybe one day', 'Accept it to be nice, and maintain it forever'], a: 0, w: 'A clear, kind, early no respects their time and yours. Silence and vague maybes waste both, and accepting everything is how projects become impossible to maintain.'},
+]} />
+
+## Exercises
+
+<details>
+<summary>1. Who has contributed?</summary>
+
+You're writing release notes and want to thank everyone who contributed since 1.3.0, and to check which commits since then have no `Signed-off-by` line. Which commands help?
+
+Answer:
+
+```console
+$ git shortlog -sn v1.3.0..main
+$ git log --format="%h %an %(trailers:key=Signed-off-by,valueonly)" v1.3.0..main
+```
+
+`git shortlog -sn` with a range counts commits per author in that range (`-e` adds emails). The second command prints each commit with its sign-off name after the author; a line with only an id and a name and nothing after it has no sign-off. (`valueonly` prints just the name and email, not the `Signed-off-by:` key.) Thank people by their GitHub username in the release notes: GitHub's generated notes do this for you, with a "New contributors" section.
+</details>
+
+<details>
+<summary>2. Design your labels</summary>
+
+Write a set of at most ten labels for a small game project with two maintainers, grouped by kind, area and state, and say what each is for.
+
+Answer (one good set):
+
+- **Kind:** `bug` (something doesn't work), `enhancement` (new or better feature), `docs` (documentation only).
+- **Area:** `area: levels`, `area: sound`, `area: controls`.
+- **State:** `triage` (new, unread, added by the forms), `needs: more info` (waiting for the reporter; the stale workflow watches it), `good first issue` (small and clearly described), `help wanted` (we'd welcome a pull request).
+
+Fewer is better: a label nobody uses is noise. Give each group one colour, so the list reads at a glance, and describe each label on the Labels page so new triagers use them the same way.
+</details>
+
+<details>
+<summary>3. Write a support policy</summary>
+
+Write the "Supported versions" part of a README for timetable-kit after 2.0.0, as Mitu promised.
+
+Answer:
+
+```markdown
+## Supported versions
+
+| Version | Status |
+| --- | --- |
+| 2.x | Active: new features and all fixes |
+| 1.x | Bug and security fixes only, until 30 June 2026 |
+| 0.x | Not supported |
+
+We test on the Node.js versions that are currently maintained.
+Upgrading from 1.x? See the 2.0.0 release notes: days() now returns objects.
+```
+
+A date is better than "for a while": users can plan, and you know when you're allowed to stop. Put the same table in `SECURITY.md`.
+</details>
+
+## Build: a small project set up so strangers can contribute
+
+Use a small public repository of your own: a library, a tool, a game or a set of notes that someone else might want to use.
+
+1. **Licence:** add a `LICENSE` if it lacks one, put the SPDX identifier in your package metadata and at the top of your main source files. Run `git shortlog -sne HEAD` and note who has contributed so far.
+2. **Forms and templates:** on a branch, add a bug report form and a feature form that both add the `triage` label, a `config.yml` that turns off blank issues and links to Discussions and to private security reporting, and a short `.github/pull_request_template.md`. Commit with `git commit -s`, open a pull request, merge it, then press **New issue** to check the chooser.
+3. **Labels:** set up a small scheme with `needs: more info`, `triage`, `good first issue` and `help wanted` (on the Labels page or with `gh label create`). Write two or three `good first issue` issues with clear descriptions.
+4. **Community files:** add `CONTRIBUTING.md` (asking for signed-off commits), `CODE_OF_CONDUCT.md` with a real contact, `SECURITY.md`, `SUPPORT.md` with your office hours, and, if you'd like, `.github/FUNDING.yml`. Check **Insights &gt; Community standards** shows every item ticked.
+5. **Discussions:** turn them on, keep the Q&A category, and pin a welcome post that explains where things go.
+6. **Triage helper:** add the stale workflow from this lesson, limited to `needs: more info`. Store two saved replies: "please add the smallest code that shows the problem" and a kind "not planned".
+7. **Rehearse a contribution:** ask a friend to fork your repository, pick a `good first issue` and open a pull request. Fetch it with `git fetch origin pull/N/head:pr-N`, review it, and merge it with thanks. Tag a release that names them in its notes.
+
+| Command or file | What it does |
+| --- | --- |
+| `git commit -s` | Add a `Signed-off-by` line (DCO) to the commit |
+| `git shortlog -sne HEAD` | List every contributor with their number of commits and email |
+| `git log --format="%(trailers:key=Signed-off-by)"` | Show the sign-off lines of commits |
+| `git fetch origin pull/N/head:pr-N` | Fetch pull request N into a local branch `pr-N` (or `gh pr checkout N`) |
+| `git log --oneline --first-parent v1.3.0..main` | See what has landed on main since a release |
+| `git cherry-pick -x COMMIT` | Copy a fix onto a maintenance branch, noting where it came from |
+| `gh label create NAME --color HEX` | Make a label from the terminal |
+| `.github/ISSUE_TEMPLATE/*.yml`, `config.yml` | Issue forms, and the chooser's links |
+| `.github/pull_request_template.md` | Starting text for every pull request |
+| `SUPPORT.md`, `.github/FUNDING.yml` | Where to get help; the Sponsor button |

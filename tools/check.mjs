@@ -37,8 +37,9 @@ for (const slug of slugs) {
     if (before.every((x) => x === true)) bad(slug, `challenge ${id}: goals are already met before the learner does anything`);
     for (const c of cfg.solution || []) {
       if (c.startsWith('todo: ')) { const o = { lines: [], ok: true, p(s) { this.lines.push(s); }, err(s) { this.ok = false; this.lines.push(s); } }; w.local.saveTodo(c.slice(6).split(' | ').join('\n'), o); if (!o.ok) bad(slug, `challenge ${id}: todo failed: ${o.lines.join(' ')}`); continue; }
-      const o = w.run(c);
-      if (!o.ok && !/^#ok-fail/.test(c)) bad(slug, `challenge ${id}: solution command failed: ${c}\n    ${o.lines.slice(0, 4).join('\n    ')}`);
+      const okFail = /^#ok-fail /.test(c);
+      const o = w.run(c.replace(/^#ok-fail /, ''));
+      if (!o.ok && !okFail) bad(slug, `challenge ${id}: solution command failed: ${c}\n    ${o.lines.slice(0, 4).join('\n    ')}`);
     }
     const after = ev(w);
     after.forEach((x, i) => { if (x !== true) bad(slug, `challenge ${id}: goal not met after the solution: "${cfg.goal[i][0]}" (${cfg.goal[i][1]}) -> ${x}`); });

@@ -1,0 +1,509 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Securing your account and proving who you are"
+line: s
+module: s1
+meta: "about 60 minutes · real Git sessions · 1 playground · 3 challenges · 5-question quiz · 3 exercises"
+lede: "Your GitHub account can change every repository you touch, so it deserves more than a password. Lock down how you sign in with two-factor authentication and passkeys, keep SSH keys and tokens small and short-lived, give servers deploy keys instead of your own, and sign your commits so GitHub can show the world they really came from you."
+---
+import Fig from '../../components/Fig.astro';
+import Lab from '../../components/Lab.astro';
+import Quiz from '../../components/Quiz.astro';
+import Callout from '../../components/Callout.astro';
+
+## The picture
+
+<Fig name="s1-verified" caption="The author of a commit is just text that anyone can type. A signature, made with a private key only you hold, is proof. GitHub shows <b>Verified</b> when the signature is good, the key is a signing key on a GitHub account, and the commit's email is verified on that same account." />
+
+Three ideas carry this lesson:
+
+1. **Your account is the master key.** Whoever signs in as you can push to your repositories, read your private code and delete things. Protect the sign-in itself with a second factor, ideally a passkey or security key that phishing can't steal.
+2. **Every credential should be as small and short-lived as it can be.** An SSH key per computer, protected by a passphrase. A token for one repository, with one permission, that expires. A deploy key for a server, not your own key. Then a leak costs little.
+3. **Anyone can write your name on a commit; only you can sign it.** `user.name` and `user.email` are just settings. A signature made with your key proves the commit is yours and hasn't been changed since.
+
+Line 3, station 1 set up your account, a token and an SSH key. This station makes each of them safer, and adds signing.
+
+## Signing in: two-factor authentication and passkeys
+
+A password alone is a weak lock: people reuse them, and fake sign-in pages collect them. **Two-factor authentication** (2FA) adds a second proof. GitHub requires 2FA for everyone who contributes code; you set it up (station 3·1) under **Settings &gt; Password and authentication**. The methods are not equally strong:
+
+| Method | How it works | Phishing-resistant? |
+| --- | --- | --- |
+| **Passkey** | A key pair kept by your phone, computer or password manager. Your device unlocks it with your fingerprint, face or PIN. Replaces the password **and** the code in one step. | Yes |
+| **Security key** | A small USB or NFC device (FIDO2/WebAuthn) you touch to sign in | Yes |
+| **GitHub Mobile** | The GitHub app on your phone asks you to approve the sign-in | Partly: you still check what you approve |
+| **Authenticator app** (TOTP) | An app shows a six-digit code that changes every 30 seconds | No: a fake site can ask for the code |
+| **SMS** | A code by text message (not offered in every country) | No, and phone numbers can be stolen |
+
+**Phishing-resistant** means a fake site can't use it. A passkey or security key is tied to the real `github.com` address, so on `github-login.example` it simply doesn't work, however convincing the page looks. A code from an app or a text message can be typed into a fake page and passed on in seconds.
+
+A good set-up:
+
+1. Add a **passkey** (**Settings &gt; Password and authentication &gt; Passkeys &gt; Add a passkey**) and sign in with it. Add a second one on another device, so losing a phone doesn't lock you out.
+2. Keep an **authenticator app** as a backup method.
+3. **Download your recovery codes** and keep them offline or in a password manager. They're the way back in if you lose every device. GitHub Support usually can't restore an account whose 2FA is lost.
+
+<Callout kind="gh" title="Sudo mode, sessions and the security log">
+Before risky actions (deleting a repository, adding a key, changing 2FA) GitHub asks you to prove it's you again: that's <b>sudo mode</b>. <b>Settings &gt; Sessions</b> lists where you're signed in, so you can sign a lost laptop out. <b>Settings &gt; Security log</b> records every sign-in, new key, new token and change of settings; read it if anything seems odd.
+</Callout>
+
+## SSH keys, kept safely
+
+Your SSH key (station 3·1) can push to every repository you can. Treat it that way:
+
+- **Protect it with a passphrase.** The agent means you type it once per session. Without a passphrase, anyone who copies the file has your key.
+- **One key per computer.** Then a lost laptop means removing one key, not replacing it everywhere. Name each key on GitHub after its computer.
+- **Never copy the private key** anywhere: not to another computer, not into a chat, not into a repository. Only the `.pub` file leaves your machine.
+- **Prune old keys.** **Settings &gt; SSH and GPG keys** shows when each key was added and last used. Delete any you don't recognise or no longer use.
+- **Don't forward your agent to machines you don't trust** (`ForwardAgent yes` in `~/.ssh/config`): someone with control of that machine could use your key while you're connected.
+
+The private key file should be readable only by you, which `ssh-keygen` arranges. To match a key on your computer with one on GitHub, compare **fingerprints**: a short hash of the public key. GitHub shows each key's fingerprint on the keys page, and `ssh-keygen -l` prints yours. Here's Mitu's key, made with `ssh-keygen -t ed25519 -C "mitu@example.com"` as in station 3·1:
+
+```console run setup=s1-keys
+$ ls ~/.ssh
+id_ed25519
+id_ed25519.pub
+$ stat -c '%a %n' ~/.ssh ~/.ssh/id_ed25519 ~/.ssh/id_ed25519.pub
+700 /home/mitu/.ssh
+600 /home/mitu/.ssh/id_ed25519
+644 /home/mitu/.ssh/id_ed25519.pub
+$ ssh-keygen -l -f ~/.ssh/id_ed25519.pub
+256 SHA256:zJjRB4ydEiUcQDtpYaCFzH9llATHL6aFVgbX+Iz/VUg mitu@example.com (ED25519)
+```
+
+`700` means only Mitu can open the folder, `600` that only Mitu can read the private key, and `644` that anyone may read the public one. If SSH ever complains `UNPROTECTED PRIVATE KEY FILE!`, fix it with `chmod 600 ~/.ssh/id_ed25519`. The fingerprint line gives the key's size (`256` bits), its `SHA256:` fingerprint, the comment and the type.
+
+For the strongest protection, keep the key on a security key, so it can't be copied at all. `ssh-keygen -t ed25519-sk` makes a key that only works while the device is plugged in and touched; GitHub accepts these like any other SSH key.
+
+```console
+$ ssh-keygen -t ed25519-sk -C "mitu@example.com"
+```
+
+If a private key leaks, or a computer that had one is lost, **delete the key on GitHub first** (that makes the copy useless), then make a new one.
+
+## Tokens: fine-grained, small and short-lived
+
+A **personal access token** (station 3·1) is a password for programs. Prefer the **fine-grained** kind (they start with `github_pat_`), and make each one as small as you can:
+
+| Setting | Choose |
+| --- | --- |
+| **Expiration** | The shortest that works. A token for a one-off script: 7 days. Never "no expiration" for a token in daily use. |
+| **Resource owner** | Your account, or one organisation. A token can only reach one owner's repositories. Organisations can require an admin to approve fine-grained tokens, and can limit how long they last. |
+| **Repository access** | **Only select repositories**, naming just the ones it needs. |
+| **Permissions** | Only what the job needs, read-only where possible: for example **Contents: Read-only** for a backup script, **Issues: Read and write** for a bot that labels issues. |
+
+Fine-grained tokens list when each was last used, and you can **Regenerate** one (new value, same settings) or delete it. Classic tokens (`ghp_...`) give broad access to everything you can reach; only use one for a tool that doesn't support fine-grained tokens yet, with an expiry and the fewest scopes.
+
+Often you don't need to make a token at all:
+
+| You want to... | Use |
+| --- | --- |
+| push and pull from your computer | SSH, or HTTPS with Git Credential Manager or `gh auth login`, which make and store tokens for you (station 3·1) |
+| run something in GitHub Actions | the job's own `GITHUB_TOKEN`, with `permissions:` (station 8·3) |
+| deploy to a cloud from Actions | OIDC: no stored token at all (station 8·3) |
+| let a server pull one repository | a deploy key (below) |
+| automate across many repositories for a team | a **GitHub App**, which gets its own short-lived tokens and isn't tied to one person |
+
+<Callout kind="note" title="GitHub watches for its own tokens">
+GitHub's secret scanning looks for GitHub tokens in public repositories, issues and more. When it finds one of yours it revokes it automatically and emails you, because a public token is a stolen token. Station 9·2 covers what to do after any leak.
+</Callout>
+
+Also review **Settings &gt; Applications**: the OAuth apps and GitHub Apps you've authorised can act on your behalf. Revoke any you no longer use.
+
+## Why sign commits?
+
+Every commit records an author and a committer, but they're just whatever `user.name` and `user.email` say. Git doesn't check them, and neither does GitHub when you push. Anyone can claim to be anyone:
+
+```console run
+$ echo "Pay Sam 1000 taka" > todo.md
+$ git add todo.md
+$ git -c user.name="Sam" -c user.email="sam@example.com" commit -m "Add a note from Sam"
+[main 3ec9179] Add a note from Sam
+ 1 file changed, 1 insertion(+)
+ create mode 100644 todo.md
+$ git log --format="%h  %an <%ae>  %s"
+3ec9179  Sam <sam@example.com>  Add a note from Sam
+65451eb  Mitu Akter <mitu@example.com>  Start notes
+```
+
+Mitu typed that commit, but it says Sam wrote it. On GitHub it would show Sam's picture and link to Sam's profile, because GitHub matches the email. That's fine for honest teams and dangerous for open source, where a commit "by" a well-known maintainer might be trusted without a second look. Mitu throws the experiment away:
+
+```console run
+$ git reset --hard HEAD~1
+HEAD is now at 65451eb Start notes
+$ git log --oneline
+65451eb (HEAD -> main, origin/main) Start notes
+```
+
+A **signature** fixes this. When you sign a commit, Git hashes the commit's contents and signs that with your **private key**. Anyone with your **public key** can check two things: the commit was signed by that key, and not a single byte of it (files, message, author, parent) has changed since.
+
+Git can sign with three kinds of key:
+
+| Kind | `gpg.format` | Good for |
+| --- | --- | --- |
+| **SSH** | `ssh` | Most people: you already have an SSH key and `ssh-keygen` (Git 2.34 and later) |
+| **GPG** (OpenPGP) | `openpgp` (the default) | People who already use GPG, or projects that require it |
+| **S/MIME** (X.509 certificates) | `x509` | Organisations that issue certificates to their staff |
+
+## Signing with your SSH key
+
+You can sign with the SSH key you already have. Two settings tell Git to use SSH and which key:
+
+```console run
+$ git config --global gpg.format ssh
+$ git config --global user.signingkey ~/.ssh/id_ed25519.pub
+```
+
+`user.signingkey` names the **public** key file; Git finds the private key next to it (or in your SSH agent). Now `-S` signs a commit:
+
+```console run
+$ echo "- renew passport" >> README.md
+$ git commit -S -am "Add a reminder"
+[main c45f89b] Add a reminder
+ 1 file changed, 1 insertion(+)
+$ git cat-file -p HEAD
+tree 587f3e7db3cc05988e8710a888553f6477c0de57
+parent 65451eba858a69774d423c75f8157d0456d9f12b
+author Mitu Akter <mitu@example.com> 1767237240 +0600
+committer Mitu Akter <mitu@example.com> 1767237240 +0600
+gpgsig -----BEGIN SSH SIGNATURE-----
+ U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgUTI6jRdadhr8ZmJnuxGSUPpXWa
+ EzckwIz8TvRyZ//YEAAAADZ2l0AAAAAAAAAAZzaGE1MTIAAABTAAAAC3NzaC1lZDI1NTE5
+ AAAAQBost+L4e2bJpolItWL4LRpdpjIR495v9s6kh1jRRp7zx5KciWC3/RQ2g3U1ZxZ+oo
+ Q0H5hplhqlnmqaRC5KPwI=
+ -----END SSH SIGNATURE-----
+
+Add a reminder
+```
+
+`git cat-file -p` (station 6·1) shows the raw commit. The signature is the `gpgsig` header, between the `BEGIN SSH SIGNATURE` and `END SSH SIGNATURE` lines (it's called `gpgsig` whatever kind of key made it). It's part of the commit, so it changes the commit's id and travels with it to GitHub.
+
+### Checking signatures on your computer
+
+`git log --show-signature` shows signatures, and `git verify-commit` checks one. Try it straight away and Git refuses:
+
+```console run
+$ git log --show-signature -1
+error: gpg.ssh.allowedSignersFile needs to be configured and exist for ssh signature verification
+commit c45f89b92104a2d588fb501d408f13d2c48b8608 (HEAD -> main)
+No signature
+Author: Mitu Akter <mitu@example.com>
+Date:   Thu Jan 1 09:14:00 2026 +0600
+
+    Add a reminder
+```
+
+To check an SSH signature, Git needs to know whose keys to trust. GPG has its own keyring for that; SSH doesn't, so you give Git an **allowed signers** file: one line per person, their email, then their public key. Mitu starts one with Mitu's own key (`namespaces="git"` says the key is trusted for Git signatures only):
+
+```console run
+$ echo "mitu@example.com namespaces=\"git\" $(cat ~/.ssh/id_ed25519.pub)" >> ~/.ssh/allowed_signers
+$ cat ~/.ssh/allowed_signers
+mitu@example.com namespaces="git" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFEyOo0XWnYa/GZiZ7sRklD6V1mhM3JMCM/E70cmf/2B mitu@example.com
+$ git config --global gpg.ssh.allowedSignersFile ~/.ssh/allowed_signers
+$ git log --show-signature -1
+commit c45f89b92104a2d588fb501d408f13d2c48b8608 (HEAD -> main)
+Good "git" signature for mitu@example.com with ED25519 key SHA256:zJjRB4ydEiUcQDtpYaCFzH9llATHL6aFVgbX+Iz/VUg
+Author: Mitu Akter <mitu@example.com>
+Date:   Thu Jan 1 09:14:00 2026 +0600
+
+    Add a reminder
+$ git verify-commit HEAD
+Good "git" signature for mitu@example.com with ED25519 key SHA256:zJjRB4ydEiUcQDtpYaCFzH9llATHL6aFVgbX+Iz/VUg
+```
+
+`Good "git" signature for mitu@example.com` means: the signature is valid, made by a key that the allowed signers file trusts for that email. A team can keep a shared allowed signers file in the repository, with everyone's signing keys, so anyone can check anyone's commits. GitHub doesn't need this file: it uses the keys you upload (below).
+
+### Sign everything by default
+
+Typing `-S` is easy to forget. Two more settings sign every commit and every annotated tag:
+
+```console run
+$ git config --global commit.gpgsign true
+$ git config --global tag.gpgsign true
+$ echo "- call Nadia" >> README.md
+$ git commit -am "Add another reminder"
+[main acf10da] Add another reminder
+ 1 file changed, 1 insertion(+)
+$ git tag -a v1.0 -m "Notes 1.0"
+$ git verify-tag v1.0
+Good "git" signature for mitu@example.com with ED25519 key SHA256:zJjRB4ydEiUcQDtpYaCFzH9llATHL6aFVgbX+Iz/VUg
+$ git log --format="%h %G?  %s"
+acf10da G  Add another reminder
+c45f89b G  Add a reminder
+65451eb N  Start notes
+```
+
+The `%G?` placeholder prints one letter per commit: `G` good signature, `N` no signature. Others you may meet: `U` good but from a key with unknown trust, `B` bad (the commit was changed after signing), `E` can't be checked (for example, a GPG key you don't have). "Start notes" was made before signing was set up, so it has none. Once `commit.gpgsign` is on, the commits that rebases, cherry-picks, merges and amends make are signed too.
+
+### Signing commits you already made
+
+Mitu has a branch, `ideas`, with two commits made before signing was set up. They haven't been pushed, so it's fine to rewrite them. `git rebase --exec` runs a command after replaying each commit; amending with `-S` re-signs it:
+
+```console run before=s1-ideas
+$ git switch ideas
+Switched to branch 'ideas'
+$ git log --format="%h %G?  %s" main..ideas
+9c05cee N  Add an idea about signing
+100a6fb N  Start an ideas list
+```
+
+```console run show=0
+$ git rebase --exec "git commit --amend --no-edit -S" main
+...
+```
+
+```console run
+$ git log --format="%h %G?  %s" main..ideas
+933df33 G  Add an idea about signing
+284247d G  Start an ideas list
+```
+
+Git prints a few lines for each commit as it goes (shortened to `...` here). The two commits were replayed on top of `main` and each one re-signed, so they have new ids and `G` signatures. If the commits had already been pushed, this rewrites shared history: only do it on your own branch, and push with `--force-with-lease` (station 3·4). This is the fix when a protected branch says **Commits must have verified signatures** (station 7·4).
+
+Mitu switches back and pushes `main` with its tag:
+
+```console run
+$ git switch main
+Switched to branch 'main'
+Your branch is ahead of 'origin/main' by 2 commits.
+  (use "git push" to publish your local commits)
+$ git push --follow-tags
+To https://github.com/mitu/notes.git
+   65451eb..acf10da  main -> main
+ * [new tag]         v1.0 -> v1.0
+```
+
+## Signing with GPG instead
+
+GPG is the older way, and many projects still use it. You need GnuPG installed (it comes with Git for Windows; on macOS, `brew install gnupg`; on Linux, your package manager). These commands talk to GPG and ask questions, so they're shown here without output:
+
+```console
+$ gpg --full-generate-key
+$ gpg --list-secret-keys --keyid-format=long
+$ git config --global gpg.format openpgp
+$ git config --global user.signingkey 3AA5C34371567BD2
+$ git config --global commit.gpgsign true
+$ gpg --armor --export 3AA5C34371567BD2
+```
+
+1. `gpg --full-generate-key` asks for the kind of key (the default, ECC with Ed25519, is good; RSA needs at least 4096 bits for GitHub), an expiry date, your name and your email. **Use an email that's verified on your GitHub account**, or GitHub can't match it. Protect it with a passphrase.
+2. `--list-secret-keys --keyid-format=long` shows your key. Its **long key id** is the 16 characters after the slash on the `sec` line, like `3AA5C34371567BD2` here.
+3. Tell Git to use OpenPGP (the default, so this only matters if you set `ssh` before) and that key.
+4. `gpg --armor --export` prints the public key, from `-----BEGIN PGP PUBLIC KEY BLOCK-----` to the matching `END` line. Copy all of it to GitHub: **Settings &gt; SSH and GPG keys &gt; New GPG key**.
+
+If signing fails with `gpg failed to sign the data`, GPG couldn't ask for your passphrase. In a terminal, `export GPG_TTY=$(tty)` (put it in your shell's start-up file) usually fixes it. GPG keys expire, which is a feature: when yours is near its date, extend it with `gpg --edit-key` and upload the public key again.
+
+## Telling GitHub: signing keys and the Verified badge
+
+GitHub can only check signatures made by keys it knows. For an SSH key, go to **Settings &gt; SSH and GPG keys &gt; New SSH key**, and this time set **Key type** to **Signing Key**. It can be the same key you use for pushing, added a second time with this type. Paste the `.pub` line and save.
+
+Now push a signed commit and look at it on GitHub, in the commit list or on the commit's page. It shows one of these:
+
+| Badge | Means |
+| --- | --- |
+| **Verified** | The signature is good, the key is a signing key on a GitHub account, and the committer's email is verified on that account. |
+| **Unverified** | Signed, but something failed: the key isn't on GitHub (or not as a signing key), the email isn't verified on that account, or the signature doesn't match the commit. |
+| **Partially verified** | With vigilant mode (below): the author signed it, but the committer is a different person whose identity can't be checked. |
+| (no badge) | Not signed. Without vigilant mode, unsigned commits show nothing. |
+
+Press a badge to see the details: which key, and why it's unverified if it is. The commits you make on github.com itself (editing a file, pressing a merge button) are signed by GitHub's own key and show **Verified**, so a pull request can be merged on a branch that requires signatures. GitHub also records a commit's verification when it's pushed, so a commit that was Verified stays Verified even if you later rotate or remove the key.
+
+<Callout kind="tip" title="The email has to match">
+The commit's email must be one of your verified addresses. If you use GitHub's private noreply address (<code>ID+username@users.noreply.github.com</code>, station 3·1), that counts as verified. A commit made with an old work address that isn't on your account will show <b>Unverified</b>, however good the signature.
+</Callout>
+
+## Vigilant mode
+
+Signing your own commits doesn't stop someone else making unsigned commits that *claim* to be yours: they show no badge, which most people don't notice. **Vigilant mode** turns that around. Tick **Flag unsigned commits as unverified** under **Settings &gt; SSH and GPG keys**, and every commit attributed to you that isn't signed by one of your keys shows **Unverified**. A forged commit then stands out.
+
+Turn it on once all your computers sign every commit (`commit.gpgsign true` everywhere, and GPG verification for your codespaces, station 8·7). Older unsigned commits of yours will show **Unverified** too, which is expected.
+
+## Deploy keys: a key for a server, not for a person
+
+A web server that runs `git pull` to update a site needs to read one repository. Giving it your own SSH key would let anyone who breaks into the server push to everything you own. A **deploy key** is an SSH key attached to **one repository** instead of to a person:
+
+1. On the server, make a key with no passphrase (the server must use it unattended) and a name that says what it's for:
+
+   ```console
+   $ ssh-keygen -t ed25519 -C "deploy: timetable on web1" -f ~/.ssh/deploy_timetable -N ""
+   ```
+
+2. In the repository, **Settings &gt; Deploy keys &gt; Add deploy key**: a title, the contents of `deploy_timetable.pub`, and leave **Allow write access** unticked unless the server truly has to push.
+3. On the server, tell SSH which key to use for this repository with a host alias in `~/.ssh/config`:
+
+   ```ini
+   Host github-timetable
+     HostName github.com
+     User git
+     IdentityFile ~/.ssh/deploy_timetable
+     IdentitiesOnly yes
+   ```
+
+4. Clone with the alias in place of `github.com`: `git clone git@github-timetable:mitu/timetable.git`. Later `git pull`s use the same key.
+
+What to know about deploy keys:
+
+- A key can be a deploy key for **only one repository**. A server that needs three repositories needs three keys (and three aliases).
+- Read-only by default, which is right for nearly every server.
+- They don't expire and belong to no person, so they survive people leaving the team, and also outlive their purpose if nobody removes them. Review **Deploy keys** now and then.
+- For one-off scripts, `git -c core.sshCommand="ssh -i ~/.ssh/deploy_timetable -o IdentitiesOnly=yes" clone git@github.com:mitu/timetable.git` does the same without a config file.
+- For automation that needs more than one repository, or an API, a GitHub App is usually better.
+
+## Try it
+
+This playground has a notes repository on GitHub. It can't make keys or signatures, but you can practise the settings, and the Git side of keeping keys out of commits. Try `git config --global` with the signing settings, then `git config --global --list`.
+
+<Lab title="Notes, ready to be set up for signing"
+  setup={['github create notes --readme', 'git clone https://github.com/you/notes.git', 'cd notes']}
+  intro="Try: git config --global gpg.format ssh, git config --global user.signingkey ~/.ssh/id_ed25519.pub, git config --global commit.gpgsign true, git config --global --list, git config gpg.format" />
+
+## Challenges
+
+<Lab id="s1-1" title="Set Git up to sign with SSH"
+  ask="Set up Git, for all your repositories (<code>--global</code>), to sign every commit and every tag with your SSH key <code>~/.ssh/id_ed25519.pub</code>, and to check signatures against the allowed signers file <code>~/.ssh/allowed_signers</code>. That's five settings."
+  setup={['github create notes --readme', 'git clone https://github.com/you/notes.git', 'cd notes']}
+  goal={[
+    ['Git signs with SSH keys', 'g.config("gpg.format") === "ssh"'],
+    ['The signing key is your public key', '/\\.ssh\\/id_ed25519\\.pub$/.test(g.config("user.signingkey") || "")'],
+    ['Every commit is signed', 'g.config("commit.gpgsign") === "true"'],
+    ['Every annotated tag is signed', 'g.config("tag.gpgsign") === "true"'],
+    ['Signatures are checked against the allowed signers file', '/\\.ssh\\/allowed_signers$/.test(g.config("gpg.ssh.allowedSignersFile") || g.config("gpg.ssh.allowedsignersfile") || "")'],
+  ]}
+  hint="git config --global gpg.format ssh, git config --global user.signingkey ~/.ssh/id_ed25519.pub, git config --global commit.gpgsign true, git config --global tag.gpgsign true, git config --global gpg.ssh.allowedSignersFile ~/.ssh/allowed_signers."
+  solution={['git config --global gpg.format ssh', 'git config --global user.signingkey ~/.ssh/id_ed25519.pub', 'git config --global commit.gpgsign true', 'git config --global tag.gpgsign true', 'git config --global gpg.ssh.allowedSignersFile ~/.ssh/allowed_signers', 'git config --global --list']} />
+
+<Lab id="s1-2" title="A private key in a commit"
+  ask="Your last commit, <b>Add deploy script</b>, isn't pushed yet, and it accidentally includes <code>deploy_key</code>, the server's <b>private</b> key (pretend, for this exercise). Change that commit so it holds <code>deploy.sh</code> but not <code>deploy_key</code>, and also a <code>.gitignore</code> containing exactly <code>deploy_key</code>. Keep the message, keep the key file in your folder (the server still needs it), and push. GitHub must never receive the key."
+  setup={['github create timetable --readme', 'git clone https://github.com/you/timetable.git', 'cd timetable', 'echo "git pull --ff-only" > deploy.sh', 'echo "pretend private key: do not share" > deploy_key', 'git add deploy.sh deploy_key', 'git commit -m "Add deploy script"']}
+  goal={[
+    ['GitHub has deploy.sh', 'g.ghFile("deploy.sh", "main") === "git pull --ff-only"'],
+    ['No commit on main holds deploy_key', 'g.file("deploy_key", "main") === null && g.ghFile("deploy_key", "main") === null'],
+    ['.gitignore lists deploy_key', 'g.ghFile(".gitignore", "main") === "deploy_key"'],
+    ['Still one commit after the README, with the same message', 'g.ghCount("main") === 2 && g.ghMsgs("main")[0] === "Add deploy script"'],
+    ['The key is still in your folder, and everything is pushed', 'g.file("deploy_key") === "pretend private key: do not share" && g.pushed("main")'],
+  ]}
+  hint="git rm --cached deploy_key takes it out of the next commit but leaves the file. echo 'deploy_key' > .gitignore and git add .gitignore. Then git commit --amend --no-edit rewrites the unpushed commit, and git push."
+  solution={['git rm --cached deploy_key', 'echo "deploy_key" > .gitignore', 'git add .gitignore', 'git commit --amend --no-edit', 'git push']} />
+
+### Challenge 3: earn the Verified badge (on github.com)
+
+Do this with your real account and a repository of yours.
+
+1. Check your security first: is 2FA on? Do you have a passkey? Where are your recovery codes? Look at **Settings &gt; SSH and GPG keys** and delete any key you don't recognise.
+2. Set up SSH signing on your computer as in this lesson, and add your key to GitHub as a **Signing Key**.
+3. Make a signed commit, push it, and find its badge on GitHub. Press the badge: what does it say?
+4. Make a commit with `git -c commit.gpgsign=false commit ...` and push it. What does GitHub show?
+5. Turn on vigilant mode and look at that commit again.
+6. Make a commit with `git -c user.email=someone-else@example.com commit ...` (signed, as usual) and push it. What badge does it get, and why?
+
+<details>
+<summary>Solution</summary>
+
+1. **Settings &gt; Password and authentication** shows your 2FA methods and passkeys, and lets you view or download recovery codes (in sudo mode). Store them offline or in a password manager.
+2. `git config --global gpg.format ssh`, `git config --global user.signingkey ~/.ssh/id_ed25519.pub`, `git config --global commit.gpgsign true`, and the allowed signers file. On GitHub: **New SSH key**, **Key type: Signing Key**, paste `~/.ssh/id_ed25519.pub`.
+3. **Verified**. The details name your SSH key (its fingerprint) and say the commit was signed with your verified signature. If it says Unverified, read why: usually the key was added only as an Authentication Key, or `user.email` isn't a verified address on your account.
+4. No badge: it's unsigned, and without vigilant mode unsigned commits show nothing.
+5. **Unverified**: vigilant mode flags unsigned commits that are attributed to you. That's how a forged commit with your name would look to everyone.
+6. **Unverified**: the signature is good and the key is yours, but `someone-else@example.com` isn't a verified email on your account, so GitHub can't say the commit's identity is yours. (Make the next commit with your real email; you can drop or reset this test commit if you made it on a branch.)
+</details>
+
+## When things go wrong
+
+- **`error: gpg.ssh.allowedSignersFile needs to be configured and exist for ssh signature verification`.** Signing works, but checking needs the allowed signers file. Make it and set `gpg.ssh.allowedSignersFile` as above. Pushing doesn't need it.
+- **`error: Couldn't load public key` or `No private key found`** when committing. `user.signingkey` points at a file that doesn't exist, or the private key isn't next to it or in your agent (`ssh-add -l` lists the agent's keys).
+- **`fatal: failed to write commit object`** after a signing error. Signing failed, so Git didn't make the commit. Fix the signing problem and commit again; nothing was lost.
+- **`error: gpg failed to sign the data`.** GPG couldn't ask for your passphrase: try `export GPG_TTY=$(tty)`. Also check `gpg.format`: if you meant to sign with SSH, it must be `ssh`.
+- **Signed, but GitHub says Unverified.** Press the badge and read the reason. Usually: the key was added only as an **Authentication Key** (add it again as a **Signing Key**), or the commit's email isn't verified on your account (`git log -1 --format=%ce` shows it).
+- **Your own new commits show Unverified after turning on vigilant mode.** That computer isn't signing: check `git config commit.gpgsign` there.
+- **A protected branch refuses your push: "Commits must have verified signatures".** Re-sign your branch's commits with `git rebase --exec "git commit --amend --no-edit -S" main` and push with `--force-with-lease`.
+- **Locked out after losing your phone.** Sign in with a recovery code, a passkey on another device or a security key, then set up 2FA again. That's why you keep more than one.
+
+## Quiz
+
+<Quiz q={[
+  {q: 'Why is a passkey safer than a six-digit code from an authenticator app?', o: ['It is longer', 'It is tied to the real github.com, so a fake sign-in page cannot use it; a code can be typed into a fake page and passed on', 'It never expires', 'It works without a phone'], a: 1, w: 'Passkeys and security keys are phishing-resistant: the browser only lets them sign in to the site they were made for.'},
+  {q: 'You run git -c user.name="Sam" -c user.email="sam@example.com" commit. What does Git do?', o: ['Refuses, because you are not Sam', 'Asks for Sam\'s password', 'Makes the commit with Sam as the author; Git never checks names or emails', 'Makes the commit but marks it as forged'], a: 2, w: 'Author and committer are just text from your settings. Only a signature proves who made a commit.'},
+  {q: 'Which settings make Git sign every commit with your SSH key?', o: ['gpg.format ssh, user.signingkey pointing at your public key, and commit.gpgsign true', 'core.sshCommand and commit.verify true', 'user.email set to your GitHub email', 'credential.helper ssh'], a: 0, w: 'gpg.format ssh switches to SSH signatures, user.signingkey names the key, and commit.gpgsign true signs every commit without -S.'},
+  {q: 'A commit is correctly signed with your SSH key, which is on GitHub as a Signing Key, but GitHub shows Unverified. What is the most likely cause?', o: ['SSH signatures are never verified', 'The repository is private', 'You pushed over HTTPS', 'The commit\'s email is not a verified email on your GitHub account'], a: 3, w: 'Verified needs a good signature, a known signing key and a committer email verified on the account that owns the key.'},
+  {q: 'A web server needs to git pull one private repository. What should it use?', o: ['Your personal SSH key, copied to the server', 'A read-only deploy key added to that repository', 'Your GitHub password in a config file', 'A classic token with the repo scope and no expiry'], a: 1, w: 'A deploy key reaches only one repository and is read-only by default, so a break-in on the server cannot touch anything else.'},
+]} />
+
+## Exercises
+
+<details>
+<summary>1. A token for each job</summary>
+
+For each job, describe the smallest credential: (a) a nightly script on your computer that backs up the issues of your repository `timetable` to a file; (b) a GitHub Actions workflow that comments on pull requests in the same repository; (c) Rafi's school server, which pulls the `notes` repository every hour; (d) you, pushing from a new laptop.
+
+Answer: (a) A fine-grained token, resource owner you, **Only select repositories**: `timetable`, permission **Issues: Read-only**, expiring in 90 days or less (and a reminder to renew it). (b) No token: the workflow's own `GITHUB_TOKEN` with `permissions: pull-requests: write` (station 8·3). (c) A read-only deploy key on `notes`, made on the server. (d) A new SSH key made on the laptop, with a passphrase, added to GitHub under the laptop's name (or Git Credential Manager over HTTPS).
+</details>
+
+<details>
+<summary>2. Read the signatures</summary>
+
+Nadia runs `git log --format="%h %G? %an  %s"` in a team repository and sees:
+
+```text
+a41c9e2 G Nadia  Fix the bus times
+7b0d3f1 N Sam  Update README
+c92e5aa B Rafi  Add payments page
+5e8f0d4 U Mitu  Add search
+```
+
+What does each letter tell her, and which commit should worry her?
+
+Answer: `G`: a good signature from a key her allowed signers file (or GPG keyring) trusts for Nadia. `N`: no signature; it may well be Sam's, but nothing proves it. `B`: a **bad** signature: the commit was changed after it was signed, or the signature belongs to different content. That's the one to worry about: don't trust it, ask Rafi, and check what's in it. `U`: a good signature, but from a key Nadia's setup doesn't know as Mitu's; once she has checked with Mitu that the key really is Mitu's, she adds it to the allowed signers file, and it becomes a `G`. (On GitHub, the Verified badge does that check for her.)
+</details>
+
+<details>
+<summary>3. Lost laptop</summary>
+
+Mitu's laptop, with an SSH key (with a passphrase), a fine-grained token in Git Credential Manager and a signed-in browser, is stolen. List what to do, in order.
+
+Answer:
+
+1. From another device, sign in to GitHub (passkey on the phone, or a recovery code) and open **Settings &gt; Sessions**: revoke the laptop's session.
+2. **Settings &gt; SSH and GPG keys**: delete the laptop's key (both its authentication and signing entries). The passphrase bought time, but don't count on it.
+3. **Settings &gt; Developer settings &gt; Personal access tokens**: delete the token the laptop used. If you're not sure which, delete them all and make new ones where needed.
+4. If the laptop had a passkey, remove it under **Passkeys**.
+5. Read **Settings &gt; Security log** for anything done since the theft.
+6. Commits signed with the old key stay Verified on GitHub (their verification was recorded when they were pushed). Make a new key on the new laptop and add it as both an authentication and a signing key.
+</details>
+
+## Build: signed commits that GitHub shows as Verified
+
+On your own computer and GitHub account:
+
+1. **Lock the front door.** Check 2FA is on, add a passkey (and a second one, or a security key), and save your recovery codes somewhere safe.
+2. **Tidy your keys and tokens.** Delete SSH keys and tokens you don't use, and give the rest an expiry if they lack one.
+3. **Check your email.** `git config --global user.email` must be an address verified on your account (or your noreply address, shown under **Settings &gt; Emails**).
+4. **Turn on SSH signing:**
+
+   ```console
+   $ git config --global gpg.format ssh
+   $ git config --global user.signingkey ~/.ssh/id_ed25519.pub
+   $ git config --global commit.gpgsign true
+   $ git config --global tag.gpgsign true
+   ```
+
+5. **Let your own computer check signatures:** add your line to `~/.ssh/allowed_signers` with the `echo` command from this lesson, and set `gpg.ssh.allowedSignersFile`.
+6. **Tell GitHub:** **Settings &gt; SSH and GPG keys &gt; New SSH key**, key type **Signing Key**, paste your `.pub` file.
+7. **Prove it:** in one of your repositories, make a commit, check it with `git log --show-signature -1`, push it, and find the green **Verified** badge on GitHub.
+8. **Turn on vigilant mode**, once every computer you commit from signs.
+9. **Optional:** in a repository of yours, add a ruleset for `main` that requires signed commits (station 7·4), and add a read-only deploy key for a server or a second computer.
+
+| Command or setting | What it does |
+| --- | --- |
+| **Settings &gt; Password and authentication** | 2FA methods, passkeys, recovery codes |
+| `ssh-keygen -l -f ~/.ssh/id_ed25519.pub` | Show a key's fingerprint, to match it with GitHub's list |
+| `ssh-keygen -t ed25519-sk` | Make an SSH key that lives on a security key |
+| `git config --global gpg.format ssh` | Sign with SSH keys instead of GPG |
+| `git config --global user.signingkey ~/.ssh/id_ed25519.pub` | The key to sign with |
+| `git commit -S`, `git tag -s` | Sign one commit or tag |
+| `git config --global commit.gpgsign true` | Sign every commit (`tag.gpgsign` for tags) |
+| `gpg.ssh.allowedSignersFile` | The file of trusted keys for checking SSH signatures |
+| `git log --show-signature`, `git verify-commit`, `git verify-tag` | Check signatures |
+| `git log --format="%h %G? %s"` | One letter per commit: G good, N none, B bad, U unknown key |
+| `git rebase --exec "git commit --amend --no-edit -S" main` | Re-sign your branch's commits |
+| **Settings &gt; SSH and GPG keys** | Authentication keys, signing keys, GPG keys, vigilant mode |
+| **Settings &gt; Deploy keys** (in a repository) | A key for one repository, read-only by default |

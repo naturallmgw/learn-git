@@ -1,0 +1,514 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Codespaces, github.dev and Copilot"
+line: g
+module: g7
+meta: "about 50 minutes · real Git sessions · 1 playground · 4 challenges · 5-question quiz · 3 exercises"
+lede: "You can work on a repository without installing anything: press one key for an editor in your browser, or start a whole computer in the cloud that a dev container has set up for this exact project. Learn when to use github.dev and when Codespaces, what makes Codespaces cost money, how to write the devcontainer.json that gives anyone a ready-to-code project in one click, and how to use GitHub Copilot without letting it write your commits for you."
+---
+import Fig from '../../components/Fig.astro';
+import Lab from '../../components/Lab.astro';
+import Quiz from '../../components/Quiz.astro';
+import Callout from '../../components/Callout.astro';
+
+## The picture
+
+<Fig name="g7-places" caption="github.dev only opens the files in an editor. Codespaces and the Dev Containers extension both build a working container from the repository's <code>.devcontainer/devcontainer.json</code>, one on a cloud machine and one on your own. Copilot can help in all three, but what gets committed is up to you." />
+
+Three ideas carry this lesson:
+
+1. **github.dev is an editor; a codespace is a computer.** github.dev is free and instant, but nothing runs there. A codespace has a terminal, can run your app and tests, and costs money for as long as it exists.
+2. **A dev container is the project's workspace, written down.** One JSON file in the repository says which tools, versions, extensions and setup commands the project needs, so every contributor, and every codespace, starts the same way.
+3. **AI suggests; you commit.** Copilot writes code and even commit messages, but every line in a commit is still yours: read it, test it, and keep each commit about one thing.
+
+## github.dev: an editor in your browser
+
+Open any repository on github.com and press the <kbd>.</kbd> key (a full stop). The page turns into **github.dev**, a version of the VS Code editor that runs entirely in your browser tab. You can also change `github.com` to `github.dev` in the address of a repository, a file or a pull request.
+
+| github.dev can | github.dev can't |
+| --- | --- |
+| Open, edit, create, rename and delete files | Run anything: there's no terminal |
+| Search across the repository | Run your app, your tests or a build |
+| Preview Markdown side by side | Use extensions that need a computer (only web extensions work) |
+| Commit and push, make and switch branches | Work offline |
+| Review a pull request's changed files | Keep uncommitted work after you close the tab |
+
+It costs nothing and starts in a second, which makes it perfect for small jobs: fixing a typo in the docs, editing several files in one commit, or reading a pull request with a proper editor.
+
+### Committing from github.dev
+
+There's no `git` command line, but the **Source Control** view (the branching icon in the left bar) does the same work:
+
+1. Every changed file is listed under **Changes**. Click one to see its diff.
+2. Press **+** next to a file to stage it, which is `git add`.
+3. Type a message in the box at the top, then press **Commit &amp; Push**. github.dev makes the commit and pushes it straight to the branch on GitHub.
+
+The branch name in the bottom-left corner is where your commit will go; click it to switch branches or create a new one. If you don't have permission to push to the branch (for example, a protected `main`, station 7·4), github.dev offers to put your commit on a new branch instead, ready for a pull request.
+
+<Callout kind="tip" title="Pull afterwards">
+A commit made in github.dev exists only on GitHub. Before you carry on in a clone on your computer, run <code>git pull</code>, exactly as after editing a file on github.com (station 3·4).
+</Callout>
+
+## Codespaces: a computer in the cloud
+
+A **codespace** is a development environment that GitHub runs for you: a container (a small, self-contained Linux system) on a virtual machine in GitHub's cloud, with your repository already cloned into it. You use it through VS Code, either in the browser or in VS Code on your computer (JetBrains editors work too), and it has everything github.dev lacks: a terminal, your project's tools, and the ability to run things.
+
+### Making one
+
+On the repository page, press the green **Code** button, open the **Codespaces** tab, and press **Create codespace on main**. **New with options** (in the **...** menu there) lets you pick the branch, the region, the dev container to use and the **machine type**: the number of processor cores and the memory. A minute or so later the editor opens, with a terminal at the bottom.
+
+From the terminal on your own computer, the GitHub CLI (station 8·6) does the same:
+
+```console
+$ gh codespace create --repo mitu/timetable --branch main
+$ gh codespace list
+$ gh codespace code
+$ gh codespace ssh
+$ gh codespace stop
+$ gh codespace delete
+```
+
+`gh codespace code` opens the codespace in VS Code on your computer, and `gh codespace ssh` gives you its terminal in yours. Your list of codespaces is also at **github.com/codespaces**, with a **...** menu for each.
+
+### Inside a codespace
+
+- **Git is ready.** The repository is cloned in `/workspaces/<repository>`, your name and email are set from your GitHub account, and you can `git pull`, `commit` and `push` to the repository straight away. The codespace gets a token that's limited to this repository; to push somewhere else you'd have to sign in for that.
+- **The `gh` command is signed in** as you, so `gh pr create` works.
+- **Ports are forwarded.** If your app listens on a port, say 8080, the **Ports** panel shows it with a private web address that only you can open. You can change a port's visibility to your organisation or to public, for showing someone your work.
+- **Your settings follow you.** VS Code's Settings Sync carries your editor settings, and a **dotfiles** repository (chosen under your GitHub **Settings &gt; Codespaces**) is copied into every codespace you make, for your shell set-up and aliases.
+- **Secrets for codespaces** live under **Settings &gt; Codespaces** (yours) or the repository's **Settings &gt; Secrets and variables &gt; Codespaces**, and arrive as environment variables. They are separate from Actions secrets.
+
+<Callout kind="gh" title="Verified commits from a codespace">
+Under <b>Settings &gt; Codespaces</b>, <b>GPG verification</b> lets GitHub sign the commits you make in codespaces, for repositories you choose, so they show as <b>Verified</b>. Station 9·1 explains signing and the Verified badge.
+</Callout>
+
+### A codespace's life
+
+A codespace is **running** while you work. After a period without activity (the **idle timeout**, 30 minutes unless you change it in **Settings &gt; Codespaces**) it **stops**: the machine is switched off, but the disk with your files is kept, and opening it again starts it in a few seconds. A stopped codespace is **deleted** automatically after a **retention period** (also set in **Settings &gt; Codespaces**), or when you delete it yourself.
+
+When it's deleted, anything you hadn't pushed is gone. So treat a codespace like a borrowed laptop: commit and push before you walk away.
+
+### What it costs, and how to keep it low
+
+Codespaces are billed for two things:
+
+| | Billed for | Grows with |
+| --- | --- | --- |
+| **Compute** | Every hour the codespace is **running** | The machine type: a 4-core machine uses compute twice as fast as a 2-core one |
+| **Storage** | Every gigabyte the codespace takes up, for as long as it **exists**, running or stopped | The size of your repository, the container image and anything you install; prebuilds add their own storage |
+
+Personal accounts get a monthly amount of compute and storage included for free; the amounts, the price after that, and how budgets and spending limits work are on GitHub's billing pages for Codespaces ("About billing for GitHub Codespaces" in GitHub's documentation), and your current usage is in your account's billing settings. Those numbers change from time to time, so check there rather than trusting a number in a course. For repositories owned by an organisation, the organisation can choose to pay, and sets who may create codespaces.
+
+The habits that keep the bill at zero, or small:
+
+- **Stop a codespace when you finish** (or let the idle timeout do it). Compute stops counting the moment it stops.
+- **Delete codespaces you're done with.** A stopped codespace still uses storage. A short retention period does this for you.
+- **Use the smallest machine that's comfortable.** Most learning projects are happy on 2 cores.
+- **Use github.dev for small edits.** It's free.
+
+## Dev containers: the project's own workspace
+
+Without any configuration, a codespace starts from GitHub's default **universal** image, which has many languages installed. It works, but it's big, and every contributor still has to install the project's packages and find the right extensions. A **dev container** configuration fixes that: a file, `.devcontainer/devcontainer.json`, that describes exactly what this project needs.
+
+The format is an open standard (the Development Containers specification, at containers.dev). Codespaces reads it, and so does VS Code's **Dev Containers** extension on your own computer, so the same file gives you the same environment in the cloud and locally (with Docker installed).
+
+Here's Mitu's, for the timetable app from line 8:
+
+```json
+{
+  "name": "Timetable",
+  "image": "mcr.microsoft.com/devcontainers/base:ubuntu",
+  "features": {
+    "ghcr.io/devcontainers/features/node:1": { "version": "24" },
+    "ghcr.io/devcontainers/features/github-cli:1": {}
+  },
+  "forwardPorts": [8080],
+  "portsAttributes": {
+    "8080": { "label": "Timetable", "onAutoForward": "openPreview" }
+  },
+  "postCreateCommand": "npm ci",
+  "customizations": {
+    "vscode": {
+      "extensions": ["dbaeumer.vscode-eslint", "esbenp.prettier-vscode"]
+    },
+    "codespaces": {
+      "openFiles": ["README.md"]
+    }
+  }
+}
+```
+
+| Key | What it does |
+| --- | --- |
+| `name` | A name shown in the editor |
+| `image` | The container image to start from. Microsoft publishes ready-made ones, from this plain Ubuntu to images with a language installed. (Instead of `image`, `build` can point at your own `Dockerfile`.) |
+| `features` | Extra tools added on top of the image, each a small packaged installer with options: here Node.js 24 and the GitHub CLI. The containers.dev site lists hundreds. |
+| `forwardPorts` | Ports to forward as soon as the container starts |
+| `portsAttributes` | A label for a port, and what to do when the app starts listening (`openPreview` opens it in the editor) |
+| `postCreateCommand` | A command run once, after the container is made: install the project's packages. `npm ci` needs `package-lock.json` in the repository (station 8·2). |
+| `customizations.vscode.extensions` | Extensions installed for everyone, by their id (shown on each extension's page) |
+| `customizations.codespaces.openFiles` | Files to open when a new codespace starts |
+
+A few more keys you'll meet: `postStartCommand` (runs every time the container starts), `onCreateCommand` and `updateContentCommand` (run while the container is being built, so prebuilds can do them in advance), `hostRequirements` (a minimum machine, such as `"cpus": 4`, which also means a dearer one), `containerEnv` (environment variables) and `remoteUser`. Unlike ordinary JSON, `devcontainer.json` may contain `//` comments.
+
+<Callout kind="core" title="What a dev container really is">
+A container shares your computer's (or the cloud machine's) operating system kernel but has its own files and installed programs, built from an image. Your project folder is mounted into it, so the files you edit and commit are the repository's own; the container only supplies the tools. Throw the container away and rebuild it, and your committed work is untouched.
+</Callout>
+
+### Add it to the repository
+
+The dev container is just another file, so it arrives through a commit. Mitu writes it on a branch, checks it is valid JSON (Node is already installed for this project, and `JSON.parse` complains about any mistake), and pushes:
+
+```console run setup=g7-timetable
+$ git switch -c add-devcontainer
+Switched to a new branch 'add-devcontainer'
+$ mkdir .devcontainer
+$ cat > .devcontainer/devcontainer.json <<'EOF'
+{
+  "name": "Timetable",
+  "image": "mcr.microsoft.com/devcontainers/base:ubuntu",
+  "features": {
+    "ghcr.io/devcontainers/features/node:1": { "version": "24" },
+    "ghcr.io/devcontainers/features/github-cli:1": {}
+  },
+  "forwardPorts": [8080],
+  "portsAttributes": {
+    "8080": { "label": "Timetable", "onAutoForward": "openPreview" }
+  },
+  "postCreateCommand": "npm ci",
+  "customizations": {
+    "vscode": {
+      "extensions": ["dbaeumer.vscode-eslint", "esbenp.prettier-vscode"]
+    },
+    "codespaces": {
+      "openFiles": ["README.md"]
+    }
+  }
+}
+EOF
+$ node -e 'JSON.parse(require("fs").readFileSync(".devcontainer/devcontainer.json", "utf8")); console.log("valid JSON")'
+valid JSON
+$ git add .devcontainer
+$ git commit -m "Add a dev container with Node 24 and the GitHub CLI"
+[add-devcontainer 8c2bef3] Add a dev container with Node 24 and the GitHub CLI
+ 1 file changed, 21 insertions(+)
+ create mode 100644 .devcontainer/devcontainer.json
+$ git push -u origin add-devcontainer
+To https://github.com/mitu/timetable.git
+ * [new branch]      add-devcontainer -> add-devcontainer
+branch 'add-devcontainer' set up to track 'origin/add-devcontainer'.
+```
+
+(If you add `//` comments, this check will complain about them even though dev containers allow them; the editor's own checking is enough then.) The pull request is a good place to test it: on the branch's page, **Code &gt; Codespaces &gt; Create codespace on add-devcontainer** builds a codespace from the new file. If the editor opens with Node 24, `npm ci` has run and the extensions are installed, it works.
+
+After changing `devcontainer.json` inside a running codespace, run **Codespaces: Rebuild Container** from the Command Palette (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>, or <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> on a Mac) to apply it. On your own computer with Docker and the Dev Containers extension, VS Code offers **Reopen in Container** when it sees the file.
+
+### One click: the Open in Codespaces badge
+
+GitHub gives every repository a link that creates a codespace straight away: `https://codespaces.new/OWNER/REPO`. Put it in the README as a badge and anyone can start working with one click (on their own account's codespaces, so their own free allowance):
+
+```console run
+$ git switch main
+Switched to branch 'main'
+Your branch is up to date with 'origin/main'.
+$ git merge --ff-only add-devcontainer
+Updating 2adc5ee..8c2bef3
+Fast-forward
+ .devcontainer/devcontainer.json | 21 +++++++++++++++++++++
+ 1 file changed, 21 insertions(+)
+ create mode 100644 .devcontainer/devcontainer.json
+$ echo "" >> README.md
+$ echo "[![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/mitu/timetable)" >> README.md
+$ git commit -am "Add an Open in Codespaces badge"
+[main b683e19] Add an Open in Codespaces badge
+ 1 file changed, 2 insertions(+)
+$ git push
+To https://github.com/mitu/timetable.git
+   2adc5ee..b683e19  main -> main
+$ git log --oneline
+b683e19 (HEAD -> main, origin/main) Add an Open in Codespaces badge
+8c2bef3 (origin/add-devcontainer, add-devcontainer) Add a dev container with Node 24 and the GitHub CLI
+2adc5ee Start the timetable app
+```
+
+(In a team you'd merge the dev container through its pull request on GitHub; Mitu works alone here, so a fast-forward merge does the same job.)
+
+## Prebuilds: a codespace that's ready before you ask
+
+When `postCreateCommand` installs a lot, or a project has a slow build, every new codespace makes its user wait. A **prebuild** does that work in advance. Under the repository's **Settings &gt; Codespaces**, **Set up prebuild** asks for:
+
+- **the branch** to prebuild (usually `main`) and **which dev container** configuration,
+- **when** to prebuild: on every push, only when the dev container configuration changes, or on a schedule,
+- **the regions** to keep prebuilds in, close to where people work.
+
+A prebuild is made by a GitHub Actions workflow that GitHub manages (you'll see its runs in the Actions tab). It runs the image build, `onCreateCommand` and `updateContentCommand`, and stores the result. A new codespace then starts from that snapshot and only runs `postCreateCommand` and later, which can turn minutes into seconds.
+
+Prebuilds cost money too: the Actions minutes to make them, and the storage to keep each one in each region. The repository's owner pays, not the people who use them. They're worth it for a big project with many contributors, not for a small one where setup takes a few seconds anyway. That's why the right place for slow setup is `onCreateCommand` or `updateContentCommand`, where a prebuild can do it, and why quick per-person steps belong in `postCreateCommand`.
+
+## GitHub Copilot
+
+**GitHub Copilot** is GitHub's AI assistant. It suggests code as you type, answers questions in a chat, makes changes across several files, reviews pull requests, and can even take an issue and open a pull request for it. It's built on large language models, which predict likely code from what they've seen; that makes it fast and often right, and sometimes confidently wrong.
+
+### In the editor
+
+In VS Code (desktop, in a codespace, and to a lesser degree in github.dev) and other editors with the Copilot extension:
+
+- **Code completions.** As you type, Copilot shows a suggestion in grey after your cursor. <kbd>Tab</kbd> accepts it; <kbd>Esc</kbd> or carrying on typing dismisses it. A comment describing what you want (`// minutes between two times, across midnight`) often gets a better suggestion.
+- **Next edit suggestions.** After you change one place, Copilot suggests the related edits elsewhere in the file.
+- **Chat.** A side panel where you can ask about the code ("why does this test fail?"), select code and ask for an explanation or a fix, or ask for tests.
+- **Agent mode.** You describe a task and Copilot edits several files, runs commands in the terminal (asking you first) and checks its own work. The changes appear in your working tree like any other edits: nothing is committed until you do it.
+- **Commit messages.** In the Source Control view, a sparkle button next to the message box drafts a commit message from the staged changes.
+
+A repository can give Copilot standing instructions in a Markdown file, `.github/copilot-instructions.md`, for example "this project uses Node's built-in test runner; write tests in `test/`; prefer small functions". Copilot reads it in chat and agent requests for that repository.
+
+### On github.com
+
+- **Copilot Chat on github.com** answers questions about a repository, a file, an issue or a pull request, from a Copilot button on those pages.
+- **Pull request summaries.** When writing a pull request description, a Copilot button can draft a summary of the changes.
+- **Copilot code review.** You can request a review from Copilot like from a teammate (station 7·3). It leaves comments and suggested changes, which you accept or dismiss.
+- **Copilot coding agent.** You assign an issue to Copilot. It works in its own environment powered by GitHub Actions, pushes commits to a new branch and opens a draft pull request, then asks you to review. You can comment on the pull request to ask for changes. Its pull requests go through the same checks and reviews as everyone's, and rules on `main` still apply.
+
+### Plans and settings
+
+There's a free Copilot plan with a monthly limit on completions and chat, and paid plans for people and organisations with more use and more features. Verified students and teachers, and maintainers of popular open-source projects, can get a paid plan for free. Which features you have depends on your plan and, at work, on your organisation's policies; GitHub's Copilot plans page has the current details.
+
+Your own settings are at **github.com/settings/copilot**. Worth knowing:
+
+- **Suggestions matching public code**: allow or block suggestions that match code in public repositories. Blocking helps you avoid copying someone else's code, with its licence, by accident.
+- What GitHub may do with your prompts and suggestions is described in the same place and in GitHub's privacy documentation. Organisations can also exclude files from Copilot altogether.
+
+## AI and commit hygiene
+
+Git doesn't know or care who (or what) typed a line. The commit has **your** name on it, and your reviewers, your users and future you will treat it as your work. So everything from station 1·8 about good commits still applies, and a few habits matter more with an AI in the loop:
+
+1. **Read every line before you stage it.** If you can't explain a line, don't commit it. Run the tests.
+2. **Check what changed, not just what you asked for.** AI tools often reformat a file, rename things, add a dependency or leave scratch files behind. `git status` and `git diff --stat` show the whole picture.
+3. **One change per commit.** Stage only the change you meant; throw away or separate the rest.
+4. **Write (or at least edit) the message.** A generated message describes *what* changed. Only you know *why*.
+5. **Never paste secrets into a chat**, and don't let an assistant "fix" a failing login by writing a key into the code (station 9·2).
+6. **Follow your project's rules about AI.** Some projects ask you to say when AI helped, in the pull request or in the commit; some don't accept AI-written code at all.
+
+Here's what that looks like. Mitu asked Copilot's agent mode to make `minutesBetween` work for journeys that cross midnight. Before committing anything, Mitu looks at everything that changed:
+
+```console run before=g7-ai-edit
+$ git status --short
+ M README.md
+ M src/time.js
+?? copilot-plan.md
+$ git diff --stat
+ README.md   | 6 +++---
+ src/time.js | 5 +++--
+ 2 files changed, 6 insertions(+), 5 deletions(-)
+$ git diff src/time.js
+diff --git a/src/time.js b/src/time.js
+index 02371ab..cb91268 100644
+--- a/src/time.js
++++ b/src/time.js
+@@ -1,6 +1,7 @@
+-// Minutes from one "HH:MM" time to a later one.
++// Minutes from one "HH:MM" time to a later one, even across midnight.
+ export function minutesBetween(from, to) {
+   const [h1, m1] = from.split(':').map(Number);
+   const [h2, m2] = to.split(':').map(Number);
+-  return (h2 * 60 + m2) - (h1 * 60 + m1);
++  const minutes = (h2 * 60 + m2) - (h1 * 60 + m1);
++  return minutes < 0 ? minutes + 24 * 60 : minutes;
+ }
+```
+
+Three things changed, but only one was asked for. The fix in `src/time.js` is right: it adds a day's worth of minutes when the answer would be negative. The README was reformatted (a new heading and some bold text), which has nothing to do with the bug, and `copilot-plan.md` is a scratch file the agent left behind. Mitu keeps only the fix:
+
+```console run
+$ git restore README.md
+$ rm copilot-plan.md
+$ git status --short
+ M src/time.js
+$ git add src/time.js
+$ git commit -m "Count journeys that cross midnight" -m "minutesBetween('23:50', '00:10') gave -1420. Add a day when the difference is negative, so it gives 20." --trailer "Assisted-by: GitHub Copilot"
+[main 571cd56] Count journeys that cross midnight
+ 1 file changed, 3 insertions(+), 2 deletions(-)
+$ git log -1
+commit 571cd563d9f7204009209d5c311b39bcf80926ed (HEAD -> main)
+Author: Mitu Akter <mitu@example.com>
+Date:   Thu Jan 1 09:22:00 2026 +0600
+
+    Count journeys that cross midnight
+
+    minutesBetween('23:50', '00:10') gave -1420. Add a day when the difference is negative, so it gives 20.
+
+    Assisted-by: GitHub Copilot
+```
+
+The first `-m` is the subject and the second becomes the body, which says why. `--trailer` (Git 2.32 and later) adds a `Key: value` line at the end of the message. `Assisted-by` isn't a rule of Git or GitHub, just one convention some projects use to record AI help; if your project has its own rule, follow that. If the README change had been worth keeping, it would get its own commit with its own message.
+
+<Callout kind="warn" title="Commits made by Copilot itself">
+When Copilot's coding agent makes commits, it is the author and the person who started the task is credited as co-author. You are still the one who merges the pull request: review it as carefully as a stranger's, run it, and ask for changes in comments.
+</Callout>
+
+## Try it
+
+A pretend `you/timetable` repository is ready. Clone it, write a dev container file with `printf` (the playground has no editor), add the Open in Codespaces badge to the README, and push. The playground can't start a codespace, but it shows the Git side exactly.
+
+<Lab title="A timetable app waiting for its dev container"
+  setup={['github create timetable --readme', 'github commit main "Add the timetable code" src/time.js="export const minutesBetween = (a, b) => 0;" package.json="{ \\"name\\": \\"timetable\\" }"']}
+  intro={'Try: git clone https://github.com/you/timetable.git, cd timetable, mkdir .devcontainer, printf \'{\\n  "image": "mcr.microsoft.com/devcontainers/base:ubuntu",\\n  "postCreateCommand": "npm ci"\\n}\\n\' > .devcontainer/devcontainer.json, cat .devcontainer/devcontainer.json, git add .devcontainer, git commit -m \'Add a dev container\', git push'} />
+
+## Challenges
+
+<Lab id="g7-1" title="A dev container, through a pull request"
+  ask="On a new branch <b>add-devcontainer</b>, add <code>.devcontainer/devcontainer.json</code> containing at least an <code>image</code> line and a <code>postCreateCommand</code> of <code>npm ci</code> (written as the JSON pair postCreateCommand: npm ci, with both words in double quotes), commit it as <b>Add a dev container</b>, push the branch, merge it on GitHub with <code>github merge add-devcontainer --delete</code>, and update your <code>main</code>."
+  setup={['github create timetable --readme', 'github commit main "Add the timetable code" src/time.js="export const minutesBetween = (a, b) => 0;"', 'git clone https://github.com/you/timetable.git', 'cd timetable']}
+  goal={[
+    ['GitHub\'s main has .devcontainer/devcontainer.json', 'g.ghFile(".devcontainer/devcontainer.json", "main") !== null'],
+    ['It names an image', '(g.ghFile(".devcontainer/devcontainer.json", "main") || "").indexOf("\\"image\\":") >= 0'],
+    ['It installs the packages after creating the container', '(g.ghFile(".devcontainer/devcontainer.json", "main") || "").indexOf("\\"postCreateCommand\\": \\"npm ci\\"") >= 0'],
+    ['Merged from add-devcontainer with the right message', 'g.msg("origin/main^2") === "Add a dev container" && !g.ghHas("add-devcontainer")'],
+    ['Your main matches GitHub\'s', 'g.pushed("main") && g.head() === "main"'],
+  ]}
+  hint={'git switch -c add-devcontainer, mkdir .devcontainer, then write the file with printf in single quotes, so the double quotes inside survive: printf \'{\\n  "image": "mcr.microsoft.com/devcontainers/base:ubuntu",\\n  "postCreateCommand": "npm ci"\\n}\\n\' > .devcontainer/devcontainer.json. Then git add .devcontainer, commit, git push -u origin add-devcontainer, github merge add-devcontainer --delete, git switch main, git pull.'}
+  solution={['git switch -c add-devcontainer', 'mkdir .devcontainer', 'printf \'{\\n  "image": "mcr.microsoft.com/devcontainers/base:ubuntu",\\n  "postCreateCommand": "npm ci"\\n}\\n\' > .devcontainer/devcontainer.json', 'git add .devcontainer', 'git commit -m "Add a dev container"', 'git push -u origin add-devcontainer', 'github merge add-devcontainer --delete', 'git switch main', 'git pull']} />
+
+<Lab id="g7-2" title="Commit only the fix"
+  ask="Copilot fixed <code>src/time.js</code>, but it also rewrote <code>README.md</code> and left a scratch file, <code>copilot-plan.md</code>. Commit <b>only</b> the change to <code>src/time.js</code>, with the message <b>Count journeys that cross midnight</b>. Throw away the README change, delete the scratch file, and push, leaving nothing uncommitted."
+  setup={['github create timetable --readme', 'github commit main "Add the timetable code" src/time.js="export const minutesBetween = (a, b) => b - a;"', 'git clone https://github.com/you/timetable.git', 'cd timetable', 'echo "export const minutesBetween = (a, b) => (b - a + 1440) % 1440;" > src/time.js', 'echo "# TIMETABLE (rewritten by AI)" > README.md', 'echo "1. find the bug 2. fix it" > copilot-plan.md']}
+  goal={[
+    ['GitHub has the fix in src/time.js', 'g.ghFile("src/time.js", "main") === "export const minutesBetween = (a, b) => (b - a + 1440) % 1440;"'],
+    ['README.md is unchanged on GitHub and in your folder', 'g.ghFile("README.md", "main") === "# timetable" && g.file("README.md") === "# timetable"'],
+    ['The scratch file is gone and was never committed', 'g.file("copilot-plan.md") === null && g.ghFile("copilot-plan.md", "main") === null'],
+    ['One new commit, Count journeys that cross midnight, pushed', 'g.ghMsgs("main")[0] === "Count journeys that cross midnight" && g.ghCount("main") === 3 && g.pushed("main")'],
+    ['Nothing is left uncommitted', 'g.clean()'],
+  ]}
+  hint="git status and git diff first. git restore README.md throws away that change; rm copilot-plan.md deletes the untracked file. Then git add src/time.js, commit and push."
+  solution={['git status', 'git diff', 'git restore README.md', 'rm copilot-plan.md', 'git add src/time.js', 'git commit -m "Count journeys that cross midnight"', 'git push']} />
+
+<Lab id="g7-3" title="One click to start"
+  ask="Add the Open in Codespaces badge for <code>you/timetable</code> on a new last line of <code>README.md</code>: the image <code>https://github.com/codespaces/badge.svg</code> with the alt text <b>Open in GitHub Codespaces</b>, linked to <code>https://codespaces.new/you/timetable</code>. Commit as <b>Add an Open in Codespaces badge</b> and push to <code>main</code>."
+  setup={['github create timetable --readme', 'github commit main "Add a dev container" .devcontainer/devcontainer.json="{\\n  \\"image\\": \\"mcr.microsoft.com/devcontainers/base:ubuntu\\"\\n}"', 'git clone https://github.com/you/timetable.git', 'cd timetable']}
+  goal={[
+    ['The README has the badge image', '(g.ghFile("README.md", "main") || "").indexOf("[![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)]") >= 0'],
+    ['The badge links to codespaces.new', '(g.ghFile("README.md", "main") || "").indexOf("](https://codespaces.new/you/timetable)") >= 0'],
+    ['The heading is still the first line', '(g.ghFile("README.md", "main") || "").split("\\n")[0] === "# timetable"'],
+    ['The newest commit on GitHub is Add an Open in Codespaces badge', 'g.ghMsgs("main")[0] === "Add an Open in Codespaces badge" && g.pushed("main")'],
+  ]}
+  hint="echo '[![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/you/timetable)' >> README.md, then git commit -am 'Add an Open in Codespaces badge' and git push."
+  solution={['echo "[![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/you/timetable)" >> README.md', 'git commit -am "Add an Open in Codespaces badge"', 'git push']} />
+
+### Challenge 4: github.dev, then a codespace (on github.com)
+
+Use a repository of yours that has a README.
+
+1. Open it in github.dev. Fix or add a sentence in the README, and commit it to a **new branch** called `readme-tweak` from the Source Control view. Where does the commit end up?
+2. Try to run `ls` in github.dev. What happens?
+3. Create a codespace on `readme-tweak`. In its terminal, run `git log --oneline -3` and `git config user.name`. What do you see?
+4. Make another small change in the codespace, then commit and push it from the terminal.
+5. Stop the codespace, then delete it. Where do you check that it's gone, and that your usage this month is what you expect?
+
+<details>
+<summary>Solution</summary>
+
+1. Press <kbd>.</kbd> on the repository page. Edit `README.md`, open **Source Control**, press **+** to stage it, type a message, then click the branch name in the bottom-left corner and create the new branch `readme-tweak` (or choose **Commit &amp; Push** and pick the option to commit to a new branch, if it asks). The commit goes straight to GitHub, on `readme-tweak`; GitHub may offer to open a pull request for it.
+2. There's no terminal to type it in. Opening one (for example from the **Terminal** menu) offers to continue in a codespace instead, because github.dev can't run commands.
+3. **Code &gt; Codespaces**, then the **...** menu, **New with options**, branch `readme-tweak`, **Create codespace**. `git log` shows your github.dev commit on top: the codespace cloned the branch from GitHub. `git config user.name` shows your name from your GitHub account.
+4. For example: `echo "Edited in a codespace." >> README.md`, `git commit -am "Add a line from a codespace"`, `git push`. The push works without signing in: the codespace already has a token for this repository.
+5. At **github.com/codespaces**, use the codespace's **...** menu: **Stop codespace**, then **Delete**. Or `gh codespace stop` and `gh codespace delete`. Your usage is in your account's billing settings, under Codespaces. A few minutes of a 2-core machine is a tiny fraction of the free amount.
+</details>
+
+## When things go wrong
+
+- **Pressing <kbd>.</kbd> does nothing.** The page's focus was in a text box, or you're on a page that isn't a repository, file or pull request. Click on an empty part of the page and try again, or change the address to `github.dev`.
+- **The codespace was built from the default image, not your dev container.** The file must be at `.devcontainer/devcontainer.json` (or `.devcontainer.json` at the top) **on the branch you created the codespace from**. A codespace made from `main` before your pull request was merged won't have it.
+- **"This codespace is currently running in recovery mode".** Building your dev container failed, so GitHub started a basic container instead so you can fix it. Open the creation log (the Command Palette has **Codespaces: View Creation Log**), fix `devcontainer.json`, and run **Codespaces: Rebuild Container**.
+- **The `postCreateCommand` failed.** Read the creation log. With `npm ci`, the usual cause is a missing or out-of-date `package-lock.json`.
+- **You can't create a codespace.** You may have used your included amount for the month with no budget set to allow more, or an organisation may not allow codespaces for its repositories. Your billing settings, or the organisation's admins, can tell you.
+- **Your work vanished.** The codespace was deleted after its retention period, and the work wasn't pushed. Push before you stop for the day.
+- **A port's page asks you to sign in or says it's not found.** Forwarded ports are private by default: only you, signed in to GitHub, can open them. Make the port public (right-click it in the **Ports** panel) only to share it on purpose.
+- **Copilot's suggestion uses a function that doesn't exist.** It happens. Read the code, run it, and check documentation; don't commit what you haven't tried.
+
+## Quiz
+
+<Quiz q={[
+  {q: 'You want to fix a typo in a README from a library computer, with nothing installed. What is quickest and free?', o: ['Install Git and clone the repository', 'Create a 4-core codespace', 'Press . on the repository page to open github.dev, edit, and Commit & Push', 'Ask Copilot to email the fix'], a: 2, w: 'github.dev is an editor in the browser with a Source Control view. It starts instantly and costs nothing; it just cannot run code.'},
+  {q: 'Which of these does github.dev NOT have?', o: ['Search across the repository', 'A terminal to run commands and tests', 'Committing and pushing', 'Creating branches'], a: 1, w: 'github.dev runs in your browser tab with no computer behind it, so there is no terminal. For that you need a codespace or your own machine.'},
+  {q: 'A codespace is stopped but not deleted. What are you still billed for?', o: ['Storage: the codespace still takes up disk space while it exists', 'Compute, at half price', 'Nothing at all', 'Only the Copilot time'], a: 0, w: 'Compute counts only while a codespace runs; storage counts for as long as it exists, running or stopped. Delete codespaces you no longer need.'},
+  {q: 'Where does a project keep the description of its development environment, for Codespaces and for VS Code Dev Containers?', o: ['In the repository settings on GitHub', 'In each contributor\'s VS Code settings', 'In a GitHub Actions secret', 'In .devcontainer/devcontainer.json, committed to the repository'], a: 3, w: 'devcontainer.json is an ordinary committed file following the open Dev Containers standard, so the same environment can be built in the cloud or locally.'},
+  {q: 'Copilot fixed your bug but also reformatted two unrelated files. What should go in the commit?', o: ['Everything: Copilot knows best', 'Only the fix; restore or separately commit the unrelated changes, and write a message that says why', 'Nothing: AI code must never be committed', 'Everything, with the message Copilot changes'], a: 1, w: 'You own the commit. Keep it to one change you have read and tested; check git status and git diff to see everything the tool touched.'},
+]} />
+
+## Exercises
+
+<details>
+<summary>1. A dev container for a Python project</summary>
+
+Rafi's weather app is Python 3.12, with its packages listed in `requirements.txt`, and runs a small web server on port 5000. Write a `devcontainer.json` that gives contributors Python 3.12, installs the packages, forwards the port with the label **Weather**, and installs the Python extension (`ms-python.python`).
+
+Answer:
+
+```json
+{
+  "name": "Weather",
+  "image": "mcr.microsoft.com/devcontainers/python:3.12",
+  "forwardPorts": [5000],
+  "portsAttributes": {
+    "5000": { "label": "Weather" }
+  },
+  "postCreateCommand": "pip install -r requirements.txt",
+  "customizations": {
+    "vscode": {
+      "extensions": ["ms-python.python"]
+    }
+  }
+}
+```
+
+Microsoft's `python` dev container image comes with Python installed, so no feature is needed. Another correct answer starts from `mcr.microsoft.com/devcontainers/base:ubuntu` and adds the feature `ghcr.io/devcontainers/features/python:1` with `{ "version": "3.12" }`.
+</details>
+
+<details>
+<summary>2. Where is the money going?</summary>
+
+Nadia's billing page shows Codespaces storage far higher than she expected, though she only codes an hour a week. Her codespaces list shows eleven codespaces, all stopped, some from months ago, each on an 8-core machine. What is causing the cost, and what three changes would you suggest?
+
+Answer: storage. Each of the eleven stopped codespaces still exists and uses storage every day. (Compute isn't the problem: they're stopped, though an 8-core machine does use compute four times as fast as a 2-core one when it runs.) Suggestions: (1) delete the codespaces she doesn't need, after pushing anything worth keeping; (2) shorten the default retention period in **Settings &gt; Codespaces**, so stopped codespaces are deleted automatically; (3) choose a 2-core machine for new codespaces unless the project needs more, and reopen one codespace instead of creating a new one each time.
+</details>
+
+<details>
+<summary>3. Review an AI commit</summary>
+
+Sam's pull request has one commit, with the message `Update files`. `git show --stat` lists `src/time.js` (12 lines changed), `package.json` (a new dependency, `moment`), `package-lock.json` (3,000 lines), `.env` (new) and `README.md` (the whole file reformatted). Sam says Copilot did it while fixing the midnight bug. What do you ask Sam to change?
+
+Answer:
+
+1. **Remove `.env` from the commit** and check what's in it: if it holds a real key, that key must be revoked (station 9·2). Add `.env` to `.gitignore`.
+2. **Ask why `moment` is needed.** The fix is one line of arithmetic; a new dependency (and a 3,000-line lock file change) needs a reason, or should go.
+3. **Split the work:** one commit for the fix in `src/time.js`, and the README reformatting in its own commit or pull request, if it's wanted at all.
+4. **Write a real message**, such as `Count journeys that cross midnight`, with a body saying what was wrong.
+5. **Add a test** for a journey across midnight, and make sure CI passes.
+</details>
+
+## Build: a dev container that gives anyone a ready-to-code project in one click
+
+Do this with one of your own projects on GitHub (the timetable app from line 8 is ideal):
+
+1. In a clone on your computer, make a branch: `git switch -c add-devcontainer`.
+2. Create `.devcontainer/devcontainer.json`. Start from Mitu's above, then change it for your project: the right language (a feature or an image), the command that installs your packages in `postCreateCommand`, your app's port in `forwardPorts`, and the extensions your project uses.
+3. Make sure the install command really works from a fresh clone: for Node, `package-lock.json` must be committed.
+4. Commit (`Add a dev container`), push the branch, and open a pull request.
+5. On the branch, **Code &gt; Codespaces &gt; Create codespace on add-devcontainer**. Wait for it to build, then check: the right version (`node --version` or `python --version`), packages installed, extensions there, `README.md` open. Start your app and open the forwarded port. If anything's wrong, fix `devcontainer.json`, commit and push from inside the codespace, and run **Codespaces: Rebuild Container**.
+6. Merge the pull request, then add the badge to your README: `[![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/YOU/REPO)`. Commit and push.
+7. Ask a friend (or use a private browser window with a second account) to press the badge. Their codespace should open ready to run, with no instructions needed.
+8. Stop and delete the codespaces you made, and look at your usage in your billing settings.
+9. Optional: if you have VS Code and Docker on your computer, install the **Dev Containers** extension, open the project folder and choose **Reopen in Container**. You get the same environment locally, for free.
+
+| Command or key | What it does |
+| --- | --- |
+| <kbd>.</kbd> on a repository page | Open it in github.dev |
+| **Code &gt; Codespaces &gt; Create codespace** | Start a codespace on a branch |
+| `gh codespace create`, `list`, `code`, `ssh` | Make, list, open and connect to codespaces from your terminal |
+| `gh codespace stop`, `delete` | Stop compute charges; remove the codespace and its storage |
+| `.devcontainer/devcontainer.json` | The project's environment: image, features, ports, setup commands, extensions |
+| `postCreateCommand` | Run once after the container is made, such as `npm ci` |
+| **Codespaces: Rebuild Container** | Apply changes to `devcontainer.json` |
+| `https://codespaces.new/OWNER/REPO` | One-click link to a new codespace |
+| `.github/copilot-instructions.md` | Standing instructions for Copilot in this repository |
+| `git diff --stat`, `git restore FILE` | See everything a tool changed, and throw away what you don't want |
+| `git commit --trailer "Key: value"` | Add a trailer line to the message (Git 2.32 and later) |

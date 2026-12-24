@@ -1,0 +1,2 @@
+# s3: Sam approves pull request #6, CodeQL passes, and it is squash-merged; the branch is deleted
+as Sam sam@example.com mitu/timetable 'git fetch -q && git switch -q main && git merge -q --ff-only origin/main && git merge -q --squash origin/fix-hello-xss && GIT_AUTHOR_NAME="Mitu Akter" GIT_AUTHOR_EMAIL="mitu@example.com" git commit -q -m "Escape the name on the hello page (#6)" && git push -q && git push -q origin --delete fix-hello-xss'

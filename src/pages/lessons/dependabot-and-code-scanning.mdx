@@ -1,0 +1,772 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Dependabot, code scanning and security advisories"
+line: s
+module: s3
+meta: "about 60 minutes · real Git sessions · 1 playground · 4 challenges · 5-question quiz · 3 exercises"
+lede: "Most of the code in your project was written by strangers, and some of it has known holes. Learn how GitHub's dependency graph and Dependabot warn you and open pull requests that fix them, how CodeQL code scanning finds holes in the code you write yourself, and how a SECURITY.md, private vulnerability reporting and security advisories let people tell you about a problem safely and warn everyone once it's fixed."
+---
+import Fig from '../../components/Fig.astro';
+import Lab from '../../components/Lab.astro';
+import Quiz from '../../components/Quiz.astro';
+import Callout from '../../components/Callout.astro';
+
+## The picture
+
+<Fig name="s3-loop" caption="Three ways a security problem reaches a project. A hole in a library you use arrives as a Dependabot alert and a pull request. A hole in your own code is found by a CodeQL scan. A hole that someone else finds should reach you privately, be fixed in private, and end as a published advisory, which goes into the GitHub Advisory Database and warns every project that uses yours." />
+
+Three ideas carry this lesson:
+
+1. **Most of your code is other people's, so watch it.** GitHub reads your manifest and lock files to build a **dependency graph**, compares it with the **GitHub Advisory Database** of known holes, and **Dependabot** tells you when a version you use is affected, then opens a pull request that moves you to a fixed version.
+2. **Your own code needs a security reviewer too.** **Code scanning with CodeQL** reads your code on every push and pull request, follows untrusted data from where it comes in to where it does damage, and marks the exact line in the pull request.
+3. **Give finders a private door, and use it well.** A `SECURITY.md` says how to report a problem; **private vulnerability reporting** lets them do it on GitHub without telling the world; a **security advisory** is where you fix it in private, then publish the fixed version and the warning together.
+
+## The project: a timetable web app
+
+Mitu and Sam's timetable app has grown a small web server written in Node.js. Like almost every real project, most of what runs isn't their code: `express` serves the pages and `lodash` sorts the classes. Mitu clones it:
+
+```console run setup=s3-timetable
+$ git clone https://github.com/mitu/timetable.git
+Cloning into 'timetable'...
+done.
+$ cd timetable
+$ cat package.json
+{
+  "name": "timetable",
+  "version": "1.2.0",
+  "private": true,
+  "scripts": {
+    "start": "node app.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "lodash": "^4.17.20"
+  },
+  "devDependencies": {
+    "eslint": "^9.17.0"
+  }
+}
+```
+
+`package.json` is the **manifest**: the list of packages the project asks for. `^4.17.20` means "4.17.20 or any later 4.x". The **lock file**, `package-lock.json`, records the exact version that was installed, including every package those packages need in turn (**transitive dependencies**: `express` alone brings in about thirty). Two direct dependencies here really mean dozens of packages from people Mitu has never met, and a hole in any of them is a hole in the timetable app.
+
+Every language has the same pair of files: `requirements.txt` or `pyproject.toml` with `poetry.lock` or `uv.lock` for Python, `pom.xml` or `build.gradle` for Java, `Gemfile` and `Gemfile.lock` for Ruby, `go.mod` and `go.sum` for Go, `Cargo.toml` and `Cargo.lock` for Rust, `*.csproj` for .NET. Your workflow files are dependencies too: every `uses: actions/checkout@v4` runs someone else's code.
+
+## The dependency graph
+
+GitHub reads those files from your repository and builds the **dependency graph**: a list of every package your project uses, at which version, and where it was declared. It's on by default for public repositories, and free to turn on for private ones. See it under **Insights &gt; Dependency graph**:
+
+| Tab | What it shows |
+| --- | --- |
+| **Dependencies** | Every package, grouped by manifest, with its version and licence. Packages with known holes are flagged. Transitive dependencies appear when there's a lock file |
+| **Dependents** | Public repositories and packages that use *yours* (for packages published to a registry) |
+| **Dependabot** | When Dependabot last checked each ecosystem for updates, with a button to check now (once version updates are on, below) |
+
+Two more things live on that page. **Export SBOM** downloads a *software bill of materials*: the whole list in a standard format (SPDX), which some customers and governments now ask for. And for build systems whose dependencies can't be read from a file, such as Gradle builds, a workflow can send the list to GitHub through the **dependency submission API** (GitHub offers automatic dependency submission for some of these in the same settings).
+
+<Callout kind="tip" title="Commit your lock file">
+Without a lock file, GitHub only sees the ranges in your manifest (<code>^4.17.20</code>) and can't tell which exact versions you run, nor see any transitive dependencies. Applications should always commit their lock file. It also makes every install, on every computer and in CI, the same.
+</Callout>
+
+## Dependabot alerts
+
+The **GitHub Advisory Database** (github.com/advisories) is a public list of known security holes in open source packages: which package, which versions are affected, which version fixes it, and how serious it is. GitHub's security team reviews advisories from many sources, including the national CVE list and advisories that maintainers publish on GitHub (the end of this lesson).
+
+A **Dependabot alert** is GitHub joining the two lists: "your dependency graph contains a version that an advisory says is vulnerable". It's checked whenever a new advisory is added and whenever your dependencies change. Alerts are free for every repository. Turn them on in **Settings &gt; Advanced Security** (called **Code security**, or **Code security and analysis**, on some accounts): next to **Dependabot alerts**, press **Enable**. GitHub then emails or notifies the people who look after the repository's security, and lists the alerts on the repository's **Security** tab, under **Dependabot**.
+
+A day after Mitu turns them on, one appears. An alert page tells you:
+
+- **The package and the advisory**: here, `lodash`, a command injection hole in its `template` function.
+- **Severity**: Low, Moderate, High or Critical, worked out from a standard score (CVSS) that weighs how easy the hole is to use and how bad the damage is.
+- **Affected and patched versions**: versions below 4.17.21 are affected; 4.17.21 is the first fixed one.
+- **Where you use it**: the manifest and lock file, and whether it's a direct or a transitive dependency, and a runtime or development one.
+- **What to do**: a link to the Dependabot pull request if there is one, or a button to create one.
+
+You don't have to fix every alert the same day. Read it and ask: *does my project use the vulnerable part, and could an attacker reach it?* Then fix it (usually by merging Dependabot's pull request), or **Dismiss** it with an honest reason: *A fix has already been started*, *No bandwidth to fix this*, *Risk is tolerable to this project*, *This alert is inaccurate or incorrect*, or *Vulnerable code is not actually used*. A dismissed alert stays in the list under **Closed**, with your reason, so the team can see why. For noisy projects, **Dependabot rules** (auto-triage rules) can dismiss or snooze whole groups of alerts automatically, such as low-severity alerts in development-only dependencies.
+
+<Callout kind="note" title="Check on your own computer too">
+Package managers have their own audit commands that use similar databases: <code>npm audit</code> for Node, <code>pip-audit</code> for Python, <code>cargo audit</code> for Rust, <code>bundle audit</code> for Ruby. They're handy before you push, and in CI. They need the network, so they aren't run here.
+</Callout>
+
+## Dependabot security updates
+
+An alert tells you there's a problem; a **security update** fixes it. With **Dependabot security updates** turned on (same settings page, the line below alerts), Dependabot opens a pull request for each alert it can fix, moving the package to the lowest version that isn't vulnerable. It's free for every repository, and it doesn't need any configuration file.
+
+The pull request arrives from the author `dependabot[bot]`, on a branch named after the package and version. To Git, it's just a branch somebody else pushed, so Mitu can look at it like any other ([line 3, station 2](/learn-git/lessons/remotes/)):
+
+```console run before=s3-dependabot
+$ git fetch
+From https://github.com/mitu/timetable
+ * [new branch]      dependabot/npm_and_yarn/lodash-4.17.21 -> origin/dependabot/npm_and_yarn/lodash-4.17.21
+$ git log -1 --format="%an%n%n%B" origin/dependabot/npm_and_yarn/lodash-4.17.21
+dependabot[bot]
+
+Bump lodash from 4.17.20 to 4.17.21
+
+Bumps [lodash](https://github.com/lodash/lodash) from 4.17.20 to 4.17.21.
+- [Release notes](https://github.com/lodash/lodash/releases)
+- [Commits](https://github.com/lodash/lodash/compare/4.17.20...4.17.21)
+
+---
+updated-dependencies:
+- dependency-name: lodash
+  dependency-version: 4.17.21
+  dependency-type: direct:production
+...
+
+Signed-off-by: dependabot[bot] <support@github.com>
+$ git diff --stat main...origin/dependabot/npm_and_yarn/lodash-4.17.21
+ package-lock.json | 6 +++---
+ package.json      | 2 +-
+ 2 files changed, 4 insertions(+), 4 deletions(-)
+$ git diff main...origin/dependabot/npm_and_yarn/lodash-4.17.21 -- package.json
+diff --git a/package.json b/package.json
+index 658bc7c..288b81d 100644
+--- a/package.json
++++ b/package.json
+@@ -8,7 +8,7 @@
+   },
+   "dependencies": {
+     "express": "^4.21.2",
+-    "lodash": "^4.17.20"
++    "lodash": "^4.17.21"
+   },
+   "devDependencies": {
+     "eslint": "^9.17.0"
+```
+
+The commit message follows a fixed pattern: a subject line saying what was bumped, links to the package's release notes and commits, and a small block of metadata (which tools such as the auto-merge workflow below can read). The change is exactly what it says: the minimum version in the manifest goes up, and the lock file now records 4.17.21. On GitHub, the pull request's description also shows the release notes, the changelog, the commits between the two versions, and a **compatibility score**: how often this same update passed other projects' CI.
+
+Reviewing a dependency bump is mostly about one question: *does the project still work?* That's what CI is for ([line 8, station 2](/learn-git/lessons/continuous-integration/)): the pull request runs your tests on the new version. For a big jump, read the release notes for breaking changes, and if you want to try it yourself, check the branch out and run the app:
+
+```console
+$ git switch dependabot/npm_and_yarn/lodash-4.17.21
+$ npm ci
+$ npm test
+```
+
+The tests pass, so Mitu presses **Squash and merge** ([line 7, station 2](/learn-git/lessons/pull-requests/)) and GitHub deletes the branch. Back on the laptop:
+
+```console run before=s3-merge-dependabot
+$ git pull
+From https://github.com/mitu/timetable
+   9401751..819e203  main       -> origin/main
+Updating 9401751..819e203
+Fast-forward
+ package-lock.json | 6 +++---
+ package.json      | 2 +-
+ 2 files changed, 4 insertions(+), 4 deletions(-)
+$ git fetch --prune
+From https://github.com/mitu/timetable
+ - [deleted]         (none)     -> origin/dependabot/npm_and_yarn/lodash-4.17.21
+$ git log --format="%h %an: %s" -2
+819e203 dependabot[bot]: Bump lodash from 4.17.20 to 4.17.21 (#4)
+9401751 Sam: Start timetable web app
+```
+
+As soon as the fix reaches the default branch, the dependency graph updates and GitHub closes the alert as **fixed** by itself.
+
+### Talking to Dependabot
+
+You steer Dependabot by commenting on its pull request. A few of the commands it understands:
+
+| Comment | What Dependabot does |
+| --- | --- |
+| `@dependabot rebase` | Rebases the pull request onto the newest base branch |
+| `@dependabot recreate` | Throws the branch away and makes it again from scratch (also undoes any edits people pushed to it) |
+| `@dependabot ignore this major version` | Closes it and stops proposing this major version (also `minor version`, or `dependency` for all of it) |
+| `@dependabot close` | Closes it without merging, and won't recreate it |
+
+Dependabot keeps its own pull requests up to date: if `main` moves and the update now conflicts, it rebases by itself. That stops if someone else pushes commits to its branch, because it won't overwrite your work. So don't commit on a Dependabot branch to "help" it; if its change needs a follow-up (a renamed function in a new major version), open your own branch, or comment `@dependabot recreate` to start over.
+
+### When Dependabot can't fix it
+
+Sometimes the alert says Dependabot couldn't open a pull request. Usually the fixed version is a new major version that other packages don't accept yet, or the vulnerable package is a transitive dependency that its parent pins to an old version. Then the fix is yours, made like any other change on a branch (challenge 2):
+
+- Update the parent package if a newer version of it has moved on.
+- Update the package itself: `npm install lodash@4.17.21`, `pip install --upgrade "jinja2>=3.1.6"` and so on, then commit the manifest and lock file.
+- Force a transitive version when the parent hasn't caught up: npm's `overrides` field in `package.json`, Yarn's `resolutions`, a constraint file for pip.
+- If none is possible, dismiss the alert with the honest reason, and add a note to the project's issues so it's revisited.
+
+## Dependabot version updates
+
+Security updates only move you when there's a known hole. **Version updates** keep everything current all the time, so that when a hole *is* found, the fix is a small step from where you are and not a leap across three major versions. [Line 8, station 5](/learn-git/lessons/releasing/) introduced them; here's the full configuration Mitu commits, `.github/dependabot.yml`:
+
+```yaml
+version: 2
+updates:
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+      timezone: "Asia/Dhaka"
+    open-pull-requests-limit: 5
+    groups:
+      dev-tools:
+        dependency-type: "development"
+        update-types: ["minor", "patch"]
+    ignore:
+      - dependency-name: "express"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    groups:
+      actions:
+        patterns: ["*"]
+```
+
+| Key | What it means here |
+| --- | --- |
+| `version: 2` | The file format's version; always 2 |
+| `package-ecosystem`, `directory` | Which package manager, and the folder holding its manifest. For `github-actions`, `/` means "look in `.github/workflows`" |
+| `schedule` | How often to check: `daily`, `weekly` or `monthly` (newer options exist too); `day`, `time` and `timezone` pin it to a moment that suits the team |
+| `open-pull-requests-limit` | At most five open version-update pull requests for npm at once (the default is 5). Security updates don't count towards it |
+| `groups` | Bundle updates into one pull request: all minor and patch updates of development tools together, and every action together |
+| `ignore` | Never propose a new *major* version of `express`; the team will move to Express 5 on purpose, not by robot |
+
+Other useful keys: `labels` and `assignees` for its pull requests, `commit-message` with a `prefix` (station 8·5 uses `chore`), `target-branch` to update a branch other than the default, and `directories` (plural) for several folders at once. Code owners from `CODEOWNERS` are asked to review its pull requests like anyone else's ([line 7, station 3](/learn-git/lessons/code-review/)). The settings in this file also apply to security updates for the same ecosystem, and a group can be marked `applies-to: security-updates` to bundle those instead.
+
+<Callout kind="warn" title="Don't drown in pull requests">
+A project with 40 dependencies on a daily schedule can get a dozen pull requests a week, and a team that stops reading them is worse off than one that never turned them on. Start weekly or monthly, group the low-risk ones, and merge them as a habit (one person, one morning a week). Dependabot pull requests that sit unmerged for weeks fall behind and need rebasing anyway.
+</Callout>
+
+### Auto-merge the safe ones
+
+If your tests are good, patch updates can merge themselves. Turn on **Allow auto-merge** (Settings &gt; General), require your CI check to pass ([line 7, station 4](/learn-git/lessons/protected-branches/)), and add this workflow:
+
+```yaml workflow
+name: Dependabot auto-merge
+on: pull_request
+
+permissions:
+  contents: read
+
+jobs:
+  automerge:
+    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Read Dependabot's metadata
+        id: meta
+        uses: dependabot/fetch-metadata@v2
+      - name: Turn on auto-merge for patch updates
+        if: steps.meta.outputs.update-type == 'version-update:semver-patch'
+        run: gh pr merge --auto --squash "$PR_URL"
+        env:
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+```
+
+It only runs for pull requests opened by `dependabot[bot]`. `dependabot/fetch-metadata` reads the metadata block you saw in the commit message, and for a patch update the last step switches on auto-merge, so GitHub merges once the required checks pass. A failing test still stops it. Workflows started by Dependabot get a read-only token and can't read your normal Actions secrets (only secrets saved under **Settings &gt; Secrets and variables &gt; Dependabot**), which is why this job asks for the two write permissions it needs.
+
+## Code scanning with CodeQL
+
+Dependabot watches the code you *use*. Your own code can be just as dangerous. Here's the timetable app's greeting page:
+
+```console run
+$ grep -n -A2 "/hello" app.js
+14:app.get("/hello", (req, res) => {
+15-  res.send("<h1>Hello, " + req.query.name + "!</h1>");
+16-});
+```
+
+It puts whatever is in the address after `?name=` straight into the page. Visit `/hello?name=Mitu` and you get a friendly greeting. Send someone a link with a `<script>` in the name, and their browser runs it as if the timetable site had sent it. That's **cross-site scripting** (XSS), one of the commonest holes on the web, and nothing in a dependency caused it.
+
+**Code scanning** looks for mistakes like this in your own code. GitHub's engine for it is **CodeQL**: it turns your code into a database (every function, call and value, and how data flows between them), then runs hundreds of security queries against it. A query such as "reflected cross-site scripting" asks: is there a path from a **source** (data an attacker controls, like `req.query.name`) to a **sink** (a place where it's dangerous, like an HTML response) that doesn't pass through a **sanitiser** (escaping)? Each path it finds becomes an **alert**, with the line, an explanation, and the steps from source to sink.
+
+CodeQL understands C and C++, C#, Go, Java and Kotlin, JavaScript and TypeScript, Python, Ruby, Swift, and GitHub Actions workflows (where it finds things like untrusted input in `run:` lines), with more languages being added. It's free for public repositories; private repositories need GitHub's paid **Code Security** product.
+
+### Turning it on
+
+In **Settings &gt; Advanced Security**, under **Code scanning**, next to **CodeQL analysis**, choose **Set up**. There are two kinds:
+
+| Setup | What it is | Choose it when |
+| --- | --- | --- |
+| **Default** | No file in your repository. GitHub detects your languages and scans on every push and pull request to the default branch (and protected branches), and once a week | Almost always, to start |
+| **Advanced** | GitHub commits a workflow, `.github/workflows/codeql.yml`, that you edit | You need to change when it runs, which queries it uses, or how a compiled language is built |
+
+Mitu picks advanced, to see what's inside. This is the workflow, trimmed to what the timetable needs:
+
+```yaml workflow
+name: CodeQL
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "30 2 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [javascript-typescript, actions]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+          queries: security-extended
+      - name: Analyze
+        uses: github/codeql-action/analyze@v4
+        with:
+          category: "/language:${{ matrix.language }}"
+```
+
+- **When:** every push to `main`, every pull request into it, and every Monday at 02:30 UTC. The weekly run matters: new queries are added all the time, so old code can grow new alerts.
+- **`security-events: write`** lets the job upload its results to the Security tab; nothing else gets write access.
+- **The matrix** runs one job per language: the JavaScript code, and the workflow files themselves.
+- **`build-mode: none`** analyses the source without building it, which is how interpreted languages work. Compiled languages (C, C++, Java, C#, Go, Swift) can use `autobuild` or `manual`, where you add your own build steps between the two CodeQL steps.
+- **`queries: security-extended`** runs more queries than the default suite, at the price of some more false alarms. `security-and-quality` adds code-quality checks too.
+- **`init`** and **`analyze`** are the two halves of GitHub's CodeQL action: build the database, then run the queries and upload the alerts. (This lesson uses its newest major version at the time of writing; older workflows say `@v3`, and Dependabot's `github-actions` updates will move it on for you.)
+
+### Commit the setup
+
+Mitu saves `dependabot.yml` and `codeql.yml` (in an editor, at exactly the paths shown) and sends them through a pull request like any change:
+
+```console run before=s3-files
+$ git status --short
+?? .github/
+$ git switch -c security-setup
+Switched to a new branch 'security-setup'
+$ git add .github
+$ git commit -m "Turn on Dependabot version updates and CodeQL"
+[security-setup b062ef5] Turn on Dependabot version updates and CodeQL
+ 2 files changed, 62 insertions(+)
+ create mode 100644 .github/dependabot.yml
+ create mode 100644 .github/workflows/codeql.yml
+$ git push -u origin security-setup
+To https://github.com/mitu/timetable.git
+ * [new branch]      security-setup -> security-setup
+branch 'security-setup' set up to track 'origin/security-setup'.
+```
+
+Both files only take effect once they're on the default branch, so they do nothing until pull request #5 is merged. Sam reviews it and merges it with a merge commit.
+
+### Reading an alert, and fixing it
+
+The first CodeQL run on `main` finds the greeting page. On the **Security** tab, under **Code scanning**, the alert reads **Reflected cross-site scripting**, severity **High**, pointing at line 15 of `app.js`, with **Show paths** listing the route from `req.query.name` to `res.send`. It also shows the query's help: what the problem is, an example, and how to fix it. On public repositories (and with Code Security), **Copilot Autofix** can propose a fix as a suggested change, which you review like any other suggestion.
+
+The fix is to *escape* the name: turn the characters that mean something in HTML (`&`, `<`, `>`, quotes) into harmless entities, so `<script>` shows up as text. Mitu does it on a branch, with a small helper file:
+
+```console run before=s3-merge-setup
+$ git switch main
+Switched to branch 'main'
+Your branch is up to date with 'origin/main'.
+$ git pull -q
+$ git fetch --prune -q
+$ git branch -d security-setup
+Deleted branch security-setup (was b062ef5).
+$ git switch -c fix-hello-xss
+Switched to a new branch 'fix-hello-xss'
+$ cat > escape.js <<'EOF'
+// Turn the characters that mean something in HTML into harmless entities.
+module.exports = function escapeHtml(text) {
+  return String(text)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+};
+EOF
+$ sed -i 's/^const _ = require("lodash");/&\nconst escapeHtml = require(".\/escape");/' app.js
+$ sed -i 's/req.query.name/escapeHtml(req.query.name)/' app.js
+$ git diff
+diff --git a/app.js b/app.js
+index 3255b13..b0bcc23 100644
+--- a/app.js
++++ b/app.js
+@@ -1,5 +1,6 @@
+ const express = require("express");
+ const _ = require("lodash");
++const escapeHtml = require("./escape");
+
+ const app = express();
+ const classes = [
+@@ -12,7 +13,7 @@ app.get("/week", (req, res) => {
+ });
+
+ app.get("/hello", (req, res) => {
+-  res.send("<h1>Hello, " + req.query.name + "!</h1>");
++  res.send("<h1>Hello, " + escapeHtml(req.query.name) + "!</h1>");
+ });
+
+ app.listen(3000);
+$ git add app.js escape.js
+$ git commit -m "Escape the name on the hello page" -m "Fixes the reflected cross-site scripting alert from code scanning."
+[fix-hello-xss 9cf3f7f] Escape the name on the hello page
+ 2 files changed, 11 insertions(+), 1 deletion(-)
+ create mode 100644 escape.js
+$ git push -u origin fix-hello-xss
+To https://github.com/mitu/timetable.git
+ * [new branch]      fix-hello-xss -> fix-hello-xss
+branch 'fix-hello-xss' set up to track 'origin/fix-hello-xss'.
+```
+
+In the pull request, the **CodeQL** checks run on the new code. CodeQL recognises this kind of escaping as a sanitiser, so the path from source to sink is broken, and once the pull request merges and `main` is scanned again, the alert closes as **fixed** by itself. (In a real project, a well-tested library such as `escape-html`, or a template engine that escapes by default, is better than writing your own.)
+
+Code scanning in pull requests is where it pays off most. If a pull request *adds* a problem, the alert appears as an annotation on the changed line in **Files changed**, and the code scanning check fails (by default for high and critical security alerts; the threshold is in the code scanning settings). A ruleset can make that a gate: the **Require code scanning results** rule refuses merges until the scan has run and passed (line 7, station 4).
+
+### Alerts that are wrong
+
+CodeQL is careful, but not perfect. If an alert is wrong, **Dismiss alert** and choose a reason: **False positive**, **Used in tests**, or **Won't fix**, with a comment explaining why. As with Dependabot, dismissing is a decision the whole team can see, not a way to make the red go away. If the same false alarm keeps coming back, look at whether the code could be written so that its safety is obvious, to CodeQL and to the next human reader.
+
+<Callout kind="gh" title="Other scanners, same Security tab">
+Code scanning accepts results from any tool that writes the standard SARIF format, such as linters and commercial scanners. A workflow uploads them with <code>github/codeql-action/upload-sarif</code>, and they appear beside CodeQL's alerts. A related check, the <b>dependency review</b> action (<code>actions/dependency-review-action</code>), runs in pull requests and fails if the change <i>adds</i> a dependency with a known hole, before it ever reaches <code>main</code>.
+</Callout>
+
+## SECURITY.md: how to report a problem
+
+Sooner or later, someone outside the team finds a hole. What they do next depends on what you've told them. If the only way to contact you is a public issue, the details are public too, and every attacker can read them before you have a fix. So tell them how to reach you privately.
+
+That's the job of `SECURITY.md`, the **security policy**. GitHub looks for it in the top folder, in `.github/` or in `docs/`, and links it from the **Security** tab and from **Insights &gt; Community standards**. It should say which versions get security fixes, how to report a problem privately, and what the reporter can expect. The timetable team fixes every 1.2 release, and gives the older 1.1 line security fixes for a few more months. Mitu writes the policy straight from the terminal, on a branch after the fix above has been merged and its branch deleted:
+
+```console run before=s3-merge-fix
+$ git switch main
+Switched to branch 'main'
+Your branch is up to date with 'origin/main'.
+$ git pull -q
+$ git fetch --prune -q
+$ git branch -D fix-hello-xss
+Deleted branch fix-hello-xss (was 9cf3f7f).
+$ git switch -c security-policy
+Switched to a new branch 'security-policy'
+$ cat > SECURITY.md <<'EOF'
+# Security policy
+
+## Supported versions
+
+| Version | Supported |
+| --- | --- |
+| 1.2.x | Yes |
+| 1.1.x | Security fixes only, until 30 June 2026 |
+| 1.0.x and older | No |
+
+## Reporting a vulnerability
+
+Please don't open a public issue, pull request or discussion about a security problem.
+Report it privately instead, using **Report a vulnerability** on this repository's
+Security tab: https://github.com/mitu/timetable/security/advisories/new
+If you can't use GitHub, email security@example.com.
+
+Tell us what you found, how to reproduce it, which version you used, and what an
+attacker could do with it.
+
+## What happens next
+
+- We reply within 3 working days, and keep you updated at least once a week.
+- We confirm the problem, fix it in private, and agree a publication date with you.
+- We publish a security advisory with the fixed version, and credit you if you'd like.
+EOF
+$ git add SECURITY.md
+$ git commit -m "Add a security policy"
+[security-policy 2229f49] Add a security policy
+ 1 file changed, 25 insertions(+)
+ create mode 100644 SECURITY.md
+$ git push -u origin security-policy
+To https://github.com/mitu/timetable.git
+ * [new branch]      security-policy -> security-policy
+branch 'security-policy' set up to track 'origin/security-policy'.
+```
+
+Keep the promises small enough to keep. "We reply within 3 working days" from a two-person student team is honest; "within 24 hours" isn't. An email address must be one somebody actually reads. A public repository named `.github` in your account or organisation can hold a default `SECURITY.md` for every repository that lacks its own ([line 7, station 6](/learn-git/lessons/readme-and-docs/)).
+
+## Private vulnerability reporting
+
+The address in that policy, `/security/advisories/new`, only works if **private vulnerability reporting** is on. Turn it on in **Settings &gt; Advanced Security**, next to **Private vulnerability reporting** (it's for public repositories, and an organisation can switch it on for all of its repositories at once). Then:
+
+1. The finder opens the repository's **Security** tab and presses **Report a vulnerability**.
+2. They fill in a form: a title, a description with the steps to reproduce, and, if they know them, the affected package, versions and severity.
+3. GitHub creates a **draft security advisory** that only the reporter and the repository's maintainers (admins and security managers) can see, and notifies the maintainers.
+4. The maintainers and the reporter discuss it privately on that page. The maintainers either accept it, which keeps it as a draft advisory to work on, or close it if it isn't a real problem.
+
+No email addresses to publish, no encryption keys to manage, and the whole conversation stays on GitHub next to the code.
+
+## Security advisories
+
+A **repository security advisory** is GitHub's place for handling a vulnerability in your project from private report to public warning. Open **Security &gt; Advisories**: an accepted private report is already there as a draft, or press **New draft security advisory** to start one yourself. A draft holds:
+
+| Field | What to write |
+| --- | --- |
+| Title and description | What the problem is, who is affected, how to fix or work around it. Write it for users, not attackers: no ready-made exploit |
+| Affected products | The ecosystem (npm, pip, Maven and so on), the package name, the **affected versions** (e.g. `< 1.2.1`) and the **patched versions** (`1.2.1`) |
+| Severity | Low to Critical, which GitHub can work out with its CVSS calculator from a few questions |
+| Weaknesses | The type of hole from the CWE list, such as CWE-79 for cross-site scripting |
+| Credits | The reporter, if they'd like to be named |
+| CVE identifier | Press **Request CVE** and GitHub, which can hand out CVE numbers, assigns one when you publish, so other tools and databases can refer to it |
+
+Then the work, still in private:
+
+1. **Fix it in a temporary private fork.** On the draft, **Start a temporary private fork** makes a private copy of the repository that only the advisory's collaborators can see. Clone it, fix the hole on a branch, push and open a pull request *in the fork*, and review it there. Invite the reporter as a collaborator so they can check the fix. Nothing in the public repository hints at the problem yet.
+2. **Merge and release.** When the fix is ready, merge the fork's pull request from the advisory page, which brings it into the public repository, and release the fixed version straight away: tag it ([line 3, station 6](/learn-git/lessons/tags-and-releases/)), publish the release or the package. Patch releases are for exactly this.
+3. **Publish the advisory.** Press **Publish advisory**. It becomes public on your repository's Security tab, with the CVE, the versions and the credits. For packages in supported ecosystems, GitHub reviews it for the **GitHub Advisory Database**, and from there Dependabot alerts every repository that depends on an affected version. Your advisory becomes someone else's Dependabot pull request: the loop in the picture is closed.
+
+The timetable app's hole was found by CodeQL, not by an outsider, and fixed in a public pull request because version 1.2.0 had only just come out. Mitu still releases the fix as 1.2.1, so the advisory and the security policy have a version to name:
+
+```console run
+$ git switch main
+Switched to branch 'main'
+Your branch is up to date with 'origin/main'.
+$ git log --oneline -3
+88dda36 (HEAD -> main, origin/main, origin/HEAD) Escape the name on the hello page (#6)
+9553052 Merge pull request #5 from mitu/security-setup
+b062ef5 Turn on Dependabot version updates and CodeQL
+$ git tag -a v1.2.1 -m "Version 1.2.1: escape the name on the hello page"
+$ git push origin v1.2.1
+To https://github.com/mitu/timetable.git
+ * [new tag]         v1.2.1 -> v1.2.1
+$ git describe
+v1.2.1
+```
+
+<Callout kind="warn" title="Fix first, publish second, but don't wait forever">
+Publishing an advisory before a fixed version exists tells attackers where to look and leaves users nothing to upgrade to. But sitting on a known hole for months is worse: attackers may find it too, and users can't protect themselves from a problem they don't know about. Many projects aim to publish within 90 days of a report, and sooner if the hole is already being used.
+</Callout>
+
+## Try it
+
+The pretend GitHub has `you/timetable`, and Dependabot (played by `github commit`, which signs commits as Sam) has opened a security update on its own branch. Fetch it, compare it with `main`, look at the files on both sides, then merge it the way GitHub would and tidy up. Use `github commit main "..." file=text` to play other teammates.
+
+<Lab title="A Dependabot pull request waiting for review"
+  setup={['github create timetable --readme', 'git clone https://github.com/you/timetable.git', 'cd timetable', 'echo "lodash: ^4.17.20" > package.json', 'echo "res.send(greeting + req.query.name)" > app.js', 'git add .', 'git commit -m "Start timetable web app"', 'git push', 'github commit dependabot/npm_and_yarn/lodash-4.17.21 "Bump lodash from 4.17.20 to 4.17.21" package.json="lodash: ^4.17.21"']}
+  intro="You're in ~/timetable. Try: git fetch, git branch -r, git log --oneline main..origin/dependabot/npm_and_yarn/lodash-4.17.21, git diff main origin/dependabot/npm_and_yarn/lodash-4.17.21, github merge dependabot/npm_and_yarn/lodash-4.17.21 --squash --delete, git pull, git fetch --prune" />
+
+## Challenges
+
+<Lab id="s3-1" title="Review and merge a security update"
+  ask="Dependabot opened a pull request on the branch <code>dependabot/npm_and_yarn/lodash-4.17.21</code>. Fetch it and look at what it changes. Then merge it on GitHub with <b>squash and merge</b>, deleting its branch (<code>github merge BRANCH --squash --delete</code>), bring your <code>main</code> up to date, and remove the stale remote-tracking branch."
+  setup={['github create timetable --readme', 'git clone https://github.com/you/timetable.git', 'cd timetable', 'echo "lodash: ^4.17.20" > package.json', 'git add package.json', 'git commit -m "Start timetable web app"', 'git push', 'github commit dependabot/npm_and_yarn/lodash-4.17.21 "Bump lodash from 4.17.20 to 4.17.21" package.json="lodash: ^4.17.21"']}
+  goal={[
+    ['GitHub\'s main uses lodash 4.17.21', 'g.ghFile("package.json", "main") === "lodash: ^4.17.21"'],
+    ['It was squash-merged (no merge commit on GitHub)', 'g.ghMerges("main") === 0 && g.ghMsgs("main")[0].indexOf("Bump lodash") === 0'],
+    ['The Dependabot branch is gone from GitHub', '!g.ghHas("dependabot/npm_and_yarn/lodash-4.17.21")'],
+    ['Your main matches GitHub\'s', 'g.pushed("main") && g.file("package.json") === "lodash: ^4.17.21"'],
+    ['No stale origin/dependabot/... branch is left', 'g.rb("origin/dependabot/npm_and_yarn/lodash-4.17.21") === null'],
+  ]}
+  hint="git fetch, then git diff main origin/dependabot/npm_and_yarn/lodash-4.17.21 shows the change. github merge dependabot/npm_and_yarn/lodash-4.17.21 --squash --delete merges it; then git pull and git fetch --prune."
+  solution={['git fetch', 'git diff main origin/dependabot/npm_and_yarn/lodash-4.17.21', 'github merge dependabot/npm_and_yarn/lodash-4.17.21 --squash --delete', 'git pull', 'git fetch --prune']} />
+
+<Lab id="s3-2" title="Fix it yourself when Dependabot can't"
+  ask="Dependabot's alert says it can't open a pull request: <code>package.json</code> pins lodash to exactly <code>4.17.20</code>. Fix it yourself on a new branch <b>fix/lodash</b>: change the line to <code>lodash: 4.17.21</code>, commit with the message <b>fix(deps): update lodash to 4.17.21</b>, and push the branch to GitHub with an upstream, ready for a pull request. Leave <code>main</code> alone."
+  setup={['github create timetable --readme', 'git clone https://github.com/you/timetable.git', 'cd timetable', 'echo "lodash: 4.17.20" > package.json', 'git add package.json', 'git commit -m "Pin lodash"', 'git push']}
+  goal={[
+    ['fix/lodash has lodash 4.17.21', 'g.file("package.json", "fix/lodash") === "lodash: 4.17.21"'],
+    ['The commit message is fix(deps): update lodash to 4.17.21', 'g.msg("fix/lodash") === "fix(deps): update lodash to 4.17.21"'],
+    ['fix/lodash is on GitHub, tracked by your branch', 'g.pushed("fix/lodash") && g.upstream("fix/lodash") === "origin/fix/lodash"'],
+    ['main still has the old version', 'g.file("package.json", "main") === "lodash: 4.17.20" && g.ghFile("package.json", "main") === "lodash: 4.17.20"'],
+  ]}
+  hint="git switch -c fix/lodash, then sed -i 's/4.17.20/4.17.21/' package.json, git commit -am '...', and git push -u origin fix/lodash."
+  solution={['git switch -c fix/lodash', 'sed -i "s/4.17.20/4.17.21/" package.json', 'git commit -am "fix(deps): update lodash to 4.17.21"', 'git push -u origin fix/lodash']} />
+
+<Lab id="s3-3" title="Fix a code scanning alert and release the patch"
+  ask="CodeQL reports reflected cross-site scripting in <code>app.js</code>. On a branch <b>fix-hello-xss</b>, change <code>req.query.name</code> to <code>escapeHtml(req.query.name)</code>, commit with the message <b>Escape the name on the hello page</b> and push it. Merge the pull request on GitHub with squash and merge (<code>github merge fix-hello-xss --squash --delete</code>). Then update your <code>main</code>, put an <b>annotated</b> tag <b>v1.2.1</b> on it, and push the tag."
+  setup={['github create timetable --readme', 'git clone https://github.com/you/timetable.git', 'cd timetable', 'echo "res.send(greeting + req.query.name)" > app.js', 'git add app.js', 'git commit -m "Add the hello page"', 'git tag -a v1.2.0 -m "Version 1.2.0"', 'git push --follow-tags']}
+  goal={[
+    ['GitHub\'s main escapes the name', 'g.ghFile("app.js", "main") === "res.send(greeting + escapeHtml(req.query.name))"'],
+    ['The fix was squash-merged as one commit', 'g.ghMerges("main") === 0 && g.ghCount("main") === 3'],
+    ['Your main matches GitHub\'s', 'g.pushed("main")'],
+    ['v1.2.1 is an annotated tag on the fixed main', 'g.tag("v1.2.1") === g.id("main") && g.tagMsg("v1.2.1") !== null'],
+    ['GitHub has v1.2.1', 'g.ghTag("v1.2.1") === g.gh("main")'],
+  ]}
+  hint="git switch -c fix-hello-xss, sed -i 's/req.query.name/escapeHtml(req.query.name)/' app.js, commit -am, git push -u origin fix-hello-xss. Then github merge fix-hello-xss --squash --delete, git switch main, git pull, git tag -a v1.2.1 -m '...', git push origin v1.2.1."
+  solution={['git switch -c fix-hello-xss', 'sed -i "s/req.query.name/escapeHtml(req.query.name)/" app.js', 'git commit -am "Escape the name on the hello page"', 'git push -u origin fix-hello-xss', 'github merge fix-hello-xss --squash --delete', 'git switch main', 'git pull', 'git tag -a v1.2.1 -m "Version 1.2.1: escape the name on the hello page"', 'git push origin v1.2.1']} />
+
+### Challenge 4: switch it all on for a Python project (written)
+
+Nadia's quiz game is written in Python, with its dependencies in `requirements.txt` and two workflows in `.github/workflows`. Write:
+
+1. `.github/dependabot.yml`: weekly pip updates on Saturdays, with every minor and patch update in one grouped pull request, and monthly updates of the actions in the workflows.
+2. `.github/workflows/codeql.yml`: CodeQL for the Python code and the workflows, on pushes and pull requests to `main` and once a week.
+3. A short `SECURITY.md` that only supports the newest version and sends reports to private vulnerability reporting.
+
+<details>
+<summary>Solution</summary>
+
+`.github/dependabot.yml`:
+
+```yaml
+version: 2
+updates:
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "saturday"
+    groups:
+      python-packages:
+        update-types: ["minor", "patch"]
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+```
+
+Major updates aren't in the group, so each still gets its own pull request, where its breaking changes get proper attention.
+
+`.github/workflows/codeql.yml`:
+
+```yaml workflow
+name: CodeQL
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "0 4 * * 0"
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [python, actions]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+      - uses: github/codeql-action/analyze@v4
+        with:
+          category: "/language:${{ matrix.language }}"
+```
+
+`SECURITY.md`:
+
+```markdown
+# Security policy
+
+Only the newest release gets security fixes.
+
+To report a vulnerability, use **Report a vulnerability** on the Security tab
+(private vulnerability reporting). Please don't open a public issue.
+We reply within a week.
+```
+
+Then turn on private vulnerability reporting, Dependabot alerts and security updates in **Settings &gt; Advanced Security**, because the policy points to a form that only exists when it's on. (Default setup would have done the CodeQL part without any file at all.)
+</details>
+
+## When things go wrong
+
+- **Dependabot never opens a version update.** `dependabot.yml` must be on the default branch, at exactly `.github/dependabot.yml`, and valid. Look at **Insights &gt; Dependency graph &gt; Dependabot**: it shows each ecosystem's last check, and errors such as a wrong `directory`.
+- **A Dependabot pull request fails CI and nobody looks.** Treat it like any failing pull request: read the log. A major update often needs a code change, which you make on your own branch; then close Dependabot's with `@dependabot close` or let it notice the update is done.
+- **Its pull request has conflicts.** Comment `@dependabot rebase`. If someone pushed to its branch, use `@dependabot recreate` instead.
+- **A workflow on a Dependabot pull request can't read a secret.** Dependabot runs get only Dependabot secrets and a read-only token. Add the secret under **Settings &gt; Secrets and variables &gt; Dependabot**, or set `permissions` in the job.
+- **CodeQL fails on a compiled language.** `autobuild` couldn't work out how to build it. Switch to advanced setup with `build-mode: manual` and add your build commands between `init` and `analyze`.
+- **Code scanning floods you with alerts on day one.** Start with the default query suite rather than `security-extended`, fix the high and critical ones first, and dismiss with honest reasons. New alerts in pull requests are what matter most.
+- **Someone reported a hole in a public issue.** Thank them, hide the details if you can (edit or delete the issue after copying it into a draft advisory), and point them to private reporting for next time. Then fix it as quickly as you can, since it's already public.
+
+## Quiz
+
+<Quiz q={[
+  {q: 'What does a Dependabot alert mean?', o: ['A newer version of a package exists', 'A package version in your dependency graph is listed as vulnerable in the GitHub Advisory Database', 'CodeQL found a bug in your code', 'Someone reported a hole privately'], a: 1, w: 'Alerts join your dependency graph with the Advisory Database. Newer versions without a known hole are the job of version updates, and holes in your own code are code scanning\'s.'},
+  {q: 'Why should an application commit its lock file?', o: ['GitHub refuses to build without it', 'It makes Dependabot open fewer pull requests', 'It stops CodeQL from scanning node_modules', 'It records exact versions, including transitive dependencies, so installs are repeatable and the dependency graph can see everything'], a: 3, w: 'The manifest only has ranges. The lock file pins exact versions of every package, direct and transitive, which both makes installs the same everywhere and lets GitHub check them all.'},
+  {q: 'Dependabot\'s pull request now conflicts with main, and nobody has pushed to its branch. What is the simplest fix?', o: ['Comment @dependabot rebase on the pull request', 'Close it and make the change by hand', 'Force-push main', 'Turn version updates off and on again'], a: 0, w: 'Dependabot rebases its own branches, usually by itself; the comment asks it to do so now. If someone else had pushed commits to the branch, @dependabot recreate starts it over.'},
+  {q: 'What does CodeQL look for in a query such as reflected cross-site scripting?', o: ['Packages with known holes', 'Secrets such as API keys', 'A path for untrusted data from a source to a dangerous sink with no sanitiser in between', 'Commits that are not signed'], a: 2, w: 'CodeQL builds a database of your code and follows how data flows. Escaping on the way breaks the path, and the alert closes when the fix is scanned.'},
+  {q: 'Someone finds a serious hole in your public library. What is the best order?', o: ['Public issue, fix, release', 'Private report, fix in a temporary private fork, release the patched version, publish the advisory', 'Publish the advisory, then start fixing', 'Fix it quietly and never mention it'], a: 1, w: 'Keep it private until users have a fixed version, then publish the advisory so people know to upgrade and Dependabot can alert everyone who depends on you.'},
+]} />
+
+## Exercises
+
+<details>
+<summary>1. Read Dependabot's history</summary>
+
+Your team squash-merges Dependabot's pull requests. Which commands list every dependency update that reached `main`, and show the last one in full?
+
+Answer:
+
+```console
+$ git log --oneline --author=dependabot main
+$ git log --oneline --grep="^Bump " main
+$ git show --stat $(git log -1 --format=%h --author=dependabot main)
+```
+
+`--author` matches part of the author's name, and squash merges keep the pull request's author, `dependabot[bot]`. `--grep` with `^Bump ` finds its subject lines even if someone else merged them another way. `git show --stat` lists the files the last update changed: usually just the manifest and the lock file.
+</details>
+
+<details>
+<summary>2. Triage four alerts</summary>
+
+Mitu's repository shows four Dependabot alerts. Decide what to do with each:
+
+1. Critical, in `express`, used by the web server; Dependabot has a pull request and CI passes.
+2. Moderate, in a test-only package that parses test reports; no fix exists yet.
+3. High, in `minimist`, a transitive dependency of a build tool; Dependabot can't update it because the tool pins an old version.
+4. Low, in an image library; the advisory concerns a function the app never calls.
+
+Answer: (1) Merge the pull request today and release a patch version. (2) Keep it open (a fix will come and Dependabot will offer it), or dismiss it as *Risk is tolerable* with a note, since it only runs on developers' machines and CI with trusted input. (3) Update the build tool if a newer one has moved on; if not, force the fixed version with npm's `overrides` in `package.json`, test, and commit on a branch. (4) Dismiss it as *Vulnerable code is not actually used*, saying which function and why, so a later reader can check you were right.
+</details>
+
+<details>
+<summary>3. Write the advisory</summary>
+
+Fill in the main fields of a security advisory for the timetable app's cross-site scripting hole, fixed in 1.2.1.
+
+Answer:
+
+- **Title:** Cross-site scripting in the hello page
+- **Description:** Versions before 1.2.1 put the `name` query parameter into the `/hello` page without escaping it, so a crafted link could run JavaScript in the visitor's browser on the timetable site. Upgrade to 1.2.1. If you can't upgrade, block the `/hello` route in your web server.
+- **Affected products:** ecosystem npm (or "Other" if it isn't published as a package), package `timetable`, affected versions `< 1.2.1`, patched versions `1.2.1`.
+- **Severity:** Moderate or High, from the CVSS calculator (it needs a victim to click a link).
+- **Weakness:** CWE-79, Improper Neutralization of Input During Web Page Generation (cross-site scripting).
+- **Credits:** CodeQL found it, so no reporter; for a human finder, their name or username if they agree.
+- **CVE:** request one, so the hole has a name other tools understand.
+</details>
+
+## Build: a repository with Dependabot and CodeQL turned on and a security policy
+
+Do this in a public repository of your own (a small Node or Python project is ideal; a project with an old dependency or two makes it more interesting):
+
+1. Make sure the dependency graph sees your project: commit the manifest *and* the lock file, then open **Insights &gt; Dependency graph** and check your packages are listed.
+2. In **Settings &gt; Advanced Security**, turn on **Dependabot alerts** and **Dependabot security updates**. Look at the **Security** tab a little later. If an alert appears, read it, then review and merge (or dismiss, with a reason) its pull request.
+3. On a branch, add `.github/dependabot.yml` for your package manager and for `github-actions`, with a weekly or monthly schedule and at least one group. Open a pull request, merge it, and check **Insights &gt; Dependency graph &gt; Dependabot** shows the last check.
+4. Turn on **CodeQL analysis** with **default** setup. (Or, to learn more, choose **advanced** and adapt the workflow from this lesson.) Wait for the first run on the **Actions** tab, then look under **Security &gt; Code scanning**.
+5. Make a deliberate mistake on a branch, such as sending a query parameter straight into an HTML response as in this lesson, and open a pull request. See the alert appear on the changed line. Fix it in a second commit and watch the check go green. Don't merge the mistake.
+6. Turn on **Private vulnerability reporting**, write a `SECURITY.md` that points to it, and merge it through a pull request. Open the Security tab as a visitor would (a private window, signed out or as another account) and check the policy and the **Report a vulnerability** button are there.
+7. Open **Security &gt; Advisories &gt; New draft security advisory**, fill it in for your deliberate mistake as practice, and look at the **Start a temporary private fork** button. Then close the draft without publishing it.
+
+| Command or file | What it does |
+| --- | --- |
+| `git fetch` then `git diff main...origin/dependabot/...` | See exactly what a Dependabot pull request changes |
+| `git log --author=dependabot` | List the dependency updates that reached a branch |
+| `@dependabot rebase` / `recreate` / `close` | Comments that steer Dependabot on its pull request |
+| `.github/dependabot.yml` | Version updates: ecosystems, folders, schedule, groups, ignores |
+| `.github/workflows/codeql.yml` | Advanced CodeQL setup: when to scan, which languages and queries |
+| `SECURITY.md` | Supported versions, and how to report a vulnerability privately |
+| `npm audit`, `pip-audit` | Check dependencies for known holes on your own computer |
+| `git tag -a v1.2.1` then `git push origin v1.2.1` | Release the patched version an advisory names |

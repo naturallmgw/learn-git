@@ -1,0 +1,901 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Capstone: a team project from first commit to release"
+line: s
+module: s6
+meta: "about 90 minutes · real Git sessions · 1 playground · 4 challenges · 5-question quiz · 3 exercises"
+lede: "Everything in the course, in the order a real team uses it. Mitu, Sam, Rafi and Nadia build a small website together: a repository with a licence, CI and team rules; a protected main; issues on a milestone and a board; one branch and one pull request per issue; review, a rebase onto a moving main, a tagged 1.0.0 release and a live GitHub Pages site. You follow every step in real Git, then run the same moves yourself in the playground."
+---
+import Fig from '../../components/Fig.astro';
+import Lab from '../../components/Lab.astro';
+import Quiz from '../../components/Quiz.astro';
+import Callout from '../../components/Callout.astro';
+
+## The picture
+
+<Fig name="s6-journey" caption="The whole project on one line. After three set-up commits, a ruleset closes <code>main</code> to direct pushes, so every later change arrives from a branch through a reviewed, tested pull request and is squash-merged as one commit. Mitu's branch is rebased onto Sam's work before it merges. The tag <code>v1.0.0</code> on the last commit starts the Release workflow, and every push to <code>main</code> redeploys the Pages site." />
+
+Three ideas carry this lesson:
+
+1. **Set the rails before the trains run.** On day one the team agrees how it works and writes it down as files: a licence, a README, CI, a deploy workflow, `CODEOWNERS`, a pull request template and `CONTRIBUTING.md`. Then a ruleset makes the rules real: nothing reaches `main` without a pull request, a review and a green test.
+2. **One issue, one branch, one pull request.** Every piece of work starts as an issue on the milestone, gets a short-lived branch named after it, and ends as one squashed commit on `main` that closes the issue. When `main` moves on underneath you, rebase, test and push with `--force-with-lease`.
+3. **A release is a tag on a reviewed commit.** The changelog and version go through a pull request like any change; the annotated tag `v1.0.0` on `main` is the moment of release, and workflows turn it into a GitHub Release while Pages keeps the website in step with `main`.
+
+## The team and the plan
+
+Four students are building **Exam Countdown**: a small website where you list your exams and see how many days are left to revise for each. It's plain HTML and JavaScript with no build step, so it can be served straight from GitHub Pages, and it has a few tests that run with Node.js.
+
+| Who | GitHub user | Role |
+| --- | --- | --- |
+| Mitu Akter | `mitu` | Owns the repository, sets it up, makes releases |
+| Sam | `sam` | Co-maintainer: reviews and merges |
+| Rafi | `rafi` | Developer |
+| Nadia | `nadia` | Developer, new to the project, first contribution |
+
+The goal is version **1.0.0** with four features, in two weeks. Here's where each step was taught, if you want to look back as you go:
+
+| Step | What happens | Where it was taught |
+| --- | --- | --- |
+| 1 | Create the repository, first commits | [first repository](/learn-git/lessons/first-repository/), [good commits](/learn-git/lessons/good-commits/), [README and licence](/learn-git/lessons/readme-and-docs/) |
+| 2 | CI, deploy and release workflows | [first workflow](/learn-git/lessons/actions-first-workflow/), [CI](/learn-git/lessons/continuous-integration/), [releasing](/learn-git/lessons/releasing/); Pages is line 8, station 4 |
+| 3 | Team rules, `CODEOWNERS` | [workflows](/learn-git/lessons/workflows/), [code review](/learn-git/lessons/code-review/) |
+| 4 | Protect `main` with a ruleset | [protected branches](/learn-git/lessons/protected-branches/) |
+| 5 | Issues, labels, milestone, board | [issues and Projects](/learn-git/lessons/issues-and-projects/), [GitHub CLI](/learn-git/lessons/github-cli/) |
+| 6 | Branch, commit, push, pull request | [branches](/learn-git/lessons/what-a-branch-is/), [remotes](/learn-git/lessons/remotes/), [pull requests](/learn-git/lessons/pull-requests/) |
+| 7 | Catch up with a moving `main` | [rebase](/learn-git/lessons/rebase/), [merge conflicts](/learn-git/lessons/merge-conflicts/), [rejected pushes](/learn-git/lessons/rejected-pushes/) |
+| 8 | Review and squash-merge | [code review](/learn-git/lessons/code-review/), [pull requests](/learn-git/lessons/pull-requests/), [tracking branches](/learn-git/lessons/tracking-branches/) |
+| 9 | Release 1.0.0 | [tags and releases](/learn-git/lessons/tags-and-releases/), [releasing](/learn-git/lessons/releasing/) |
+
+## Day 1: the repository
+
+### Create it on GitHub
+
+Mitu creates the repository on github.com: **New repository**, owner `mitu`, name `exam-countdown`, **Public** (Pages and most security features are free for public repositories), **Add a README file** ticked, and the **MIT License** from the licence menu ([line 7, station 6](/learn-git/lessons/readme-and-docs/)). GitHub makes the first commit with those two files. Then Mitu clones it:
+
+```console run setup=s6-start
+$ git clone https://github.com/mitu/exam-countdown.git
+Cloning into 'exam-countdown'...
+done.
+$ cd exam-countdown
+$ ls
+LICENSE
+README.md
+$ git log --oneline
+a3ccbda (HEAD -> main, origin/main, origin/HEAD) Initial commit
+```
+
+Two more settings while the repository is new, both under **Settings**:
+
+- **General &gt; Pull Requests**: untick **Allow merge commits** and **Allow rebase merging**, leaving **Allow squash merging** (the team's rule: one commit per pull request). Tick **Always suggest updating pull request branches**, **Allow auto-merge**, and **Automatically delete head branches**, so GitHub deletes each branch once its pull request is merged.
+- **Pages**: under **Build and deployment**, set **Source** to **GitHub Actions**. The deploy workflow below needs this; if you push the workflow first, its first run fails, and you re-run it after switching Pages on.
+
+### The first code
+
+The site lives in a `site` folder (that folder is what Pages publishes) and the tests in `tests`. First the page and the logic:
+
+```console run
+$ mkdir site tests
+$ cat > site/index.html <<'EOF'
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Exam Countdown</title>
+</head>
+<body>
+  <h1>Exam Countdown</h1>
+  <ul id="exams"></ul>
+  <script src="app.js"></script>
+  <script src="page.js"></script>
+</body>
+</html>
+EOF
+$ cat > site/app.js <<'EOF'
+// Exam Countdown: how many days are left until each exam.
+const DAY = 24 * 60 * 60 * 1000;
+
+function daysLeft(exam, today) {
+  return Math.round((new Date(exam.date) - new Date(today)) / DAY);
+}
+
+if (typeof module !== "undefined") module.exports = { daysLeft };
+EOF
+$ cat > site/page.js <<'EOF'
+// Draw the list of exams on the page.
+const exams = [
+  { name: "Maths", date: "2026-03-10" },
+  { name: "Physics", date: "2026-03-14" },
+];
+const today = new Date().toISOString().slice(0, 10);
+const list = document.getElementById("exams");
+for (const exam of exams) {
+  const item = document.createElement("li");
+  item.textContent = exam.name + ": " + daysLeft(exam, today) + " days";
+  list.append(item);
+}
+EOF
+```
+
+`app.js` holds the logic and works both in the browser and in Node (the last line only exports `daysLeft` when Node loads it), so it can be tested. `page.js` draws the list, using `textContent` so that whatever an exam is called is shown as text and never run as HTML (station 3's cross-site scripting). The `script` tags use relative paths (`app.js`, not `/app.js`), which matters on Pages, as you'll see.
+
+Then a tiny test runner and the first test. Real projects use `node --test` or a framework; this one prints exactly one line per test, which keeps the sessions readable:
+
+```console run
+$ cat > tests/run.js <<'EOF'
+// A tiny test runner: node tests/run.js runs every *.test.js file in this folder.
+const fs = require("node:fs");
+let failed = 0;
+global.test = (name, fn) => {
+  try {
+    fn();
+    console.log("ok - " + name);
+  } catch (e) {
+    failed++;
+    console.log("not ok - " + name + ": " + e.message.split("\n")[0]);
+  }
+};
+for (const file of fs.readdirSync(__dirname).filter((f) => f.endsWith(".test.js")).sort()) {
+  require("./" + file);
+}
+if (failed) process.exit(1);
+EOF
+$ cat > tests/days-left.test.js <<'EOF'
+const assert = require("node:assert");
+const { daysLeft } = require("../site/app.js");
+
+test("counts the days left until an exam", () => {
+  assert.strictEqual(daysLeft({ date: "2026-03-10" }, "2026-03-01"), 9);
+});
+EOF
+$ node tests/run.js
+ok - counts the days left until an exam
+$ git add site tests
+$ git commit -m "feat: count the days left until each exam"
+[main f5aa142] feat: count the days left until each exam
+ 5 files changed, 55 insertions(+)
+ create mode 100644 site/app.js
+ create mode 100644 site/index.html
+ create mode 100644 site/page.js
+ create mode 100644 tests/days-left.test.js
+ create mode 100644 tests/run.js
+```
+
+Each test file is separate, so two people adding tests never edit the same file. The commit message follows Conventional Commits ([line 1, station 8](/learn-git/lessons/good-commits/)), which the team has agreed to use.
+
+### The team's files
+
+Before anyone else starts, Mitu adds the files that make the team's way of working automatic. First, **CI** ([line 8, station 2](/learn-git/lessons/continuous-integration/)), `.github/workflows/ci.yml`: run the tests on every pull request and every push to `main`. The job's id, `test`, becomes the name of the status check the ruleset will require.
+
+```yaml workflow
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node tests/run.js
+```
+
+Second, the **Pages deploy**, `.github/workflows/pages.yml`: every push to `main` publishes the `site` folder. This is GitHub's standard shape for deploying Pages from Actions: `configure-pages` reads the Pages settings, `upload-pages-artifact` packs the folder, and `deploy-pages` publishes it to the `github-pages` environment, using the `pages: write` and `id-token: write` permissions. `concurrency` makes deploys wait in line rather than overlap.
+
+```yaml workflow
+name: Deploy the site
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deployment
+        uses: actions/deploy-pages@v4
+```
+
+Third, the **release** ([line 8, station 5](/learn-git/lessons/releasing/)), `.github/workflows/release.yml`: when a version tag like `v1.0.0` is pushed, test again, zip the site and publish a GitHub Release with generated notes.
+
+```yaml workflow
+name: Release
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node tests/run.js
+      - name: Zip the site
+        run: zip -r "exam-countdown-$GITHUB_REF_NAME.zip" site
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" "exam-countdown-$GITHUB_REF_NAME.zip" --generate-notes --verify-tag
+```
+
+Then three small text files. `.github/CODEOWNERS` ([line 7, station 3](/learn-git/lessons/code-review/)) asks for reviews automatically:
+
+```text
+# Every pull request asks Mitu or Sam to review it.
+*            @mitu @sam
+# Workflows and team rules: Mitu.
+/.github/    @mitu
+```
+
+`.github/pull_request_template.md` starts every pull request with the issue link and a test reminder ([line 9, station 5](/learn-git/lessons/maintaining/)):
+
+```markdown
+Closes #
+
+## What this changes
+
+## How I tested it
+
+- [ ] `node tests/run.js` passes
+```
+
+And `CONTRIBUTING.md` writes down the workflow the team chose ([line 7, station 1](/learn-git/lessons/workflows/)), so nobody has to remember it:
+
+```markdown
+# How we work
+
+- **Workflow:** GitHub flow. `main` is always ready to deploy; every change is a branch and a pull request.
+- **Branches:** issue number and a short name, e.g. `2-soonest-first`.
+- **Commits and pull request titles:** Conventional Commits (`feat:`, `fix:`, `docs:`, `chore:`).
+- **Before you push:** run `node tests/run.js`.
+- **Review:** one approval. The author merges with **Squash and merge** once CI is green.
+- **Behind main?** Rebase on `origin/main`, test, then `git push --force-with-lease`.
+- **Releases:** Mitu tags `vX.Y.Z` on `main`; the Release workflow does the rest.
+```
+
+Mitu saves the six files (in an editor, at exactly those paths), commits them, and pushes both commits straight to `main`. This is the last direct push the project will ever have:
+
+```console run before=s6-team-files
+$ git status --short
+?? .github/
+?? CONTRIBUTING.md
+$ git add .github CONTRIBUTING.md
+$ git commit -m "chore: add CI, Pages and release workflows, and team rules"
+[main 79ed061] chore: add CI, Pages and release workflows, and team rules
+ 6 files changed, 93 insertions(+)
+ create mode 100644 .github/CODEOWNERS
+ create mode 100644 .github/pull_request_template.md
+ create mode 100644 .github/workflows/ci.yml
+ create mode 100644 .github/workflows/pages.yml
+ create mode 100644 .github/workflows/release.yml
+ create mode 100644 CONTRIBUTING.md
+$ git push
+To https://github.com/mitu/exam-countdown.git
+   a3ccbda..79ed061  main -> main
+$ git log --oneline
+79ed061 (HEAD -> main, origin/main, origin/HEAD) chore: add CI, Pages and release workflows, and team rules
+f5aa142 feat: count the days left until each exam
+a3ccbda Initial commit
+```
+
+On GitHub, the push starts two workflows: **CI** runs the test, and **Deploy the site** publishes it. The **Actions** tab shows both; the deploy job's summary links to the site, at `https://mitu.github.io/exam-countdown/`. That address is the reason for the relative paths: a project site lives in a folder named after the repository, so `/app.js` would look for `https://mitu.github.io/app.js` and miss.
+
+Finally, Mitu invites the others: **Settings &gt; Collaborators**, **Add people**, giving each **Write** access. (In an organisation you'd use a team instead.) Each accepts the invitation from their email or notifications and clones the repository.
+
+## Protect main
+
+Now the rules. Mitu opens **Settings &gt; Rules &gt; Rulesets**, presses **New ruleset**, then **New branch ruleset** ([line 7, station 4](/learn-git/lessons/protected-branches/)):
+
+| Setting | Value | Why |
+| --- | --- | --- |
+| Ruleset name, enforcement | `Protect main`, **Active** | |
+| Target branches | **Include default branch** | Follows `main`, even if it's renamed |
+| Bypass list | Empty | Rules for everyone, Mitu included |
+| Restrict deletions, Block force pushes | On (the defaults) | `main`'s history can never be thrown away |
+| Require a pull request before merging | On: **1** approval, **dismiss stale approvals**, **require conversation resolution** | Every change is seen by a second person, and re-reviewed if it changes |
+| Require status checks to pass | On: the `test` check, and **require branches to be up to date** | The tests must pass on exactly what will be merged |
+| Require linear history | On | Matches the squash-only setting: `main` is a straight line |
+
+The status check is called `test` because that's the CI job's id; GitHub lists it as a suggestion because CI has already run once. Running the workflow before writing the rule is the easy way to get the name right.
+
+The rules work straight away, as Mitu discovers ten minutes later. The README is still the one-liner GitHub wrote, so Mitu improves it, out of habit, on `main`. (This pretend GitHub has a server-side hook that plays the ruleset's part, so the refusal below is real Git output; its wording resembles GitHub's.)
+
+```console run before=s6-protect
+$ printf "# Exam Countdown\n\nList your exams and see how many days are left to revise for each.\n\nLive site: https://mitu.github.io/exam-countdown/\n" > README.md
+$ git commit -am "docs: say what the site does"
+[main 4e53175] docs: say what the site does
+ 1 file changed, 5 insertions(+), 2 deletions(-)
+$ git push
+remote: error: Protected branch update failed for refs/heads/main.
+remote: error: Changes must be made through a pull request.
+To https://github.com/mitu/exam-countdown.git
+ ! [remote rejected] main -> main (pre-receive hook declined)
+error: failed to push some refs to 'https://github.com/mitu/exam-countdown.git'
+```
+
+`remote rejected`: GitHub received the push and refused it. Nothing is lost; the commit just needs to travel on a branch. Put a branch on it, move `main` back to match GitHub, push the branch:
+
+```console run
+$ git branch fix-readme
+$ git reset --hard origin/main
+HEAD is now at 79ed061 chore: add CI, Pages and release workflows, and team rules
+$ git switch fix-readme
+Switched to branch 'fix-readme'
+$ git push -u origin fix-readme
+To https://github.com/mitu/exam-countdown.git
+ * [new branch]      fix-readme -> fix-readme
+branch 'fix-readme' set up to track 'origin/fix-readme'.
+```
+
+Mitu opens pull request #1 from it. CI runs, `CODEOWNERS` asks Sam for a review, Sam approves, and Mitu presses **Squash and merge**; GitHub then deletes the branch. On the laptop, the usual tidy-up after a merge:
+
+```console run before=s6-merge-readme
+$ git switch main
+Switched to branch 'main'
+Your branch is up to date with 'origin/main'.
+$ git pull
+From https://github.com/mitu/exam-countdown
+   79ed061..6e467ac  main       -> origin/main
+Updating 79ed061..6e467ac
+Fast-forward
+ README.md | 7 +++++--
+ 1 file changed, 5 insertions(+), 2 deletions(-)
+$ git branch -D fix-readme
+Deleted branch fix-readme (was 4e53175).
+$ git fetch --prune
+From https://github.com/mitu/exam-countdown
+ - [deleted]         (none)     -> origin/fix-readme
+```
+
+`git branch -D` and not `-d`, because a squash merge makes a *new* commit on `main`: Git can't see that `fix-readme`'s own commit was merged. `git fetch --prune` drops `origin/fix-readme`, which GitHub has deleted. Every pull request in this project ends with these four commands.
+
+## Plan the work
+
+With the rails laid, the team meets for half an hour and turns the plan into issues ([line 7, station 5](/learn-git/lessons/issues-and-projects/)). Mitu creates a **milestone** called `v1.0` with a due date two weeks away, and writes one issue per piece of work, each small enough for one pull request:
+
+| Issue | Title | Labels | Assignee |
+| --- | --- | --- | --- |
+| #2 | List exams soonest first | `enhancement` | Mitu |
+| #3 | Say "today" and "tomorrow" instead of 0 and 1 days | `enhancement` | Sam |
+| #4 | Remember my exams when I reload the page | `enhancement` | Rafi |
+| #5 | Explain in the README how to add an exam | `documentation`, `good first issue` | Nadia |
+
+Issue numbers carry on from pull request #1, because issues and pull requests share one counter. The same can be done from the terminal with the GitHub CLI ([line 8, station 6](/learn-git/lessons/github-cli/)), which is quicker for a batch:
+
+```console
+$ gh api repos/mitu/exam-countdown/milestones -f title="v1.0" -f due_on="2026-01-15T00:00:00Z"
+$ gh issue create --title "List exams soonest first" --label enhancement --milestone v1.0 --assignee mitu --body "The list should show the nearest exam at the top."
+$ gh issue create --title "Explain in the README how to add an exam" --label documentation --label "good first issue" --milestone v1.0 --assignee nadia --body "A short section for new users."
+```
+
+Then a **Project** board, so everyone sees who's doing what: **Projects &gt; New project**, the **Board** template, linked to the repository, with the four issues added. Its built-in workflows move a card to **Done** when its issue closes, and to **In progress** when a pull request links to it, so the board keeps itself up to date. (`gh project create --owner mitu --title "Exam Countdown"` makes one from the terminal, after `gh auth refresh -s project` gives the CLI access to Projects.)
+
+<Callout kind="tip" title="Small issues, short branches">
+Two weeks, four people, four issues: each branch should live for a day or two. The longer a branch lives, the more <code>main</code> moves under it and the harder it is to bring back. If an issue looks bigger than a couple of days, split it into smaller issues first.
+</Callout>
+
+## One issue, one branch, one pull request
+
+Mitu takes issue #2. A branch named after the issue, from the newest `main`:
+
+```console run
+$ git switch -c 2-soonest-first
+Switched to a new branch '2-soonest-first'
+$ cat > site/app.js <<'EOF'
+// Exam Countdown: how many days are left until each exam.
+const DAY = 24 * 60 * 60 * 1000;
+
+function daysLeft(exam, today) {
+  return Math.round((new Date(exam.date) - new Date(today)) / DAY);
+}
+
+function soonestFirst(exams) {
+  return exams.slice().sort((a, b) => a.date.localeCompare(b.date));
+}
+
+if (typeof module !== "undefined") module.exports = { daysLeft, soonestFirst };
+EOF
+$ cat > tests/soonest.test.js <<'EOF'
+const assert = require("node:assert");
+const { soonestFirst } = require("../site/app.js");
+
+test("lists exams soonest first", () => {
+  const exams = [{ name: "Physics", date: "2026-03-14" }, { name: "Maths", date: "2026-03-10" }];
+  assert.deepStrictEqual(soonestFirst(exams).map((e) => e.name), ["Maths", "Physics"]);
+});
+EOF
+$ node tests/run.js
+ok - counts the days left until an exam
+ok - lists exams soonest first
+$ git add site/app.js tests/soonest.test.js
+$ git commit -m "feat: list exams soonest first" -m "Closes #2"
+[2-soonest-first daa08d2] feat: list exams soonest first
+ 2 files changed, 12 insertions(+), 1 deletion(-)
+ create mode 100644 tests/soonest.test.js
+$ git push -u origin 2-soonest-first
+To https://github.com/mitu/exam-countdown.git
+ * [new branch]      2-soonest-first -> 2-soonest-first
+branch '2-soonest-first' set up to track 'origin/2-soonest-first'.
+```
+
+`slice()` copies the list before sorting, so the caller's list isn't changed behind its back. Dates written as `YYYY-MM-DD` sort correctly as text, which is why `localeCompare` works. The tests pass locally before anything is pushed: CI will check again, but finding out in ten seconds on your own computer beats finding out in two minutes on GitHub.
+
+Mitu opens the pull request ([line 7, station 2](/learn-git/lessons/pull-requests/)) from the **Compare &amp; pull request** banner, or from the terminal:
+
+```console
+$ gh pr create --fill --base main
+```
+
+`--fill` uses the commit's subject as the title and its body (`Closes #2`) as the description, which on this team is exactly right; on GitHub, the template's checklist appears too. The pull request is pull request #7. On its page:
+
+- **CI** starts, and the `test` check shows as required.
+- `CODEOWNERS` asks Mitu and Sam to review; since Mitu wrote it, the request goes to Sam. Mitu also asks Nadia, who wants to learn the code.
+- The **Development** box links issue #2, and on the board, its card moves to **In progress**.
+
+## When main moves on
+
+While Mitu waited for review, Sam's pull request #6 for issue #3 was approved and merged. Now Mitu's pull request page says the branch is **out-of-date with the base branch**, and because the ruleset requires branches to be up to date, the merge button is disabled. **Update branch** on GitHub could fix it, but it would add a merge commit to the branch (or rebase it, from the button's menu) without running the tests on Mitu's computer first. Mitu does it locally, as `CONTRIBUTING.md` says:
+
+```console run before=s6-sam
+$ git fetch
+From https://github.com/mitu/exam-countdown
+   6e467ac..0b0dabc  main       -> origin/main
+$ git log --oneline HEAD..origin/main
+0b0dabc (origin/main, origin/HEAD) feat: say today and tomorrow (#6)
+$ git rebase origin/main
+Rebasing (1/1)
+Auto-merging site/app.js
+CONFLICT (content): Merge conflict in site/app.js
+error: could not apply daa08d2... feat: list exams soonest first
+hint: Resolve all conflicts manually, mark them as resolved with
+hint: "git add/rm <conflicted_files>", then run "git rebase --continue".
+hint: You can instead skip this commit: run "git rebase --skip".
+hint: To abort and get back to the state before "git rebase", run "git rebase --abort".
+Could not apply daa08d2... feat: list exams soonest first
+$ git diff
+diff --cc site/app.js
+index 820d0b6,3e3481d..0000000
+--- a/site/app.js
++++ b/site/app.js
+@@@ -5,11 -5,8 +5,19 @@@ function daysLeft(exam, today)
+    return Math.round((new Date(exam.date) - new Date(today)) / DAY);
+  }
+
+++<<<<<<< HEAD
+ +function label(exam, today) {
+ +  const n = daysLeft(exam, today);
+ +  if (n === 0) return "today";
+ +  if (n === 1) return "tomorrow";
+ +  return "in " + n + " days";
+ +}
+ +
+ +if (typeof module !== "undefined") module.exports = { daysLeft, label };
+++=======
++ function soonestFirst(exams) {
++   return exams.slice().sort((a, b) => a.date.localeCompare(b.date));
++ }
++
++ if (typeof module !== "undefined") module.exports = { daysLeft, soonestFirst };
+++>>>>>>> daa08d2 (feat: list exams soonest first)
+```
+
+Both Sam and Mitu added a function in the same place and changed the same `module.exports` line, so Git can't choose ([line 2, station 3](/learn-git/lessons/merge-conflicts/)). During a rebase, the `HEAD` side is the branch you're rebasing *onto*, Sam's work on `main`, and the other side is the commit being replayed, Mitu's ([line 2, station 6](/learn-git/lessons/rebase/)). The right answer keeps both functions and exports all three. Mitu writes the file as it should be, then runs the tests *before* telling Git it's resolved:
+
+```console run
+$ cat > site/app.js <<'EOF'
+// Exam Countdown: how many days are left until each exam.
+const DAY = 24 * 60 * 60 * 1000;
+
+function daysLeft(exam, today) {
+  return Math.round((new Date(exam.date) - new Date(today)) / DAY);
+}
+
+function label(exam, today) {
+  const n = daysLeft(exam, today);
+  if (n === 0) return "today";
+  if (n === 1) return "tomorrow";
+  return "in " + n + " days";
+}
+
+function soonestFirst(exams) {
+  return exams.slice().sort((a, b) => a.date.localeCompare(b.date));
+}
+
+if (typeof module !== "undefined") module.exports = { daysLeft, label, soonestFirst };
+EOF
+$ node tests/run.js
+ok - counts the days left until an exam
+ok - says today and tomorrow
+ok - lists exams soonest first
+$ git add site/app.js
+$ git rebase --continue
+[detached HEAD aa04025] feat: list exams soonest first
+ 2 files changed, 12 insertions(+), 1 deletion(-)
+ create mode 100644 tests/soonest.test.js
+Successfully rebased and updated refs/heads/2-soonest-first.
+$ git log --oneline -3
+aa04025 (HEAD -> 2-soonest-first) feat: list exams soonest first
+0b0dabc (origin/main, origin/HEAD) feat: say today and tomorrow (#6)
+6e467ac (main) docs: say what the site does (#1)
+$ git push --force-with-lease
+To https://github.com/mitu/exam-countdown.git
+ + daa08d2...aa04025 2-soonest-first -> 2-soonest-first (forced update)
+```
+
+All three tests pass, including Sam's, so the combination works, not just each half. (When `git rebase --continue` runs in your own terminal, it opens your editor with the commit message; save and close it to go on.) The rebase gave the commit a new id, so the push must be forced; `--force-with-lease` refuses if anyone else pushed to the branch since Mitu last fetched, so it can't wipe out a teammate's commit ([line 3, station 4](/learn-git/lessons/rejected-pushes/)). Force-pushing your *own* pull request branch is normal; force-pushing `main` is what the ruleset forbids. The pull request updates itself, and CI runs again on the new commit.
+
+## Review
+
+Nadia reads the pull request. In **Files changed** she leaves one comment with a **suggestion** ([line 7, station 3](/learn-git/lessons/code-review/)): exams without a date yet should go to the end of the list rather than break the sort. Mitu agrees and presses **Commit suggestion** on GitHub, which adds a commit to the branch with Nadia as co-author. Then Mitu brings the branch on the laptop up to date:
+
+```console run before=s6-suggestion
+$ git pull
+From https://github.com/mitu/exam-countdown
+   aa04025..54c37b5  2-soonest-first -> origin/2-soonest-first
+Updating aa04025..54c37b5
+Fast-forward
+ site/app.js | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+$ git log -1 --format="%an%n%B"
+Mitu Akter
+Apply suggestion from code review
+
+Co-authored-by: Nadia <nadia@example.com>
+$ node tests/run.js
+ok - counts the days left until an exam
+ok - says today and tomorrow
+ok - lists exams soonest first
+```
+
+The `Co-authored-by:` trailer makes GitHub show both people as authors of the commit, and it's kept when the pull request is squashed. Nadia approves, the `test` check is green, every conversation is resolved, and the branch is up to date: all of the ruleset's conditions are met, so the button turns green. Mitu presses **Squash and merge** and keeps the suggested message, which names the pull request. GitHub closes issue #2 because of `Closes #2`, the board moves its card to **Done**, the branch is deleted, and the Pages workflow deploys the new `main`.
+
+```console run before=s6-merge-mitu
+$ git switch main
+Switched to branch 'main'
+Your branch is behind 'origin/main' by 1 commit, and can be fast-forwarded.
+  (use "git pull" to update your local branch)
+$ git pull -q
+$ git branch -D 2-soonest-first
+Deleted branch 2-soonest-first (was 54c37b5).
+$ git fetch --prune
+From https://github.com/mitu/exam-countdown
+ - [deleted]         (none)     -> origin/2-soonest-first
+$ git log --oneline
+51e8a31 (HEAD -> main, origin/main, origin/HEAD) feat: list exams soonest first (#7)
+0b0dabc feat: say today and tomorrow (#6)
+6e467ac docs: say what the site does (#1)
+79ed061 chore: add CI, Pages and release workflows, and team rules
+f5aa142 feat: count the days left until each exam
+a3ccbda Initial commit
+```
+
+`main` reads like a list of finished pieces of work, one line each, each with its pull request number. That's what the team bought with squash merges and linear history.
+
+## Meanwhile: Rafi and Nadia
+
+The same loop runs for everyone. Rafi's pull request #8 (issue #4) adds `site/storage.js`, which saves the list in the browser's `localStorage`; Sam reviews it and asks for a test plan, since `localStorage` can't be tested with Node, and Rafi writes the steps he followed in the browser into the description. Nadia's pull request #9 (issue #5) is her first: a short README section. Sam's review is quick and warm, and Nadia merges it herself. Both are squash-merged in the same week.
+
+A few things the team learned along the way, which are worth copying:
+
+- **Draft pull requests early.** Rafi opened his as a **draft** on the first day, so Sam could comment on the approach before Rafi finished.
+- **Small reviews are fast reviews.** Nadia's 4-line pull request was merged in an hour; a 400-line one would have waited days.
+- **CI is a teammate.** When Rafi's first push failed the `test` check (a typo in `index.html` broke nothing the tests looked at, but a missing file did), the red cross and the log said exactly why before any human looked.
+- **Discuss on the pull request, decide in the issue.** Anything that changes the plan (a feature moved to v1.1, say) goes into the issue or the milestone, so the board stays true.
+
+## Release 1.0.0
+
+All four issues are closed, and the milestone shows 100%. Time to release ([line 3, station 6](/learn-git/lessons/tags-and-releases/)). Mitu updates `main` and looks at what's in it:
+
+```console run before=s6-more
+$ git pull -q
+$ git log --oneline
+8061eca (HEAD -> main, origin/main, origin/HEAD) docs: explain how to add an exam (#9)
+4208691 feat: remember exams in the browser (#8)
+51e8a31 feat: list exams soonest first (#7)
+0b0dabc feat: say today and tomorrow (#6)
+6e467ac docs: say what the site does (#1)
+79ed061 chore: add CI, Pages and release workflows, and team rules
+f5aa142 feat: count the days left until each exam
+a3ccbda Initial commit
+$ git shortlog -sn HEAD
+     5	Mitu Akter
+     1	Nadia
+     1	Rafi
+     1	Sam
+```
+
+`main` is protected, so even the changelog goes through a pull request. Mitu writes it on a release branch:
+
+```console run
+$ git switch -c release-1.0.0
+Switched to a new branch 'release-1.0.0'
+$ cat > CHANGELOG.md <<'EOF'
+# Changelog
+
+## 1.0.0
+
+The first release of Exam Countdown.
+
+### Features
+
+- Count the days left until each exam
+- Say "today" and "tomorrow" (#6, Sam)
+- List exams soonest first (#7, Mitu and Nadia)
+- Remember your exams in the browser (#8, Rafi)
+
+### Documentation
+
+- How to add an exam (#9, Nadia's first contribution)
+EOF
+$ git add CHANGELOG.md
+$ git commit -m "chore: release 1.0.0"
+[release-1.0.0 7dce4fb] chore: release 1.0.0
+ 1 file changed, 16 insertions(+)
+ create mode 100644 CHANGELOG.md
+$ git push -u origin release-1.0.0
+To https://github.com/mitu/exam-countdown.git
+ * [new branch]      release-1.0.0 -> release-1.0.0
+branch 'release-1.0.0' set up to track 'origin/release-1.0.0'.
+```
+
+Sam approves pull request #10, CI passes, and it's squash-merged. Now the release itself: an **annotated tag** on the merged commit on `main`, pushed to GitHub.
+
+```console run before=s6-merge-release
+$ git switch main
+Switched to branch 'main'
+Your branch is up to date with 'origin/main'.
+$ git pull -q
+$ git branch -D release-1.0.0
+Deleted branch release-1.0.0 (was 7dce4fb).
+$ git fetch --prune -q
+$ git log --oneline -1
+b8d6c49 (HEAD -> main, origin/main, origin/HEAD) chore: release 1.0.0 (#10)
+$ git tag -a v1.0.0 -m "Exam Countdown 1.0.0"
+$ git push origin v1.0.0
+To https://github.com/mitu/exam-countdown.git
+ * [new tag]         v1.0.0 -> v1.0.0
+$ git describe
+v1.0.0
+```
+
+The tag must go on `main` *after* the release pull request is merged, because a squash merge makes a new commit: a tag on the branch's own commit would point at something that isn't in `main`'s history. (The branch ruleset protects `main`, not tags. A **tag ruleset**, also under Settings &gt; Rules, can restrict who may create or delete `v*` tags, so only maintainers can release.)
+
+Pushing the tag starts the **Release** workflow. It runs the tests once more, zips the `site` folder as `exam-countdown-v1.0.0.zip`, and creates the GitHub Release `v1.0.0` with generated notes listing every pull request since the start, their authors, and a **New contributors** section that welcomes Nadia. Check it on the repository's **Releases** page, or:
+
+```console
+$ gh release view v1.0.0
+$ gh run list --workflow release.yml
+```
+
+## The site is live
+
+The release pull request's merge already ran **Deploy the site**, so `https://mitu.github.io/exam-countdown/` shows exactly the code tagged `v1.0.0`. Open the **Actions** tab to see each deploy, or **Settings &gt; Pages** for the address and the last deployment, which also appears in the repository's **Deployments** list under the `github-pages` environment.
+
+A few things the team checks, as anyone publishing with Pages should:
+
+- **Paths work under the repository's folder.** The site lives at `/exam-countdown/`, not at the root, so links and scripts must be relative (`app.js`) or include the folder. A site generator usually has a "base path" setting for this.
+- **The page loads with no errors** in the browser's developer console, on a phone as well as a laptop.
+- **What's public.** Everything in `site` is published to the whole internet, even if the repository were private. Never put secrets there ([line 9, station 2](/learn-git/lessons/secrets/)).
+
+Two choices the team could have made differently. They could deploy only on release tags instead of every push to `main`, by triggering the Pages workflow on `tags`; GitHub's `github-pages` environment only allows deployments from the default branch until you add a rule for `v*` tags in **Settings &gt; Environments &gt; github-pages**. And with a domain of their own, they'd enter it under **Settings &gt; Pages &gt; Custom domain**, add the DNS records their domain provider needs, and tick **Enforce HTTPS** once the certificate is ready.
+
+## After the release
+
+The project doesn't stop at 1.0.0, and neither does the routine:
+
+- **A bug report arrives.** A user's exam on 29 February 2028 shows the wrong count. It becomes issue #11, labelled `bug`, on a new milestone `v1.0.1`. Whoever fixes it does exactly what you've seen: branch `11-leap-day`, a failing test first, the fix, a pull request, review, squash, then `v1.0.1` tagged on `main`. PATCH, because nothing anyone relies on changes ([line 9, station 5](/learn-git/lessons/maintaining/) covers support promises).
+- **Keep the robots on.** Dependabot for the `github-actions` ecosystem keeps the workflows' actions current, and code scanning checks `page.js` and `storage.js` on every pull request ([line 9, station 3](/learn-git/lessons/dependabot-and-code-scanning/)).
+- **Hold a short retrospective.** What slowed the team down? Here: one conflict because two issues touched the same function, so next time they'll note in the issue which files it will change. Write the answer into `CONTRIBUTING.md` if it's a rule.
+- **When something goes badly wrong** (a bad merge on `main`, a lost branch, a key pushed by mistake), the next station is a set of rescue missions for exactly those moments ([line 9, station 7](/learn-git/lessons/capstone-rescue/)).
+
+## Try it
+
+The pretend GitHub has `you/exam-countdown`, with `main` and an open pull request on the branch `3-today-tomorrow`, which Sam pushed. Play every part: make your own branch, push it, merge pull requests with `github merge BRANCH --squash --delete`, have teammates push with `github commit BRANCH "message" file=text`, and tag a release. (The playground doesn't enforce the ruleset: you could push to `main` here, but play by the team's rules.)
+
+<Lab title="The Exam Countdown team's repository"
+  setup={['github create exam-countdown --readme', 'git clone https://github.com/you/exam-countdown.git', 'cd exam-countdown', 'echo "exports: daysLeft" > app.txt', 'git add app.txt', 'git commit -m "feat: count the days left until each exam"', 'git push', 'github commit 3-today-tomorrow "feat: say today and tomorrow" app.txt="exports: daysLeft, label"']}
+  intro="You're in ~/exam-countdown. Try: git switch -c 2-soonest-first, echo 'exports: daysLeft, soonestFirst' > app.txt, git commit -am 'feat: list exams soonest first', git push -u origin 2-soonest-first, github merge 3-today-tomorrow --squash --delete, git fetch, git rebase origin/main, git push --force-with-lease, github merge 2-soonest-first --squash --delete, git switch main, git pull, git tag -a v1.0.0 -m 'Version 1.0.0', git push origin v1.0.0" />
+
+## Challenges
+
+<Lab id="s6-1" title="From issue to merged pull request"
+  ask="Issue #2 is yours. Make a branch <b>2-soonest-first</b> from <code>main</code>, change <code>app.txt</code> to read <code>exports: daysLeft, soonestFirst</code>, commit it with the message <b>feat: list exams soonest first</b>, and push the branch with an upstream. Nadia approves and CI passes, so merge the pull request on GitHub with squash and merge, deleting the branch (<code>github merge BRANCH --squash --delete</code>). Then tidy up: switch to <code>main</code>, pull, delete your local branch, and prune the stale remote-tracking branch."
+  setup={['github create exam-countdown --readme', 'git clone https://github.com/you/exam-countdown.git', 'cd exam-countdown', 'echo "exports: daysLeft" > app.txt', 'git add app.txt', 'git commit -m "feat: count the days left until each exam"', 'git push']}
+  goal={[
+    ['GitHub\'s main has the change', 'g.ghFile("app.txt", "main") === "exports: daysLeft, soonestFirst"'],
+    ['It arrived as one squashed commit', 'g.ghMerges("main") === 0 && g.ghCount("main") === 3 && g.ghMsgs("main")[0].indexOf("feat: list exams soonest first") === 0'],
+    ['The branch is gone from GitHub', '!g.ghHas("2-soonest-first")'],
+    ['You are on an up-to-date main', 'g.head() === "main" && g.pushed("main")'],
+    ['No local or stale remote-tracking branch is left', '!g.has("2-soonest-first") && g.rb("origin/2-soonest-first") === null'],
+  ]}
+  hint="git switch -c 2-soonest-first, echo the new line into app.txt, git commit -am '...', git push -u origin 2-soonest-first. Then github merge 2-soonest-first --squash --delete, git switch main, git pull, git branch -D 2-soonest-first, git fetch --prune."
+  solution={['git switch -c 2-soonest-first', 'echo "exports: daysLeft, soonestFirst" > app.txt', 'git commit -am "feat: list exams soonest first"', 'git push -u origin 2-soonest-first', 'github merge 2-soonest-first --squash --delete', 'git switch main', 'git pull', 'git branch -D 2-soonest-first', 'git fetch --prune']} />
+
+<Lab id="s6-2" title="Main moved on: rebase and resolve"
+  ask="Your branch <b>2-soonest-first</b> is pushed, but Sam's pull request was merged first and changed the same line, so yours is out of date. Fetch, rebase your branch onto <code>origin/main</code>, and resolve the conflict so <code>app.txt</code> reads exactly <code>exports: daysLeft, label, soonestFirst</code>. Finish the rebase and update the pull request with a safe force push."
+  setup={['github create exam-countdown --readme', 'git clone https://github.com/you/exam-countdown.git', 'cd exam-countdown', 'echo "exports: daysLeft" > app.txt', 'git add app.txt', 'git commit -m "feat: count the days left until each exam"', 'git push', 'git switch -c 2-soonest-first', 'echo "exports: daysLeft, soonestFirst" > app.txt', 'git commit -am "feat: list exams soonest first"', 'git push -u origin 2-soonest-first', 'github commit main "feat: say today and tomorrow (#6)" app.txt="exports: daysLeft, label"']}
+  goal={[
+    ['The rebase is finished, with no conflicts left', 'g.busy() === null && g.conflicts().length === 0 && g.head() === "2-soonest-first"'],
+    ['Your branch sits on top of GitHub\'s main', 'g.ghAncestor(g.gh("main"), "2-soonest-first") && g.only("2-soonest-first", "origin/main") === 1'],
+    ['app.txt keeps both changes', 'g.file("app.txt", "2-soonest-first") === "exports: daysLeft, label, soonestFirst"'],
+    ['The branch is straight, and pushed', 'g.linear("2-soonest-first") && g.pushed("2-soonest-first")'],
+  ]}
+  hint="git fetch, then git rebase origin/main. When it stops on the conflict, echo 'exports: daysLeft, label, soonestFirst' > app.txt, git add app.txt, git rebase --continue. Then git push --force-with-lease."
+  solution={['git fetch', '#ok-fail git rebase origin/main', 'echo "exports: daysLeft, label, soonestFirst" > app.txt', 'git add app.txt', 'git rebase --continue', 'git push --force-with-lease']} />
+
+<Lab id="s6-3" title="Bring in a review suggestion"
+  ask="Nadia's suggestion was committed to your pull request on GitHub (the commit <b>Apply suggestion from code review</b> on <code>2-soonest-first</code>). Meanwhile you made a new local commit, <b>test: cover two exams on one day</b>. Bring her commit into your branch with no merge commit, keeping your commit on top, then push it (an ordinary push, no force)."
+  setup={['github create exam-countdown --readme', 'git clone https://github.com/you/exam-countdown.git', 'cd exam-countdown', 'echo "exports: daysLeft" > app.txt', 'git add app.txt', 'git commit -m "feat: count the days left until each exam"', 'git push', 'git switch -c 2-soonest-first', 'echo "exports: daysLeft, soonestFirst" > app.txt', 'git commit -am "feat: list exams soonest first"', 'git push -u origin 2-soonest-first', 'github commit 2-soonest-first "Apply suggestion from code review" sort.txt="exams with no date go last"', 'echo "two exams on one day" > test.txt', 'git add test.txt', 'git commit -m "test: cover two exams on one day"']}
+  goal={[
+    ['GitHub\'s branch has Nadia\'s suggestion and your test', 'g.ghFile("sort.txt", "2-soonest-first") === "exams with no date go last" && g.ghFile("test.txt", "2-soonest-first") === "two exams on one day"'],
+    ['Your commit is on top of hers', 'g.ghMsgs("2-soonest-first")[0] === "test: cover two exams on one day" && g.ghMsgs("2-soonest-first")[1] === "Apply suggestion from code review"'],
+    ['No merge commit', 'g.linear("2-soonest-first") && g.ghMerges("2-soonest-first") === 0'],
+    ['Your branch and GitHub\'s match', 'g.pushed("2-soonest-first")'],
+  ]}
+  hint="A plain git pull would refuse, or make a merge commit. git pull --rebase replays your commit on top of hers. Then git push."
+  solution={['git pull --rebase', 'git push']} />
+
+<Lab id="s6-4" title="Release 1.0.0 through the protected main"
+  ask="All of v1.0's issues are merged. Release it the team's way: on a branch <b>release-1.0.0</b>, add <code>CHANGELOG.md</code> containing <code>## 1.0.0</code>, commit with the message <b>chore: release 1.0.0</b>, push it with an upstream, and squash-merge it on GitHub, deleting the branch. Then update your <code>main</code>, put an <b>annotated</b> tag <b>v1.0.0</b> on it, and push the tag."
+  setup={['github create exam-countdown --readme', 'git clone https://github.com/you/exam-countdown.git', 'cd exam-countdown', 'echo "exports: daysLeft" > app.txt', 'git add app.txt', 'git commit -m "feat: count the days left until each exam"', 'git push', 'github commit main "feat: say today and tomorrow (#6)" app.txt="exports: daysLeft, label"', 'github commit main "feat: list exams soonest first (#7)" app.txt="exports: daysLeft, label, soonestFirst"']}
+  goal={[
+    ['GitHub\'s main has the changelog, squash-merged', 'g.ghFile("CHANGELOG.md", "main") === "## 1.0.0" && g.ghMerges("main") === 0 && g.ghMsgs("main")[0].indexOf("chore: release 1.0.0") === 0'],
+    ['The release branch is gone from GitHub', '!g.ghHas("release-1.0.0")'],
+    ['Your main matches GitHub\'s', 'g.pushed("main")'],
+    ['v1.0.0 is an annotated tag on main', 'g.tag("v1.0.0") === g.id("main") && g.tagMsg("v1.0.0") !== null'],
+    ['GitHub has v1.0.0 on its main', 'g.ghTag("v1.0.0") === g.gh("main")'],
+  ]}
+  hint="git pull first so the branch starts from the newest main. git switch -c release-1.0.0, echo '## 1.0.0' > CHANGELOG.md, add, commit, git push -u origin release-1.0.0, github merge release-1.0.0 --squash --delete. Then git switch main, git pull, git tag -a v1.0.0 -m '...', git push origin v1.0.0."
+  solution={['git pull', 'git switch -c release-1.0.0', 'echo "## 1.0.0" > CHANGELOG.md', 'git add CHANGELOG.md', 'git commit -m "chore: release 1.0.0"', 'git push -u origin release-1.0.0', 'github merge release-1.0.0 --squash --delete', 'git switch main', 'git pull', 'git tag -a v1.0.0 -m "Exam Countdown 1.0.0"', 'git push origin v1.0.0']} />
+
+## When things go wrong
+
+| What you see | Why | What to do |
+| --- | --- | --- |
+| `! [remote rejected] main -> main` | The ruleset refuses direct pushes | `git branch NAME`, `git reset --hard origin/main`, push the branch, open a pull request |
+| Merge button greyed: "required status check test is expected" | CI hasn't run, or the check's name in the ruleset doesn't match the job | Look at the Actions tab; the required name must be the job's name exactly |
+| "This branch is out-of-date with the base branch" | Someone merged first | `git fetch`, `git rebase origin/main`, test, `git push --force-with-lease` |
+| `git push` after a rebase: `! [rejected] ... (non-fast-forward)` | The rebase rewrote your branch's commits | `git push --force-with-lease`, on your own branch only |
+| `git pull` on your branch: "Need to specify how to reconcile divergent branches" | Someone committed to your pull request on GitHub (a suggestion) and you have local commits too | `git pull --rebase`, or set `git config pull.rebase true` |
+| `git branch -d` says "not fully merged" after a merge | Squash merges make a new commit | `git branch -D`, once you've checked the pull request was merged |
+| Can't approve your own pull request | GitHub never counts the author's approval | Ask a teammate; for solo projects set required approvals to 0 |
+| The Pages site is blank, or shows the README | Pages source isn't **GitHub Actions**, or the artifact path isn't `site` | Settings &gt; Pages &gt; Source; re-run the deploy workflow |
+| The site loads but scripts 404 | Absolute paths (`/app.js`) on a project site | Use relative paths, or the generator's base path |
+| Pushed the tag, no release appeared | The tag doesn't match the workflow's pattern, or it was pushed with `GITHUB_TOKEN` from another workflow | `git ls-remote --tags origin`; check the `tags:` filter |
+| The tag points at the release branch's commit, not `main`'s | Tagged before the squash merge | If nobody has used it yet: `git tag -d v1.0.0`, `git push origin --delete v1.0.0`, tag the merged commit, push again |
+
+## Quiz
+
+<Quiz q={[
+  {q: 'Why does Mitu push the first commits straight to main, then turn on the ruleset?', o: ['Rulesets only work on non-empty repositories', 'Direct pushes are faster', 'Setting up CI, rules and team files is easiest before protection, and the CI check must have run once so the ruleset can require it by name', 'GitHub requires it'], a: 2, w: 'The set-up commits make the rails; after that, nothing reaches main except through pull requests. Running CI once also lets GitHub suggest the test check by its name.'},
+  {q: 'Your pull request branch is out of date and has a conflict with main. What does the team do?', o: ['Fetch, rebase onto origin/main, resolve, run the tests, then push with --force-with-lease', 'Merge the pull request anyway with an admin bypass', 'Delete the branch and start again', 'Push the fix straight to main'], a: 0, w: 'Rebasing keeps the branch a straight line on top of main, the tests prove the combination works, and --force-with-lease updates the pull request without risking anyone else\'s commits.'},
+  {q: 'After a squash merge, git branch -d 2-soonest-first refuses. Why?', o: ['The branch is protected', 'The squash merge made a new commit on main, so Git cannot see that the branch\'s own commits were merged', 'The branch was never pushed', 'You are still on that branch'], a: 1, w: 'Git checks whether the branch\'s commits are in main\'s history. A squash creates a different commit with the same changes, so you use -D once you know it was merged.'},
+  {q: 'When should the v1.0.0 tag be made?', o: ['On the release branch, before opening its pull request', 'On any commit, then moved later', 'Before the last feature is merged', 'On main, after the release pull request has been squash-merged'], a: 3, w: 'The squash merge creates the commit that main actually contains. Tagging it means the release, the Pages site and the history all describe the same code.'},
+  {q: 'The Pages site loads but app.js gives a 404. The HTML says src="/app.js". What is wrong?', o: ['The file was not committed', 'Pages does not serve JavaScript', 'A project site lives under /exam-countdown/, so /app.js points to the root of mitu.github.io; use a relative path', 'The deploy workflow needs contents: write'], a: 2, w: 'Project sites are served from a folder named after the repository. Relative paths, or a base path setting in a site generator, keep links working.'},
+]} />
+
+## Exercises
+
+<details>
+<summary>1. Write the team's whole day in commands</summary>
+
+Sam starts work on issue #12, "Show the exam's room", in the morning, and by evening it's merged. Write the Git commands Sam types, from a clean, up-to-date clone, including catching up when Rafi's pull request merges at lunchtime.
+
+Answer:
+
+```console
+$ git switch main
+$ git pull
+$ git switch -c 12-show-room
+$ # ...edit site/app.js and add tests/room.test.js...
+$ node tests/run.js
+$ git add site/app.js tests/room.test.js
+$ git commit -m "feat: show the exam's room" -m "Closes #12"
+$ git push -u origin 12-show-room
+$ gh pr create --fill
+$ # ...after lunch: Rafi's pull request is merged, Sam's is out of date...
+$ git fetch
+$ git rebase origin/main
+$ node tests/run.js
+$ git push --force-with-lease
+$ # ...approved, green, squash-merged on GitHub...
+$ git switch main
+$ git pull
+$ git branch -D 12-show-room
+$ git fetch --prune
+```
+</details>
+
+<details>
+<summary>2. Audit the repository's history</summary>
+
+Before writing the 1.0.0 release notes by hand, Mitu wants: every merged pull request since the start, the features only, and who contributed how many commits. Which commands?
+
+Answer:
+
+```console
+$ git log --oneline --grep="(#[0-9]*)$"
+$ git log --oneline --grep="^feat"
+$ git shortlog -sn HEAD
+```
+
+Squash merges put `(#N)` at the end of each subject, so the first finds every merged pull request; the second lists features by their Conventional Commits prefix; `git shortlog -sn` counts commits per author (the squash merges keep each pull request's author). Once there's an earlier tag, add a range such as `v1.0.0..main` to each. GitHub's generated release notes do much the same from the pull requests themselves.
+</details>
+
+<details>
+<summary>3. Plan the hotfix</summary>
+
+The day after 1.0.0, a user reports that an exam on 29 February 2028 shows one day too many. Describe every step to version 1.0.1, from issue to live site, naming the GitHub features and Git commands.
+
+Answer:
+
+1. Open issue #11 with the report; label `bug`; create milestone `v1.0.1` and add it; assign it.
+2. `git switch main`, `git pull`, `git switch -c 11-leap-day`.
+3. Add `tests/leap-day.test.js` with the failing case and run `node tests/run.js` to see it fail; then fix `daysLeft` (for example, compare dates at noon UTC so daylight-saving and leap days can't shift the count) and run the tests until they pass.
+4. `git commit -am "fix: count leap days correctly" -m "Closes #11"`, `git push -u origin 11-leap-day`, `gh pr create --fill`.
+5. CI runs; Sam reviews and approves; squash-merge. The Pages workflow deploys the fix straight away.
+6. A changelog pull request (`release-1.0.1`) adds "## 1.0.1, Bug fixes: count leap days correctly (#12)", reviewed and squash-merged.
+7. `git switch main`, `git pull`, `git tag -a v1.0.1 -m "Exam Countdown 1.0.1"`, `git push origin v1.0.1`. The Release workflow publishes it. It's a PATCH because nothing anyone uses has changed.
+8. Close the `v1.0.1` milestone, and answer the user on the issue with a link to the release.
+</details>
+
+## Build: a project run like a real team would
+
+Do this with at least one other person (a classmate, a friend, or a second GitHub account of your own if you must), in a new public repository. Plan a small project you can finish in a week or two: a recipe site, a quiz page, a timetable, a small browser game.
+
+1. **Create** the repository on GitHub with a README and a licence; set merges to squash only, tick automatic deletion of head branches; set Pages' source to GitHub Actions. Clone it.
+2. **First code:** a `site` folder with an `index.html`, a little logic in a separate file, and one test you can run with Node (or Python). Commit with Conventional Commits.
+3. **Team files:** add `ci.yml`, `pages.yml` and `release.yml` from this lesson (adapting the test command), `CODEOWNERS`, a pull request template and a `CONTRIBUTING.md` with your agreed rules. Push, and check both workflows ran and the site is live.
+4. **Invite** your teammates with Write access.
+5. **Protect `main`** with a ruleset: pull request with 1 approval and dismissal of stale approvals, the `test` status check with up-to-date branches, linear history, no force pushes or deletions, empty bypass list. Try a direct push to see it refused.
+6. **Plan:** a `v1.0` milestone, one issue per piece of work (at least one each, plus a `good first issue`), labels, assignees, and a Project board.
+7. **Build:** each person takes an issue, makes a branch, opens a pull request that says `Closes #N`, gets a review (use at least one suggestion), and squash-merges once CI is green. Make sure at least one branch has to be rebased onto a newer `main`, and resolve the conflict if there is one.
+8. **Release:** a changelog pull request, then an annotated `v1.0.0` tag on `main`. Check the Release has the zip and generated notes, and that the Pages site shows the release's code.
+9. **Look back:** `git log --oneline --graph`, `git shortlog -sn HEAD`, the closed milestone, the board. Write three lines of retrospective into the issue for v1.1.
+
+| Command | What it's for in the team routine |
+| --- | --- |
+| `git switch main` then `git pull` | Start every piece of work from the newest `main` |
+| `git switch -c 12-short-name` | One branch per issue, named after it |
+| `node tests/run.js` | Test before every push and after every conflict |
+| `git commit -m "feat: ..." -m "Closes #12"` | Conventional message; closes the issue on merge |
+| `git push -u origin BRANCH`, `gh pr create --fill` | Publish the branch and open the pull request |
+| `git fetch` then `git rebase origin/main` | Catch up when `main` moves on |
+| `git push --force-with-lease` | Update your own pull request after a rebase |
+| `git pull --rebase` | Bring in commits added to your branch on GitHub, such as suggestions |
+| `git branch -D BRANCH`, `git fetch --prune` | Tidy up after a squash merge |
+| `git tag -a v1.0.0 -m "..."`, `git push origin v1.0.0` | Release: tag the merged commit on `main` |

@@ -1,0 +1,990 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Actions in depth: secrets, permissions and reuse"
+line: g
+module: g3
+meta: "about 70 minutes · real Git sessions · 1 playground · 4 challenges · 5-question quiz · 3 exercises"
+lede: "Real workflows deploy things, and deploying needs trust: who may start it, what the job may touch, and how it proves who it is. Learn secrets and variables, environments with approvals, the GITHUB_TOKEN and its permissions, OIDC logins to the cloud with no stored keys, expressions and conditions, reusable workflows and composite actions, timers and buttons, and how to use other people's actions safely."
+---
+import Fig from '../../components/Fig.astro';
+import Lab from '../../components/Lab.astro';
+import Quiz from '../../components/Quiz.astro';
+import Callout from '../../components/Callout.astro';
+
+## The picture
+
+<Fig name="g3-trust" caption="The deploy this lesson builds. The job names an <b>environment</b>, so it waits for a person to approve it. Once approved, it asks GitHub for a signed <b>OIDC token</b> that says exactly which repository and environment it is, and swaps that token with the cloud for keys that expire in an hour. No password is stored anywhere." />
+
+Three ideas carry this lesson:
+
+1. **Give every job only what it needs.** Secrets go only to the steps that use them, the `GITHUB_TOKEN` gets only the permissions a job needs, and an environment holds production's settings behind an approval.
+2. **Prove who you are instead of storing a password.** With OIDC, GitHub signs a short-lived statement about the job ("this is `mitu/timetable`, deploying to `production`"), and the cloud trusts that statement instead of a long-lived key you'd have to guard and rotate.
+3. **Write a step once, use it everywhere, and pin what you borrow.** Reusable workflows and composite actions remove copy-and-paste; pinning other people's actions to a full commit id makes sure the code you reviewed is the code that runs.
+
+This station builds on station 8·1 (workflows, jobs, steps) and station 8·2 (CI, matrices, artifacts). Station 9·2 covered why secrets leak and how to store one for Actions; here you'll use them properly, and then learn to need fewer of them.
+
+## Secrets and variables
+
+A workflow often needs settings that shouldn't be written into the YAML file: an API key, the name of a storage bucket, the address of the live site. GitHub keeps two kinds, side by side, under **Settings &gt; Secrets and variables &gt; Actions**:
+
+| | Secrets | Variables |
+| --- | --- | --- |
+| For | Passwords, tokens, keys | Plain settings: names, addresses, switches |
+| Read in a workflow with | `${{ secrets.NAME }}` | `${{ vars.NAME }}` |
+| Can you read it back on GitHub? | No, only replace or delete it | Yes, anyone with access to the settings can |
+| Shown in logs? | Masked as `***` | Printed normally |
+| Given to pull requests from forks? | No | Yes |
+
+Both exist at three levels. A name set at more than one level uses the most specific one:
+
+| Level | Where | Who can use it |
+| --- | --- | --- |
+| Organisation | The organisation's **Settings &gt; Secrets and variables &gt; Actions** | Repositories the organisation chooses (all, private only, or a list) |
+| Repository | The repository's settings page above | Every workflow in the repository |
+| Environment | **Settings &gt; Environments**, then one environment | Only jobs that name that environment (next section). Wins over the other two. |
+
+From the terminal, the GitHub CLI (station 8·6) sets them. Each `gh secret set` asks for the value, so it never appears in your shell history:
+
+```console
+$ gh secret set TIMETABLE_API_KEY
+? Paste your secret: ********
+$ gh variable set SITE_URL --body "https://timetable.example.com"
+$ gh secret set DEPLOY_TOKEN --env production
+$ gh variable list
+```
+
+Here's a job that uses one of each. The variable is set for the whole job; the secret only for the one step that needs it:
+
+```yaml workflow
+name: Smoke test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    env:
+      SITE_URL: ${{ vars.SITE_URL }}
+    steps:
+      - name: Ask the live site if it is healthy
+        env:
+          API_KEY: ${{ secrets.TIMETABLE_API_KEY }}
+        run: |
+          curl --fail --silent \
+            --header "Authorization: Bearer $API_KEY" \
+            "$SITE_URL/api/health"
+```
+
+The rules worth remembering:
+
+- **Names** use letters, digits and `_`, can't start with a digit or with `GITHUB_`, and aren't case sensitive.
+- **A secret that doesn't exist is an empty string**, not an error. A typo in a name gives you an empty key and a confusing failure later, so check names carefully.
+- **Secrets can't be used in `if:` directly.** Put the secret in a job-level `env:` and test the variable instead, as in `if: env.CHAT_WEBHOOK != ''`.
+- **Masking only hides the exact value.** A secret that is encoded, cut up or printed letter by letter can leak into the log. Never print one, even to check it.
+- **Watch out for a colon followed by a space inside a one-line `run:`**: YAML reads it as a new key and the file breaks. Use `run: |` and put the command on the next lines, as above.
+- **Don't put structured data in a secret** (a whole JSON file, say). GitHub masks it line by line, and pieces of it can slip through. Store each value separately.
+
+<Callout kind="tip" title="Variables are not a weaker kind of secret">
+Use a variable for anything you would happily print, like a region, a bucket name or a feature switch. It's easier to read and fix than a secret, and keeping secrets for real secrets makes each one stand out.
+</Callout>
+
+## Environments and approvals
+
+An **environment** is a named place you deploy to, such as `staging` or `production`, with its own settings and its own rules. You create one under **Settings &gt; Environments &gt; New environment** (a workflow that names an environment that doesn't exist yet also creates it, with no rules). Each environment can have:
+
+| Setting | What it does |
+| --- | --- |
+| **Required reviewers** | A job for this environment waits until one of the listed people or teams approves it. |
+| **Prevent self-review** | The person who started the run can't approve it themselves. |
+| **Wait timer** | The job waits this many minutes before it may start, for example to give time to cancel. |
+| **Deployment branches and tags** | Only runs from these branches or tags may use the environment: any, **Protected branches only**, or **Selected branches and tags** such as `main` and `v*`. |
+| **Environment secrets and variables** | Settings only jobs for this environment can read, and only after the rules above have passed. |
+| **Allow administrators to bypass** | Whether repository admins can skip the rules. Untick it if even admins should wait. |
+
+Environments and their rules are available on every plan for public repositories. For private repositories, which rules you get depends on your plan; GitHub's environments documentation lists them.
+
+A job joins an environment with one key:
+
+```yaml workflow
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: https://timetable.example.com
+    concurrency:
+      group: production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - name: Deploy
+        env:
+          DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}
+        run: ./deploy.sh
+```
+
+What happens when this runs:
+
+1. The run starts, and the **deploy** job shows **Waiting**. The run's page says the job needs a review to deploy to `production`, and the reviewers get a notification.
+2. A reviewer presses **Review deployments**, ticks `production`, can leave a comment, and presses **Approve and deploy** (or **Reject**, which fails the job). If nobody answers, the job eventually times out and fails.
+3. Only then does the job get a runner, and only then can it read `production`'s secrets. A run from a branch that isn't allowed never gets that far.
+4. The deployment appears in the repository's **Deployments** page and sidebar, with the `url` as a link to what was deployed.
+
+`concurrency` makes sure two deploys to the same place never run at once. With `cancel-in-progress: false`, a second run waits for the first to finish instead of cancelling it, which is what you want for deploys (a half-finished upload is worse than a slow one).
+
+<Callout kind="gh" title="Environments and rulesets do different jobs">
+A ruleset on <code>main</code> (station 7·4) controls what can be <b>merged</b>. An environment controls what can be <b>deployed</b>, and who says yes. A careful team uses both: reviews before merging, and an approval before production.
+</Callout>
+
+## The GITHUB_TOKEN and its permissions
+
+At the start of every job, GitHub makes a fresh token for it, the **`GITHUB_TOKEN`**. A step can use it to talk to GitHub's API as the repository's Actions app: comment on a pull request, upload a release, push a commit. It's available as `${{ secrets.GITHUB_TOKEN }}` or `${{ github.token }}`, works only on the repository the workflow runs in, and expires when the job ends (or after 24 hours at most).
+
+What the token may do is set by `permissions:`, at the top of the workflow (for every job) or on one job (for that job only). Each key is a part of GitHub, set to `read`, `write` or `none`:
+
+| Key | Lets the token... |
+| --- | --- |
+| `contents` | read the code (`read`), or push commits, tags and releases (`write`) |
+| `pull-requests` | read, or comment on and label pull requests |
+| `issues` | read, or open, comment on and label issues |
+| `actions` | read, or cancel and re-run workflow runs |
+| `checks`, `statuses` | report checks and commit statuses |
+| `deployments` | read, or create deployments |
+| `packages` | download, or publish packages (station 8·5) |
+| `pages` | deploy to GitHub Pages (station 8·4) |
+| `security-events` | read, or upload code scanning results (station 9·3) |
+| `id-token` | `write` lets the job ask for an OIDC token (next section); there is no `read` |
+
+There are a few more (`attestations`, `discussions` and others); GitHub's documentation on the `permissions` key lists them all.
+
+**The moment you write `permissions:`, every permission you don't list becomes `none`.** That's the point: you list exactly what's needed. Two shortcuts exist, `read-all` and `write-all`, and `permissions: {}` turns everything off.
+
+```yaml workflow
+name: Label new issues
+
+on:
+  issues:
+    types: [opened]
+
+permissions: {}
+
+jobs:
+  label:
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Add the triage label
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.issue.number }}
+        run: gh issue edit "$NUMBER" --add-label triage
+```
+
+The workflow gives nothing by default and the one job gets the one permission it uses. It doesn't even check out the code, so it needs no `contents: read`. The `gh` command reads the token from `GH_TOKEN` and the repository from `GH_REPO`.
+
+If a workflow has no `permissions:` key at all, the job gets the repository's default, set under **Settings &gt; Actions &gt; General &gt; Workflow permissions**: **Read repository contents and packages permissions** (the default for repositories made in recent years) or **Read and write permissions** (older repositories may still have this). The same page has **Allow GitHub Actions to create and approve pull requests**, off by default. Choose read-only there, and write `permissions:` in every workflow, so a workflow never has more power than its file says.
+
+Three facts about the token that surprise people:
+
+- **Pull requests from forks get a read-only token** and no secrets, whatever the workflow asks for.
+- **Things the token does don't start new workflow runs.** A commit pushed with the `GITHUB_TOKEN` won't trigger your `push` workflows, which stops workflows from setting each other off in a loop. (`workflow_dispatch` and `repository_dispatch` are the exceptions.) If you really need a chain, use `workflow_run`, or a GitHub App token.
+- **`actions/checkout` saves the token in the checked-out repository's Git config** so later steps can push. If no later step needs to push, add `persist-credentials: false` to the checkout step, so no other step or action can find it there.
+
+## OIDC: logging in to the cloud without a stored key
+
+The old way to deploy to a cloud provider was to make a long-lived access key there, store it as a secret, and hope it never leaked. The key worked from anywhere, for anyone holding it, until someone remembered to rotate it.
+
+**OpenID Connect (OIDC)** replaces it. The cloud is told, once, "trust tokens signed by GitHub, if they describe this repository and this environment". Then, in every run:
+
+1. The job asks GitHub's OIDC provider (`https://token.actions.githubusercontent.com`) for a token. It may only ask if it has `permissions: id-token: write`.
+2. GitHub returns a **JSON Web Token**: a small signed document listing facts about the job, called **claims**. It expires within minutes.
+3. The job sends the token to the cloud. The cloud checks GitHub's signature and compares the claims with its rules, then hands back **temporary credentials**, by default for one hour.
+4. The job deploys with those, and they expire on their own.
+
+The claims are what the cloud's rules match against. The most important is `sub` (subject):
+
+| The job... | `sub` is |
+| --- | --- |
+| names an environment | `repo:mitu/timetable:environment:production` |
+| runs for a branch, without an environment | `repo:mitu/timetable:ref:refs/heads/main` |
+| runs for a tag | `repo:mitu/timetable:ref:refs/tags/v1.4.0` |
+| runs for a pull request | `repo:mitu/timetable:pull_request` |
+
+Other claims include `aud` (who the token is for), `repository`, `ref`, `environment`, `actor`, `workflow` and `job_workflow_ref` (which reusable workflow is running, useful for very strict rules).
+
+### On AWS
+
+In AWS IAM you add GitHub as an **identity provider** (provider URL `https://token.actions.githubusercontent.com`, audience `sts.amazonaws.com`), then make a **role** that may be taken on only by tokens whose claims match. The role's **trust policy**:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Principal": {
+        "Federated": "arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com"
+      },
+      "Action": "sts:AssumeRoleWithWebIdentity",
+      "Condition": {
+        "StringEquals": {
+          "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+          "token.actions.githubusercontent.com:sub": "repo:mitu/timetable:environment:production"
+        }
+      }
+    }
+  ]
+}
+```
+
+`123456789012` stands for your AWS account number. The `sub` condition is the heart of it: only jobs in `mitu/timetable` that deploy to the `production` environment can use this role. Because the environment needs an approval, so does every use of the role. Give the role its own permissions policy that allows only what the deploy needs, such as writing to one bucket.
+
+The workflow side is short. AWS's official action does the token exchange:
+
+```yaml workflow
+name: Deploy to S3
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Log in to AWS with OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Upload the site
+        env:
+          BUCKET: ${{ vars.BUCKET }}
+        run: aws s3 sync site/ "s3://$BUCKET" --delete
+```
+
+Notice there is not a single `secrets.` in it. The role's ARN (its full name, like `arn:aws:iam::123456789012:role/timetable-deploy`) isn't secret: without a matching token it's useless, so it's a variable.
+
+### On other clouds
+
+The idea is the same everywhere, only the action and the names differ:
+
+| Cloud | Set up on the cloud side | Action | Settings it needs |
+| --- | --- | --- | --- |
+| AWS | IAM identity provider and role | `aws-actions/configure-aws-credentials` | `role-to-assume`, `aws-region` |
+| Microsoft Azure | An app registration or managed identity with a federated credential | `azure/login` | `client-id`, `tenant-id`, `subscription-id` |
+| Google Cloud | A workload identity pool and provider | `google-github-actions/auth` | `workload_identity_provider`, `service_account` |
+
+GitHub's own services use the same tokens: deploying to GitHub Pages with `actions/deploy-pages` needs `id-token: write` too (station 8·4).
+
+<Callout kind="warn" title="Match sub exactly">
+A trust policy that only checks <code>aud</code>, or that matches <code>sub</code> with a wildcard like <code>repo:mitu/*</code>, lets any matching repository's workflow, on any branch, take the role. Match the full repository and the environment (or branch). Wildcards are for when you truly mean many.
+</Callout>
+
+## Expressions and contexts
+
+Anything inside `${{ }}` is an **expression**: GitHub works it out before the step runs. Expressions read **contexts**, which are bundles of facts about the run:
+
+| Context | Holds | Example |
+| --- | --- | --- |
+| `github` | The event and the repository | `github.ref`, `github.sha`, `github.actor`, `github.event_name`, `github.event` (the whole event payload) |
+| `env` | Environment variables set with `env:` | `env.SITE_URL` |
+| `vars`, `secrets` | Variables and secrets | `vars.BUCKET`, `secrets.DEPLOY_TOKEN` |
+| `inputs` | Inputs of a manual or reusable workflow | `inputs.environment` |
+| `matrix`, `strategy` | The current matrix values (station 8·2) | `matrix.node-version` |
+| `steps` | Outputs and results of earlier steps in this job (those with an `id`) | `steps.meta.outputs.version` |
+| `needs` | Outputs and results of jobs this one needs | `needs.build.outputs.version`, `needs.build.result` |
+| `job`, `runner` | The current job and its machine | `job.status`, `runner.os`, `runner.temp` |
+
+Expressions can compare and combine: `==`, `!=`, `<`, `>`, `&&`, `||`, `!` and brackets. String comparisons ignore case. A few built-in functions do the rest:
+
+| Function | Example | Gives |
+| --- | --- | --- |
+| `contains(a, b)` | `contains(github.event.pull_request.labels.*.name, 'deploy')` | true if a pull request label is `deploy` |
+| `startsWith`, `endsWith` | `startsWith(github.ref, 'refs/tags/v')` | true for a tag like `v1.4.0` |
+| `format` | `format('{0}-{1}', runner.os, github.sha)` | text with the values put in |
+| `join` | `join(matrix.versions, ', ')` | a list as one string |
+| `toJSON`, `fromJSON` | `fromJSON(needs.plan.outputs.matrix)` | turn data into text and back |
+| `hashFiles` | `hashFiles('**/package-lock.json')` | a hash of files, for cache keys |
+
+`a || b` gives `b` when `a` is empty, which makes a handy default: `${{ inputs.site || 'production' }}`.
+
+### Passing values between steps and jobs
+
+A step hands a value on by appending `name=value` to the file named in `$GITHUB_OUTPUT`. Give the step an `id`, and later steps read it as `steps.<id>.outputs.<name>`. To pass it to another job, the job declares it under `outputs:`, and the other job reads it from `needs`:
+
+```yaml workflow
+name: Build and report
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Work out the version
+        id: meta
+        run: echo "version=$(jq -r .version package.json)" >> "$GITHUB_OUTPUT"
+      - name: Build
+        run: echo "Building version ${{ steps.meta.outputs.version }}"
+
+  report:
+    needs: build
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Write the summary
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: echo "### Built version $VERSION from ${GITHUB_SHA::7}" >> "$GITHUB_STEP_SUMMARY"
+```
+
+`$GITHUB_OUTPUT` is just a file, so you can watch the mechanism on your own computer. Here, in Mitu's timetable project, `mktemp` makes an empty file to stand in for the runner's, the step's command writes its output, and the file afterwards holds exactly what GitHub would read:
+
+```console run setup=g3-timetable
+$ export GITHUB_OUTPUT=$(mktemp)
+$ bash -e -c 'echo "version=$(jq -r .version package.json)" >> "$GITHUB_OUTPUT"'
+$ cat "$GITHUB_OUTPUT"
+version=1.4.0
+```
+
+Two cousins of `$GITHUB_OUTPUT` work the same way: lines appended to `$GITHUB_ENV` (`NAME=value`) become environment variables for the **later** steps of the job, and Markdown appended to `$GITHUB_STEP_SUMMARY` appears on the run's Summary page. To hide a value that isn't a stored secret (a token you fetched, say), print `::add-mask::` followed by the value first; from then on the log shows `***` instead.
+
+### The danger: putting untrusted text into a script
+
+GitHub fills in `${{ }}` **before** the shell sees the script, by pasting the text in. If that text comes from someone else, like an issue title, a pull request title, a branch name or a comment, they can write shell commands into it. This is called **script injection**. Look what happens when a title is pasted into `run: echo "New issue: ${{ github.event.issue.title }}"`:
+
+```console run
+$ title='Wrong times"; echo "this line ran as a command'
+$ script="echo \"New issue: $title\""
+$ echo "$script"
+echo "New issue: Wrong times"; echo "this line ran as a command"
+$ bash -e -c "$script"
+New issue: Wrong times
+this line ran as a command
+```
+
+An attacker would write something much worse than `echo`, and it would run with your job's token and secrets. The fix is the habit from station 8·1: pass outside values to `run:` through `env:`. The script itself then never changes, and the shell treats the value as plain text. The same title, done that way:
+
+```console run
+$ title='Wrong times"; echo "this line ran as a command'
+$ TITLE="$title" bash -e -c 'echo "New issue: $TITLE"'
+New issue: Wrong times"; echo "this line ran as a command
+```
+
+The whole title is printed, quotes and all, and nothing in it runs. In a workflow:
+
+```yaml
+      - name: Greet the issue
+        env:
+          TITLE: ${{ github.event.issue.title }}
+        run: echo "New issue: $TITLE"
+```
+
+## Conditions: if
+
+`if:` on a job or a step decides whether it runs. Inside `if:` you may leave out the `${{ }}`:
+
+```yaml
+      - name: Publish
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        run: ./publish.sh
+```
+
+A step's `if` also decides what happens **after a failure**. These **status functions** say how the job is going:
+
+| Condition | The step runs when... |
+| --- | --- |
+| (none) or `success()` | every earlier step passed. This is the default. |
+| `failure()` | an earlier step failed |
+| `always()` | always, even if the run was cancelled |
+| `cancelled()` | the run was cancelled |
+| `!cancelled()` | anything except a cancel: the usual choice for "upload the test report either way" |
+
+Combine them with other tests, as in `if: failure() && github.ref == 'refs/heads/main'` to message the team only when `main` breaks. A condition without any status function quietly gets `success() &&` in front of it.
+
+On a job, `if:` can read `needs`: `if: needs.test.result == 'success'`. A job whose `if` is false is **skipped**, and so, by default, are jobs that need it.
+
+<Callout kind="warn" title="Conditions that start with !">
+In YAML, a value starting with an exclamation mark means something special. Write <code>if: ${'{{'} !cancelled() {'}}'}</code> with the dollar and braces (or put the whole condition in quotes), never a bare <code>if: !cancelled()</code>, which is a YAML error.
+</Callout>
+
+Two more keys help with failure: `continue-on-error: true` on a step lets the job carry on (and pass) even if that step fails, good for an optional check; and `timeout-minutes` stops a stuck step or job.
+
+## Reuse: reusable workflows and composite actions
+
+Mitu's timetable site deploys to `staging` and then to `production`. The two deploy jobs are the same apart from the environment's name, and the "set up Node and install" steps appear in every job. GitHub has two tools for this.
+
+### Composite actions: a few steps, packaged
+
+A **composite action** bundles steps into one, used like any action with `uses:`. It lives in its own folder with an `action.yml` file. Mitu's, in `.github/actions/setup-site/action.yml`:
+
+```yaml
+name: Set up the site
+description: Install Node.js and the project's dependencies
+inputs:
+  node-version:
+    description: Which Node.js version to use
+    required: false
+    default: "24"
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: ${{ inputs.node-version }}
+        cache: npm
+    - run: npm ci
+      shell: bash
+```
+
+- `inputs:` are its settings, read inside as `inputs.node-version`; callers set them with `with:`.
+- `runs: using: composite` makes it a composite action (others are written in JavaScript or run a Docker image).
+- Every `run:` step inside it **must** say `shell:`.
+- It can't read `secrets` itself; a caller passes a secret in as an input.
+- A job uses it with `uses: ./.github/actions/setup-site`, **after** `actions/checkout`, because the folder must be on the runner first. Put it in a repository of its own, with a tag, and other repositories can use it as `mitu/setup-site@v1`.
+
+In the log it's one step, with its inner steps folded inside it.
+
+### Reusable workflows: whole jobs, packaged
+
+A **reusable workflow** is a complete workflow file that other workflows call as a job. It says so with the event `workflow_call`, and declares its inputs (and any secrets or outputs). Mitu's `.github/workflows/deploy.yml`:
+
+```yaml workflow
+name: Deploy site
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: Which environment to deploy to
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: ${{ inputs.environment }}
+      url: ${{ vars.SITE_URL }}
+    concurrency:
+      group: deploy-${{ inputs.environment }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-site
+      - run: npm run build
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Upload the site
+        env:
+          BUCKET: ${{ vars.BUCKET }}
+        run: aws s3 sync dist/ "s3://$BUCKET" --delete
+```
+
+`vars.SITE_URL`, `vars.BUCKET` and `vars.AWS_ROLE_ARN` come from whichever environment the job deploys to, so `staging` and `production` each have their own. The workflow that calls it, `.github/workflows/release.yml`:
+
+```yaml workflow
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-site
+      - run: npm test
+
+  staging:
+    needs: test
+    uses: ./.github/workflows/deploy.yml
+    with:
+      environment: staging
+    permissions:
+      contents: read
+      id-token: write
+
+  production:
+    needs: staging
+    uses: ./.github/workflows/deploy.yml
+    with:
+      environment: production
+    permissions:
+      contents: read
+      id-token: write
+```
+
+The rules of calling:
+
+- The calling job has `uses:` (and `with:`, `secrets:`, `needs:`, `if:`, `permissions:`, `strategy:`) but **no `runs-on` and no `steps`**: the called workflow brings its own.
+- Refer to a workflow in the same repository as `./.github/workflows/deploy.yml`, or in another as `owner/repo/.github/workflows/deploy.yml@ref` (pinned like any action, see below).
+- **Permissions only go down.** The called workflow's token can have at most what the calling job gives it; that's why `staging` and `production` grant `id-token: write`.
+- **Secrets aren't passed unless you say so**: list them under `secrets:`, or write `secrets: inherit` to pass all of the caller's. The caller's `env:` is never passed.
+- A reusable workflow can declare `outputs:` that the caller reads through `needs`, and can itself call other reusable workflows, up to a nesting limit that GitHub's documentation gives.
+
+| | Composite action | Reusable workflow |
+| --- | --- | --- |
+| Packages | Some steps | One or more whole jobs |
+| Used as | A step: `uses:` inside `steps` | A job: `uses:` instead of `runs-on` and `steps` |
+| Chooses its runner | No, runs on the caller's | Yes, each job its own `runs-on` |
+| Can use environments and approvals | No | Yes |
+| Reads secrets | Only as inputs | Through `secrets:` or `secrets: inherit` |
+| In the log | One step, inner steps folded | Its own jobs, shown under the caller's job |
+
+Rule of thumb: repeated **steps** become a composite action; a repeated **job**, especially one that deploys, becomes a reusable workflow.
+
+### Committing it
+
+Mitu has saved the three files above. They're ordinary files to Git, so they go in through a branch and a pull request like anything else:
+
+```console run before=g3-reuse-files
+$ git switch -c reuse-deploy
+Switched to a new branch 'reuse-deploy'
+$ git status --short
+?? .github/actions/
+?? .github/workflows/deploy.yml
+?? .github/workflows/release.yml
+$ git add .github
+$ git commit -m "Deploy through a reusable workflow and a composite action"
+[reuse-deploy 42a2ee3] Deploy through a reusable workflow and a composite action
+ 3 files changed, 88 insertions(+)
+ create mode 100644 .github/actions/setup-site/action.yml
+ create mode 100644 .github/workflows/deploy.yml
+ create mode 100644 .github/workflows/release.yml
+$ git push -u origin reuse-deploy
+To https://github.com/mitu/timetable.git
+ * [new branch]      reuse-deploy -> reuse-deploy
+branch 'reuse-deploy' set up to track 'origin/reuse-deploy'.
+$ git ls-files .github
+.github/actions/setup-site/action.yml
+.github/workflows/ci.yml
+.github/workflows/deploy.yml
+.github/workflows/release.yml
+```
+
+GitHub treats `deploy.yml` as a workflow file but never starts it on its own: its only event is `workflow_call`, so it runs only when called. The pull request runs `ci.yml` as usual; `release.yml` first runs when the merge reaches `main`.
+
+## Running on a timer, and by hand
+
+### schedule
+
+The `schedule` event runs a workflow at set times, written in **cron** syntax: five fields, minute, hour, day of month, month and day of week.
+
+```yaml workflow
+name: Nightly link check
+
+on:
+  schedule:
+    - cron: "30 20 * * *"
+  workflow_dispatch:
+    inputs:
+      site:
+        description: Which site to check
+        type: choice
+        options: [staging, production]
+        default: production
+      verbose:
+        description: Print every link, not just broken ones
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  links:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the links
+        env:
+          SITE: ${{ inputs.site || 'production' }}
+          VERBOSE: ${{ inputs.verbose || false }}
+        run: ./scripts/check-links.sh "$SITE" "$VERBOSE"
+```
+
+| Cron | Means |
+| --- | --- |
+| `30 20 * * *` | 20:30 every day |
+| `0 6 * * 1-5` | 06:00, Monday to Friday |
+| `*/15 * * * *` | every 15 minutes |
+| `0 0 1 * *` | midnight on the 1st of each month |
+
+Things to know about `schedule`:
+
+- Cron times are in **UTC** by default. Mitu lives in Dhaka (UTC+6), so `30 20 * * *` runs at 02:30 in the morning there.
+- It runs the workflow file **on the default branch**, at its latest commit. A schedule on any other branch does nothing.
+- The shortest interval is every 5 minutes. Runs can start late when GitHub is busy, especially at the top of the hour, so pick an odd minute like `:17` rather than `:00`.
+- In a public repository, scheduled workflows are switched off automatically after 60 days without any activity in the repository; the Actions tab offers to switch them back on.
+
+### workflow_dispatch with inputs
+
+`workflow_dispatch` (station 8·1) gives a **Run workflow** button. With `inputs:` it becomes a small form. Input types are `string`, `boolean`, `choice` (a drop-down from `options`), `number` and `environment` (a drop-down of the repository's environments). The values arrive in the `inputs` context. On a scheduled run there were no inputs, so `inputs.site` is empty: that's why the workflow above writes `inputs.site || 'production'`.
+
+From the terminal (station 8·6), `-f` sets each input and `--ref` picks the branch:
+
+```console
+$ gh workflow run "Nightly link check" --ref main -f site=staging -f verbose=true
+```
+
+Other events worth knowing: `workflow_run` (when another workflow finishes), `repository_dispatch` (when an outside program calls GitHub's API), and `release`.
+
+## Using other people's actions safely
+
+Every `uses:` runs someone else's code inside your job, with your job's token, files and any secrets the job has. Most actions are fine. But in March 2025 someone took over the popular `tj-actions/changed-files` action and moved its version tags to a commit that printed runners' secrets into the logs. Every workflow using it by tag ran the new code at once; workflows pinned to a commit id did not.
+
+### Tags move; commit ids don't
+
+A tag like `v1` or `v1.0.0` is just a name pointing at a commit (station 3·6), and whoever controls the repository can move it. Here Mitu looks at Rafi's action, `rafi/hello-action`. `git ls-remote` lists a remote repository's refs without cloning it:
+
+```console run setup=g3-action
+$ git ls-remote --tags https://github.com/rafi/hello-action.git
+783e4ea0cfe563b18aff281cdfadb31b585567b8	refs/tags/v1
+54a17fd5175e5b7d0a5b8bbdb3b1a706bb7a153f	refs/tags/v1.0.0
+783e4ea0cfe563b18aff281cdfadb31b585567b8	refs/tags/v1.0.0^{}
+```
+
+`v1` is a lightweight tag, so its line is the commit id. `v1.0.0` is an annotated tag: its first line is the tag object, and the line ending in `^{}` is the commit it points to. Both point at the same commit, and that 40-character commit id is what you pin.
+
+Now suppose someone gets write access to Rafi's repository (a stolen token is enough), adds new code and force-pushes both tags to it. Mitu looks again:
+
+```console run before=g3-retag
+$ git ls-remote --tags https://github.com/rafi/hello-action.git
+b96524aa56efdeca3cca694628a60cbcad8c093e	refs/tags/v1
+ab8a75f672c3a09d59daba72dbae11a2f73345e4	refs/tags/v1.0.0
+b96524aa56efdeca3cca694628a60cbcad8c093e	refs/tags/v1.0.0^{}
+```
+
+Both tags now point at a different commit. Every workflow that says `uses: rafi/hello-action@v1` or `@v1.0.0` runs the new code on its next run, without any change to its own files. A workflow pinned to the first commit id still runs exactly the code it had before, because a commit id is a hash of the content (station 6·1): it can't be pointed at anything else.
+
+### Pin to a full commit id
+
+So, for actions outside your own organisation, write the full 40-character commit id, and the version as a comment for humans:
+
+```yaml workflow
+name: CI
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - run: npm ci
+      - run: npm test
+```
+
+To find the id, open the action's repository on GitHub, choose the release, and copy the full commit id it shows (or use `git ls-remote --tags` as above, taking the `^{}` line for annotated tags). Always copy all 40 characters: a shortened id isn't a dependable pin, and the pinning policy below accepts only full ones. Pinning actions from GitHub's own `actions/` organisation is good practice too, though many teams accept their major-version tags.
+
+Pinned actions don't update themselves, so let **Dependabot** do it. This file, `.github/dependabot.yml`, makes it open a pull request whenever an action you use has a new release; it updates the commit id **and** the version comment:
+
+```yaml
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+```
+
+Read those pull requests like any other change: look at the release notes, and the diff of the action if it's a small one. Station 9·3 covers Dependabot properly.
+
+### The other habits
+
+- **Choose actions carefully.** Prefer GitHub's own (`actions/...`), official ones from the tool's makers (like `aws-actions/...`), and **Verified creator** badges in the Marketplace. Read a small action's code before trusting it, and avoid an action for something a one-line `run:` can do.
+- **Restrict which actions may run.** **Settings &gt; Actions &gt; General** has **Actions permissions**: allow all actions, only your own, or your own plus a chosen list (GitHub's, verified creators', and patterns you type). Organisations set this for every repository, and newer versions of the page can also require every action to be pinned to a full commit id.
+- **Keep permissions small** (above), so a bad action can do little.
+- **Never paste untrusted text into `run:`** (above).
+- **Be careful with `pull_request_target`.** It runs for pull requests from forks, but in the base repository, **with** your secrets and a write token. That's safe only if the workflow never checks out or runs the pull request's code. If you're not sure, use `pull_request`.
+- **Don't use self-hosted runners for public repositories**: a stranger's pull request could run code on your machine.
+- **Lint your workflows.** `actionlint` finds mistakes, and security-focused linters such as `zizmor` find risky patterns like script injection and unpinned actions.
+
+## Try it
+
+A pretend `you/timetable` repository with a CI workflow is ready. Clone it, and try the Git side of this lesson: pin the checkout action with `sed`, add a Dependabot file with `printf`, and push. The playground can't run workflows, so think of GitHub as the place where they'd start.
+
+<Lab title="A timetable site with an unpinned CI workflow"
+  setup={['github create timetable --readme', 'github commit main "Add CI" .github/workflows/ci.yml="name: CI\\non: [push, pull_request]\\npermissions:\\n  contents: read\\njobs:\\n  test:\\n    runs-on: ubuntu-latest\\n    steps:\\n      - uses: actions/checkout@v4\\n      - run: npm test"']}
+  intro="Try: git clone https://github.com/you/timetable.git, cd timetable, cat .github/workflows/ci.yml, sed -i 's|actions/checkout@v4|actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2|' .github/workflows/ci.yml, git diff, git commit -am 'Pin checkout', git push" />
+
+## Challenges
+
+<Lab id="g3-1" title="Pin the checkout action"
+  ask="The CI workflow uses <code>actions/checkout@v4</code>, a tag that can move. Change it to <code>actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2</code> (the full commit id, then the version as a comment), commit as <b>Pin checkout to a commit</b>, and push to <code>main</code>."
+  setup={['github create timetable --readme', 'github commit main "Add CI" .github/workflows/ci.yml="name: CI\\non: [push, pull_request]\\npermissions:\\n  contents: read\\njobs:\\n  test:\\n    runs-on: ubuntu-latest\\n    steps:\\n      - uses: actions/checkout@v4\\n      - run: npm test"', 'git clone https://github.com/you/timetable.git', 'cd timetable']}
+  goal={[
+    ['GitHub\'s ci.yml pins checkout to the full commit id', '(g.ghFile(".github/workflows/ci.yml", "main") || "").indexOf("uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2") >= 0'],
+    ['The moving tag is gone', '(g.ghFile(".github/workflows/ci.yml", "main") || "").indexOf("checkout@v4\\n") < 0'],
+    ['The rest of the workflow is unchanged', '(g.ghFile(".github/workflows/ci.yml", "main") || "").indexOf("      - run: npm test") >= 0 && (g.ghFile(".github/workflows/ci.yml", "main") || "").indexOf("contents: read") >= 0'],
+    ['The newest commit on GitHub is Pin checkout to a commit', 'g.ghMsgs("main")[0] === "Pin checkout to a commit" && g.pushed("main")'],
+  ]}
+  hint="sed -i 's|actions/checkout@v4|actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2|' .github/workflows/ci.yml, check with cat or git diff, then git commit -am 'Pin checkout to a commit' and git push."
+  solution={['sed -i "s|actions/checkout@v4|actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2|" .github/workflows/ci.yml', 'git diff', 'git commit -am "Pin checkout to a commit"', 'git push']} />
+
+<Lab id="g3-2" title="Least privilege, through a pull request"
+  ask="<code>.github/workflows/release.yml</code> starts with <code>permissions: write-all</code>, so every job gets a token that can do almost anything. Only its <b>publish</b> job needs to write, and it already asks for <code>contents: write</code> itself. On a new branch <b>least-privilege</b>, change the top-level line to <code>permissions: { contents: read }</code> (a one-line YAML map), commit as <b>Give the release workflow least privilege</b>, push the branch, merge it on GitHub with <code>github merge least-privilege --delete</code>, and update your <code>main</code>."
+  setup={['github create timetable --readme', 'github commit main "Add release workflow" .github/workflows/release.yml="name: Release\\non:\\n  push:\\n    tags: [\'v*\']\\npermissions: write-all\\njobs:\\n  build:\\n    runs-on: ubuntu-latest\\n    steps:\\n      - uses: actions/checkout@v4\\n      - run: npm run build\\n  publish:\\n    needs: build\\n    runs-on: ubuntu-latest\\n    permissions:\\n      contents: write\\n    steps:\\n      - run: gh release create \\"$GITHUB_REF_NAME\\" --generate-notes"', 'git clone https://github.com/you/timetable.git', 'cd timetable']}
+  goal={[
+    ['GitHub\'s release.yml defaults to read-only', '(g.ghFile(".github/workflows/release.yml", "main") || "").indexOf("\\npermissions: { contents: read }\\n") >= 0'],
+    ['write-all is gone', '(g.ghFile(".github/workflows/release.yml", "main") || "x write-all").indexOf("write-all") < 0'],
+    ['The publish job can still write', '(g.ghFile(".github/workflows/release.yml", "main") || "").indexOf("      contents: write") >= 0'],
+    ['Merged from least-privilege with the right message', 'g.msg("origin/main^2") === "Give the release workflow least privilege" && !g.ghHas("least-privilege")'],
+    ['Your main matches GitHub\'s', 'g.pushed("main") && g.head() === "main"'],
+  ]}
+  hint="git switch -c least-privilege, sed -i 's/permissions: write-all/permissions: { contents: read }/' .github/workflows/release.yml, git commit -am with the message, git push -u origin least-privilege, github merge least-privilege --delete, git switch main, git pull."
+  solution={['git switch -c least-privilege', 'sed -i "s/permissions: write-all/permissions: { contents: read }/" .github/workflows/release.yml', 'git commit -am "Give the release workflow least privilege"', 'git push -u origin least-privilege', 'github merge least-privilege --delete', 'git switch main', 'git pull']} />
+
+<Lab id="g3-3" title="Review Dependabot's update"
+  ask="Your actions are pinned, and Dependabot has opened a pull request from the branch <b>dependabot/github_actions/actions/checkout-4.2.2</b> that moves <code>actions/checkout</code> from v4.1.7 to v4.2.2. Fetch it, look at what it changes with <code>git diff</code>, then squash-merge it on GitHub (<code>github merge dependabot/github_actions/actions/checkout-4.2.2 --squash --delete</code>) and bring your <code>main</code> up to date."
+  setup={['github create timetable --readme', 'github commit main "Pin checkout" .github/workflows/ci.yml="name: CI\\non: [push, pull_request]\\npermissions:\\n  contents: read\\njobs:\\n  test:\\n    runs-on: ubuntu-latest\\n    steps:\\n      - uses: actions/checkout@692973e3d937129bcbf40652eb9f2f61becf3332 # v4.1.7\\n      - run: npm test"', 'git clone https://github.com/you/timetable.git', 'cd timetable', 'github branch dependabot/github_actions/actions/checkout-4.2.2', 'github commit dependabot/github_actions/actions/checkout-4.2.2 "Bump actions/checkout from 4.1.7 to 4.2.2" .github/workflows/ci.yml="name: CI\\non: [push, pull_request]\\npermissions:\\n  contents: read\\njobs:\\n  test:\\n    runs-on: ubuntu-latest\\n    steps:\\n      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2\\n      - run: npm test"']}
+  goal={[
+    ['GitHub\'s main uses checkout v4.2.2 by commit id', '(g.ghFile(".github/workflows/ci.yml", "main") || "").indexOf("checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2") >= 0'],
+    ['It arrived as one squashed commit', 'g.ghMerges("main") === 0 && /^Bump actions\\/checkout from 4.1.7 to 4.2.2 \\(#\\d+\\)$/.test(g.ghMsgs("main")[0] || "")'],
+    ['Dependabot\'s branch is gone on GitHub', '!g.ghHas("dependabot/github_actions/actions/checkout-4.2.2")'],
+    ['Your main matches GitHub\'s', 'g.pushed("main") && g.head() === "main"'],
+  ]}
+  hint="git fetch, then git diff main origin/dependabot/github_actions/actions/checkout-4.2.2 shows the one changed line. Merge with github merge dependabot/github_actions/actions/checkout-4.2.2 --squash --delete, then git pull."
+  solution={['git fetch', 'git diff main origin/dependabot/github_actions/actions/checkout-4.2.2', 'github merge dependabot/github_actions/actions/checkout-4.2.2 --squash --delete', 'git pull']} />
+
+### Challenge 4: a deploy that waits for you (on github.com)
+
+Environments and approvals only exist on GitHub, so this one happens there. Use a public repository of yours; nothing here costs anything, and the "deploy" only prints.
+
+1. Make two environments, `staging` and `production`. Give `production` yourself as a required reviewer and limit it to the `main` branch. Give each environment a variable `SITE_URL` with a different made-up address.
+2. Add a workflow, run on pushes to `main` and by hand, with a job `staging` then a job `production` (which `needs` it). Each job names its environment, with `url: ${{ vars.SITE_URL }}`, and its one step prints the address it would deploy to. Give the workflow `permissions: contents: read`.
+3. Push and watch: what does the `production` job show while `staging` is done? Approve it.
+4. Push a branch `test-deploy` and run the workflow by hand on that branch. What happens to `production`?
+5. Open the repository's **Deployments** page. What do you see?
+
+<details>
+<summary>Solution</summary>
+
+1. **Settings &gt; Environments &gt; New environment**, name `staging`, **Configure environment**, then under **Environment variables** add `SITE_URL`. Again for `production`, and also tick **Required reviewers** (add yourself, then **Save protection rules**), and under **Deployment branches and tags** choose **Selected branches and tags** and add the rule `main`. Leave **Prevent self-review** off, or you couldn't approve your own run.
+2. For example:
+
+```yaml workflow
+name: Pretend deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  staging:
+    runs-on: ubuntu-latest
+    environment:
+      name: staging
+      url: ${{ vars.SITE_URL }}
+    steps:
+      - name: Deploy
+        env:
+          SITE_URL: ${{ vars.SITE_URL }}
+        run: echo "Deploying to $SITE_URL"
+
+  production:
+    needs: staging
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: ${{ vars.SITE_URL }}
+    steps:
+      - name: Deploy
+        env:
+          SITE_URL: ${{ vars.SITE_URL }}
+        run: echo "Deploying to $SITE_URL"
+```
+
+3. `staging` runs at once and prints its address. `production` shows **Waiting**, and the run's page has a box saying it needs review, with **Review deployments**. Press it, tick `production`, press **Approve and deploy**; the job then runs and prints the production address (the variable came from the environment, so it's different from staging's).
+4. `staging` runs (it has no branch rule), but `production` fails straight away without asking you, with a message that the branch isn't allowed to deploy to that environment. The rule stopped it before any approval or secret was involved.
+5. Each environment, with its latest deployment, the commit, and a link to the `url` you gave.
+</details>
+
+## When things go wrong
+
+- **A secret is empty in the job.** Check the name (a typo gives an empty string, not an error), the level (an environment secret is only there for jobs that name that environment), and the event (pull requests from forks get no secrets, and Dependabot's pull requests get only Dependabot secrets).
+- **`Resource not accessible by integration` (HTTP 403).** The `GITHUB_TOKEN` lacks a permission. Add it to the job's `permissions:`, remembering that listing one permission sets all the others to `none`.
+- **`Could not assume role` or `Not authorized to perform sts:AssumeRoleWithWebIdentity`.** Usually the trust policy's `sub` doesn't match the token. Did the job name an environment? Then `sub` ends in `environment:NAME`, not `ref:refs/heads/main`. Also check `id-token: write` and the audience.
+- **`Unable to get ACTIONS_ID_TOKEN_REQUEST_URL env variable`.** The job has no `id-token: write` permission, or it's a pull request from a fork.
+- **A deploy job waits forever.** It needs an approval: look for **Review deployments** on the run's page, and check that someone who may approve has been notified.
+- **`Branch "x" is not allowed to deploy to production due to environment protection rules`.** The environment's branch rule worked. Deploy from `main`.
+- **The scheduled workflow never runs.** It must be on the default branch; check the cron in UTC; in a quiet public repository it may have been switched off after 60 days.
+- **`Can't find 'action.yml'` for a local action.** The job didn't run `actions/checkout` before `uses: ./.github/actions/...`.
+- **A reusable workflow says it isn't allowed to use a permission.** The calling job must grant it; a called workflow can't have more than its caller.
+- **`if: !cancelled()` breaks the file.** Wrap it: `if: ${{ !cancelled() }}`.
+
+## Quiz
+
+<Quiz q={[
+  {q: 'A workflow has permissions: contents: read at the top, and nothing else about permissions. A step tries to comment on the pull request with the GITHUB_TOKEN. What happens?', o: ['It works, because the token always has pull request access', 'It fails with a 403: listing contents: read set every other permission, including pull-requests, to none', 'It works only on the default branch', 'GitHub asks a reviewer to approve the comment'], a: 1, w: 'Writing permissions: makes every unlisted permission none. Add pull-requests: write to the job that comments.'},
+  {q: 'Why is OIDC better than storing a cloud access key as a secret?', o: ['It is faster to type', 'It works without a cloud account', 'Nothing long-lived is stored: each job gets credentials that expire within an hour, and only jobs whose claims match the trust policy get them', 'It encrypts the access key twice'], a: 2, w: 'The cloud trusts GitHub-signed tokens describing the job. There is no key to leak or rotate, and the trust policy limits which repository and environment may deploy.'},
+  {q: 'Which permission must a job have to ask for an OIDC token?', o: ['id-token: write', 'contents: write', 'secrets: read', 'deployments: write'], a: 0, w: 'id-token: write lets the job request a token from GitHub\'s OIDC provider. Without it, the cloud login action fails.'},
+  {q: 'You use some-org/lint-action@v2. Why pin it to a full commit id instead?', o: ['Commit ids run faster than tags', 'GitHub refuses tags for third-party actions', 'Tags expire after 90 days', 'Whoever controls the repository can move the v2 tag to new code; a commit id always means the exact code you reviewed'], a: 3, w: 'Tags are movable names. In the 2025 tj-actions incident, moved tags made thousands of workflows run malicious code. A commit id is a hash of the content and cannot be moved.'},
+  {q: 'Your staging and production deploy jobs are identical except for the environment name, and the production one needs approval. What is the best tool?', o: ['A composite action, used as a step', 'A reusable workflow with an environment input, called by two jobs', 'Copy the job and change one word', 'A scheduled workflow'], a: 1, w: 'Reusable workflows package whole jobs, including runs-on and environment (with its approvals). Composite actions only package steps and cannot use environments.'},
+]} />
+
+## Exercises
+
+<details>
+<summary>1. Find the five problems</summary>
+
+```yaml
+name: Welcome
+on: pull_request_target
+permissions: write-all
+jobs:
+  welcome:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: someone/comment-action@main
+      - run: echo "Thanks for ${{ github.event.pull_request.title }}!"
+      - run: npm install && npm test
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+```
+
+Answer:
+
+1. `pull_request_target` runs with the base repository's secrets and a write token, **and** it checks out the pull request's code and runs `npm install && npm test` on it. Anyone could open a pull request whose test script steals `NPM_TOKEN`. Use `pull_request` for anything that runs the pull request's code.
+2. `permissions: write-all` gives far more than needed. A welcome comment needs only `pull-requests: write`.
+3. `someone/comment-action@main` follows a branch, which changes with every push. Pin to a full commit id.
+4. The title is pasted into the script: script injection. Pass it through `env:` and use `"$TITLE"`.
+5. `NPM_TOKEN` is given to a step that doesn't need it to run tests (and here, to untrusted code).
+
+A safe version splits it: a `pull_request` workflow that tests with no secrets and `contents: read`, and, if you want a welcome comment, a `pull_request_target` workflow that only comments, never checks out code, and has `permissions: pull-requests: write`.
+</details>
+
+<details>
+<summary>2. Write the trust condition</summary>
+
+Mitu wants a second AWS role, for `staging`, that may be used by the `mitu/timetable` repository's jobs for the `staging` environment, **and** by jobs running on the `main` branch without an environment. What goes in the trust policy's condition?
+
+Answer: `sub` must match one of two values, so use a list:
+
+```json
+"Condition": {
+  "StringEquals": {
+    "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+    "token.actions.githubusercontent.com:sub": [
+      "repo:mitu/timetable:environment:staging",
+      "repo:mitu/timetable:ref:refs/heads/main"
+    ]
+  }
+}
+```
+
+In IAM policies, a list of values in a condition means "any of these". The second line covers jobs on `main` that don't name an environment; a job that names an environment always gets the `environment:` form.
+</details>
+
+<details>
+<summary>3. Conditions in practice</summary>
+
+Write the `if:` for each step:
+
+(a) Upload the test report whether the tests passed or failed, but not if someone cancelled the run. (b) Post to the team chat only when a push to `main` fails. (c) Publish only when the run is for a tag starting with `v`. (d) Deploy only when a pull request has the label `preview`.
+
+Answer:
+
+```yaml
+if: ${{ !cancelled() }}
+if: failure() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+if: startsWith(github.ref, 'refs/tags/v')
+if: contains(github.event.pull_request.labels.*.name, 'preview')
+```
+
+(a) needs the `${{ }}` because it starts with `!`. (b) has `failure()`, so it runs only after a failure; without a status function, the step would have run only when everything passed. `labels.*.name` in (d) picks the `name` of every label in the list.
+</details>
+
+## Build: a deploy that needs approval and uses no long-lived passwords
+
+You'll deploy a small static site to an AWS S3 bucket, through `staging` and then `production`, with your approval before production and no AWS key stored anywhere. (No AWS account? Do steps 3 to 7 with the "pretend deploy" from challenge 4, then try the GitHub Pages note at the end, which uses the same OIDC tokens and costs nothing.)
+
+1. **Two buckets.** In AWS, make two S3 buckets for static websites, one for staging and one for production. (AWS's own guide to hosting a static website on S3 walks through it.)
+2. **Trust GitHub.** In IAM, **Identity providers &gt; Add provider**: OpenID Connect, provider URL `https://token.actions.githubusercontent.com`, audience `sts.amazonaws.com`. Then make two roles, `timetable-staging` and `timetable-production`, each of type **Web identity** with that provider. Edit each role's trust policy so `sub` is exactly `repo:YOU/timetable:environment:staging` (or `production`), as in this lesson. Give each role a permissions policy allowing `s3:ListBucket` on its bucket and `s3:PutObject` and `s3:DeleteObject` on the objects in it, nothing more.
+3. **Environments.** In your repository, **Settings &gt; Environments**: make `staging` and `production`. On `production`, add yourself as a required reviewer and allow only the `main` branch. In each, add the variables `AWS_ROLE_ARN` (that environment's role), `AWS_REGION`, `BUCKET` and `SITE_URL`.
+4. **Tighten the defaults.** **Settings &gt; Actions &gt; General**: set **Workflow permissions** to read-only, and under **Actions permissions** allow only GitHub's actions, verified creators' and the ones you name.
+5. **The files.** On a branch, add the composite action, `deploy.yml` and `release.yml` from this lesson, plus `.github/dependabot.yml`. Pin `aws-actions/configure-aws-credentials` to the full commit id of its latest release (copy it from the release page), with the version as a comment. Commit, push, open a pull request, merge.
+6. **Watch it.** The merge to `main` starts **Release**: tests, then `staging` deploys by itself, then `production` waits. Check the staging site, then **Review deployments** and **Approve and deploy**.
+7. **Check what isn't there.** **Settings &gt; Secrets and variables &gt; Actions** has no AWS secrets at all. In the `production` log, the **configure-aws-credentials** step shows it assumed the role through a web identity. The **Deployments** page lists both environments.
+8. **Try to break it.** Run **Release** by hand on another branch: `production` refuses. Change a trust policy's `sub` to the wrong environment and re-run: the AWS login fails. Put it back.
+
+On GitHub Pages instead of AWS, the starter workflow from **Settings &gt; Pages &gt; Source: GitHub Actions** already does the same thing: its deploy job uses the `github-pages` environment and `id-token: write`, and `actions/deploy-pages` proves who it is with an OIDC token. Add yourself as a required reviewer on the `github-pages` environment and you have an approved, password-free deploy (station 8·4 covers Pages).
+
+| Key or command | What it does |
+| --- | --- |
+| `${{ secrets.NAME }}`, `${{ vars.NAME }}` | Read a secret or a variable |
+| `gh secret set NAME --env production` | Store an environment secret |
+| `environment: name: production` | Put a job behind an environment's rules, secrets and variables |
+| `concurrency: group: production` | Never run two deploys to the same place at once |
+| `permissions: contents: read` | Limit the `GITHUB_TOKEN`; unlisted permissions become `none` |
+| `permissions: id-token: write` | Let the job ask for an OIDC token |
+| `aws-actions/configure-aws-credentials` with `role-to-assume` | Swap the OIDC token for short-lived AWS keys |
+| `echo "name=value" >> "$GITHUB_OUTPUT"` | Give a step an output |
+| `if: failure()`, `${{ !cancelled() }}` | Run a step after a failure, or unless cancelled |
+| `on: workflow_call` | Make a workflow reusable |
+| `uses: ./.github/workflows/deploy.yml` | Call a reusable workflow as a job |
+| `runs: using: composite` | Make a composite action from steps |
+| `on: schedule: - cron: "30 20 * * *"` | Run on a timer (UTC by default) |
+| `uses: owner/action@<40-character id> # v1.2.3` | Pin an action to a commit |
+| `git ls-remote --tags URL` | See which commit each tag of a repository points at |

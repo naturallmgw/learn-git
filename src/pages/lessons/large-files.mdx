@@ -1,0 +1,647 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Large files: Git LFS, shallow and partial clones"
+line: w
+module: w8
+meta: "about 45 minutes · real Git sessions · 1 playground · 3 challenges · 5-question quiz · 3 exercises"
+lede: "Git was built for text: source code that changes a few lines at a time. Textures, sounds, videos and 3D models are big, change completely with every edit, and can't be merged, so a game project in plain Git soon becomes slow to clone and heavy to keep. Learn why, then fix it with Git LFS, and download less with shallow and partial clones."
+---
+import Fig from '../../components/Fig.astro';
+import Lab from '../../components/Lab.astro';
+import Quiz from '../../components/Quiz.astro';
+import Callout from '../../components/Callout.astro';
+
+## The picture
+
+<Fig name="w8-lfs" caption="With Git LFS, Git's history holds a tiny pointer file for each version of a big file. The big files themselves live in a separate LFS store (on GitHub, beside your repository). A clone downloads all of the small history, but only the big files it checks out: the faded old versions stay on GitHub until someone needs them." />
+
+Three ideas carry this lesson:
+
+1. **Git keeps every version of every file, and every clone gets all of them.** That's perfect for code. For a 3 MB texture edited 50 times, it means 150 MB in every clone, forever.
+2. **Git LFS (Large File Storage) swaps big files for pointers.** You choose which files by pattern. Git commits a small text pointer; the real file goes to a separate store and is downloaded only when it's checked out.
+3. **Shallow and partial clones download less of a repository.** A shallow clone leaves out old commits; a partial clone leaves out file contents until they're needed. They help when big files are already in history, and in CI.
+
+## Why big binary files hurt
+
+Mitu is making a small platform game, Forest Run, with the Godot engine. Nadia draws the art. The repository holds a little code and three art files:
+
+```console run setup=w8-game
+$ du -h textures/* sounds/*
+2.9M	textures/grass.png
+2.0M	textures/sky.png
+980K	sounds/jump.wav
+$ git log --oneline
+05b6160 (HEAD -> main) Grass with flowers
+84c0ab3 Brighter grass
+6bc75c1 Start Forest Run
+$ git count-objects -vH
+count: 18
+size: 11.51 MiB
+in-pack: 0
+packs: 0
+size-pack: 0 bytes
+prune-packable: 0
+garbage: 0
+size-garbage: 0 bytes
+```
+
+(`du -h` shows how much space each file takes, in a human-friendly unit.) The files in the folder add up to about 6 MB, but the repository already holds **11.5 MB**: Nadia has painted the grass three times, and Git keeps every version. Maybe packing helps, as it does for code (line 6, station 3)?
+
+```console run
+$ git gc -q
+$ git count-objects -vH | grep size-pack
+size-pack: 11.45 MiB
+```
+
+Not at all. Packing works by storing one version of a file as the small *difference* from another, and by compressing. A new version of a picture or a sound is different almost everywhere, and these formats are already compressed, so there's nothing to save. Every edit adds the whole file again.
+
+That leads to four problems:
+
+| Problem | Why |
+| --- | --- |
+| Clones get slower and bigger forever | Every clone downloads every version of every file, including art nobody has used for years |
+| Deleting a file doesn't help | The old versions are still in history (removing them means rewriting history: line 4, station 5) |
+| Merging is impossible | Git can't merge two edits of a picture. If Mitu and Nadia both change `grass.png`, one of them loses their work |
+| Hosts set limits | GitHub warns about files over 50 MB, **rejects pushes** with a file over 100 MB, and works best with repositories under a few gigabytes |
+
+Here's what GitHub says when a push contains a file that's too big (the push is refused, and nothing is uploaded):
+
+```console
+$ git push
+remote: error: File video/trailer.mp4 is 312.45 MB; this exceeds GitHub's file size limit of 100.00 MB
+remote: error: GH001: Large files detected. You may want to try Git Large File Storage - https://git-lfs.github.com.
+To https://github.com/mitu/forest-run.git
+ ! [remote rejected] main -> main (pre-receive hook declined)
+error: failed to push some refs to 'https://github.com/mitu/forest-run.git'
+```
+
+The fix is not to delete the file and commit again: the file is still in the earlier commit, so the push still fails. Remove it from the commit that added it (`git commit --amend` if it's the last one, line 4, station 2), then store it properly with Git LFS.
+
+## Git LFS: pointers in Git, files beside it
+
+**Git LFS** is an extension to Git, made by GitHub and supported by GitHub, GitLab, Bitbucket and others. It works like this:
+
+- You tell it which files are "large" with patterns, such as `*.png`. It writes these patterns into a file called `.gitattributes`, which you commit.
+- When you `git add` a matching file, LFS stores the real file in `.git/lfs/objects` and gives Git a **pointer file** instead: three short lines naming the file by its SHA-256 hash and size.
+- When you push, LFS uploads the real files to the **LFS store** on the server. Git pushes only the pointers.
+- When you clone or check out, Git gets the pointers and LFS downloads the real files for the commit you're on, and only those.
+
+Your folder always holds the real files, so your game engine and art tools never see a pointer. Only Git's history does.
+
+## Install Git LFS
+
+Git LFS is a separate program, `git-lfs`, which adds the `git lfs` commands.
+
+| System | How to get it |
+| --- | --- |
+| Windows | Included in Git for Windows (tick Git LFS in the installer, which it is by default) |
+| macOS | `brew install git-lfs` with Homebrew |
+| Ubuntu, Debian | `sudo apt install git-lfs` (other Linux systems have a `git-lfs` package too) |
+| Anywhere | The installer from git-lfs.com |
+
+Then run `git lfs install` once per computer (per user account). It adds the LFS filters to your global Git config, so every repository can use them:
+
+```console run
+$ git lfs version
+git-lfs/3.8.1 (GitHub; linux amd64; go 1.27.5)
+$ git lfs install
+Updated Git hooks.
+Git LFS initialized.
+```
+
+Your version number will differ. `Updated Git hooks` appears because Mitu ran it inside a repository: LFS also adds hooks there, such as a `pre-push` hook that uploads LFS files whenever you push. You don't need to repeat `git lfs install` in every repository: LFS adds its hooks to a repository by itself when you use it there (`git lfs track` does, for example).
+
+<Callout kind="warn" title="Everyone on the team needs it">
+A teammate who clones without Git LFS installed gets the pointer files instead of the pictures: a <code>grass.png</code> of 132 bytes that no program can open. If a texture suddenly looks broken after a clone, check with <code>git lfs version</code>, install it, run <code>git lfs install</code>, then <code>git lfs pull</code> in the repository.
+</Callout>
+
+## Track files: git lfs track
+
+Mitu starts a second game, Cave Run, and does it right from the first commit: tell LFS which files to handle **before** adding any art.
+
+```console run
+$ cd ~
+$ mkdir cave-run && cd cave-run
+$ git init
+Initialized empty Git repository in /home/mitu/cave-run/.git/
+$ git lfs track "*.png" "*.wav"
+Tracking "*.png"
+Tracking "*.wav"
+$ cat .gitattributes
+*.png filter=lfs diff=lfs merge=lfs -text
+*.wav filter=lfs diff=lfs merge=lfs -text
+$ git lfs track
+Listing tracked patterns
+    *.png (.gitattributes)
+    *.wav (.gitattributes)
+Listing excluded patterns
+$ git add .gitattributes
+$ git commit -m "Store textures and sounds with Git LFS"
+[main (root-commit) 05347f0] Store textures and sounds with Git LFS
+ 1 file changed, 2 insertions(+)
+ create mode 100644 .gitattributes
+```
+
+Put the pattern in quotes, so your shell passes `*.png` to LFS instead of expanding it into the names of files that happen to be in the folder. Each line of `.gitattributes` says: for files matching this pattern, use the `lfs` filter when storing and checking out (`filter=lfs`), show diffs and merge them the LFS way (`diff=lfs merge=lfs`), and never treat them as text (`-text`). `git lfs track` with no pattern lists what's tracked.
+
+**Commit `.gitattributes` first.** It's an ordinary file that travels with the repository, so everyone who clones gets the same rules.
+
+Now Nadia sends the first texture and sound, and Mitu commits them in the usual way:
+
+```console run before=w8-cave-art
+$ git add textures sounds
+$ git commit -m "Add the rock texture and drip sound"
+[main 866d970] Add the rock texture and drip sound
+ 2 files changed, 6 insertions(+)
+ create mode 100644 sounds/drip.wav
+ create mode 100644 textures/rock.png
+$ git lfs ls-files --size
+c72cc7efc6 * sounds/drip.wav (800 KB)
+f685b994d1 * textures/rock.png (2.0 MB)
+```
+
+Nothing new to type: `git add` and `git commit` saw the patterns and handed the files to LFS. `git lfs ls-files` lists the files LFS manages in the current commit: the start of each file's hash, then `*` if the real file is here on your computer (a `-` means only the pointer is), then the path.
+
+What did Git actually commit? Look at the file inside the commit, and at the commit's size:
+
+```console run
+$ git show HEAD:textures/rock.png
+version https://git-lfs.github.com/spec/v1
+oid sha256:f685b994d1faee3662240a29b3695c22b386310fcc81fe0c95ece655db1b1344
+size 2000000
+$ git show --stat HEAD
+commit 866d970c8cd9282233d33c8267030b4c2c4f307c (HEAD -> main)
+Author: Mitu Akter <mitu@example.com>
+Date:   Thu Jan 1 09:25:00 2026 +0600
+
+    Add the rock texture and drip sound
+
+ sounds/drip.wav   | 3 +++
+ textures/rock.png | 3 +++
+ 2 files changed, 6 insertions(+)
+$ git count-objects -vH | grep '^size:'
+size: 36.00 KiB
+$ du -sh .git/lfs/objects
+2.7M	.git/lfs/objects
+```
+
+There's the pointer: the spec version, the `oid` (object id: the SHA-256 hash of the real file), and its size in bytes. To Git, `rock.png` is a three-line text file, so the whole Git history is 36 KB. The 2.7 MB of art sits in `.git/lfs/objects`, waiting to be pushed to the LFS store.
+
+<Callout kind="core">
+LFS uses a feature of Git called <b>filters</b>. A <i>clean</i> filter runs when a file goes into the staging area (it turns the real file into a pointer and saves the real file in <code>.git/lfs</code>); a <i>smudge</i> filter runs when a file is checked out (it turns the pointer back into the real file, downloading it if needed). <code>git lfs install</code> registers both in your config as <code>filter.lfs.clean</code> and <code>filter.lfs.smudge</code>, and <code>.gitattributes</code> says which files they apply to.
+</Callout>
+
+### Choosing what to track
+
+| Track with LFS | Keep in plain Git |
+| --- | --- |
+| Images: `*.png`, `*.jpg`, `*.psd`, `*.kra`, `*.tga` | Source code and scripts: `*.gd`, `*.cs`, `*.cpp`, `*.py` |
+| Audio and video: `*.wav`, `*.ogg`, `*.mp3`, `*.mp4` | Text data: `*.json`, `*.yaml`, `*.csv` |
+| 3D models and scenes from art tools: `*.fbx`, `*.blend`, `*.glb` | Engine scene files saved as text (Godot `.tscn`, Unity scenes in text mode) |
+| Fonts, archives, built libraries: `*.ttf`, `*.zip`, `*.dll` | Small icons and SVG drawings (SVG is text) |
+
+Patterns work like `.gitignore` patterns (line 1, station 7): `git lfs track "art/**"` tracks everything under `art/`, and `git lfs track "music/theme.ogg"` one file. `git lfs untrack "*.mp3"` removes a pattern from `.gitattributes`; files already stored stay in LFS until they're changed.
+
+<Callout kind="warn" title="Tracking doesn't touch files already committed">
+<code>git lfs track</code> only changes how files are stored <b>from now on</b>. If <code>*.png</code> files were already committed as ordinary Git files, two things are true: their old versions stay in history, and Git now shows them as modified (it compares them through the new filter). Run <code>git add --renormalize .</code> and commit to store their current versions in LFS. To get the old versions out of history as well, migrate (next section).
+</Callout>
+
+## An existing project: git lfs migrate
+
+Forest Run already has 11.5 MB of art in its history, and Mitu hasn't pushed it anywhere yet. `git lfs migrate` rewrites history so that every version of the chosen files becomes an LFS pointer. First, `migrate info` shows where the space goes:
+
+```console run
+$ cd ~/forest-run
+$ git lfs migrate info --everything
+Sorting commits: ..., done.
+Examining commits: 100% (3/3), done.
+*.png	11 MB 	4/4 files	100%
+*.wav	1.0 MB	1/1 file 	100%
+*.gd 	61 B  	1/1 file 	100%
+*.md 	53 B  	1/1 file 	100%
+```
+
+`--everything` means every branch and tag. The `.png` files take 11 MB across 4 versions. Now convert the pictures and sounds:
+
+```console run
+$ git lfs migrate import --everything --include="*.png,*.wav"
+Sorting commits: ..., done.
+Rewriting commits: 100% (3/3), done.
+Updating refs: ..., done.
+Checkout: ..., done.
+$ git log --oneline
+20d52a5 (HEAD -> main) Grass with flowers
+abc5c14 Brighter grass
+622101b Start Forest Run
+$ cat .gitattributes
+*.png filter=lfs diff=lfs merge=lfs -text
+*.wav filter=lfs diff=lfs merge=lfs -text
+$ git lfs ls-files --all
+c3198aaa8d - sounds/jump.wav
+d978a25721 - textures/grass.png
+a63b2fbf3c - textures/sky.png
+cbb1ad4ad4 - textures/grass.png
+ad8c61af3a - textures/grass.png
+$ git status
+On branch main
+nothing to commit, working tree clean
+```
+
+Every commit was rewritten, so every commit has a **new id** (compare with the ids at the start of the lesson). `migrate import` also wrote `.gitattributes` into every commit, so the patterns are tracked from the very first one. `ls-files --all` lists the LFS files in every commit: five, including the three versions of `grass.png`.
+
+The old, big Git objects are still in `.git` until Git cleans up. Expire the reflog (line 4, station 4) and collect the garbage:
+
+```console run
+$ git reflog expire --expire=now --all
+$ git gc --prune=now -q
+$ git count-objects -vH | grep size-pack
+size-pack: 3.36 KiB
+$ du -sh .git/lfs/objects
+12M	.git/lfs/objects
+```
+
+Git's own history is now 3 KB. The 12 MB of art lives in `.git/lfs/objects` on this computer, and after the push it lives in the LFS store on GitHub, where other people download only the versions they need.
+
+<Callout kind="warn" title="Migrating shared history is a rewrite">
+<code>migrate import</code> changes every commit id, just like the history rewrites in line 4, station 5. On a project nobody else has cloned, that's harmless. On a shared one, you must force-push, and every teammate must clone again (or reset their branches), because their old commits still hold the big files. Agree on a time with the team first. If a rewrite isn't possible, <code>git lfs migrate import --no-rewrite textures/grass.png</code> (with paths) makes one new commit that moves those files to LFS from now on, like <code>git add --renormalize</code>, and leaves history alone. <code>git lfs migrate export</code> does the opposite of <code>import</code>, turning LFS files back into ordinary Git files.
+</Callout>
+
+## Push, clone and pull with LFS
+
+Mitu creates an empty repository `mitu/forest-run` on GitHub and pushes. LFS's `pre-push` hook uploads the big files first, then Git pushes the commits:
+
+```console
+$ git remote add origin https://github.com/mitu/forest-run.git
+$ git push -u origin main
+Uploading LFS objects: 100% (5/5), 12 MB | 3.1 MB/s, done.
+...
+To https://github.com/mitu/forest-run.git
+ * [new branch]      main -> main
+branch 'main' set up to track 'origin/main'.
+```
+
+(The speed will differ, and `...` stands for Git's usual counting and writing lines.) Rafi clones it. Git downloads the history, and LFS downloads the real files for the commit being checked out:
+
+```console run before=w8-push
+$ cd ~
+$ git clone https://github.com/mitu/forest-run.git rafi-copy
+Cloning into 'rafi-copy'...
+$ cd rafi-copy
+$ du -h textures/* sounds/*
+2.9M	textures/grass.png
+2.0M	textures/sky.png
+980K	sounds/jump.wav
+$ du -sh .git
+6.0M	.git
+```
+
+Rafi's whole `.git` folder is 6 MB: the tiny history plus one copy of each current file. The two old grass textures stayed on GitHub. Without LFS, Rafi's clone would have held all 12 MB, and the difference grows with every new version of every picture.
+
+Working with LFS files is ordinary Git. Nadia gives Rafi a grass texture with mushrooms on it:
+
+```console run before=w8-grass4
+$ git status -s
+ M textures/grass.png
+$ git diff
+diff --git a/textures/grass.png b/textures/grass.png
+index 0d738ac..565893c 100644
+--- a/textures/grass.png
++++ b/textures/grass.png
+@@ -1,3 +1,3 @@
+ version https://git-lfs.github.com/spec/v1
+-oid sha256:d978a257211c9372d6a9418e7bd8201cbff46ef236c417adfa43ab5868fc5ab1
++oid sha256:d64df961336a959d3176fa6ed9d46e94bee08f31aa8035cc8d15f26222330e75
+ size 3000000
+$ git commit -am "Grass with mushrooms"
+[main 65e1d9a] Grass with mushrooms
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+```
+
+`git diff` shows the change to the pointer (that's what `diff=lfs` does): a new hash, the same size. It can't show what changed in the picture; open both versions in an image viewer for that. A brand-new sound is also handled by LFS without any extra step, because `*.wav` is in `.gitattributes`:
+
+```console run before=w8-coin
+$ git add sounds/coin.wav
+$ git commit -m "Add a coin sound"
+[main 1fd51aa] Add a coin sound
+ 1 file changed, 3 insertions(+)
+ create mode 100644 sounds/coin.wav
+$ git lfs ls-files --size
+325acee226 * sounds/coin.wav (500 KB)
+c3198aaa8d * sounds/jump.wav (1.0 MB)
+d64df96133 * textures/grass.png (3.0 MB)
+a63b2fbf3c * textures/sky.png (2.0 MB)
+```
+
+```console
+$ git push
+Uploading LFS objects: 100% (2/2), 3.5 MB | 2.8 MB/s, done.
+...
+To https://github.com/mitu/forest-run.git
+   20d52a5..1fd51aa  main -> main
+```
+
+`git pull` works the same way in reverse: Git fetches and merges the pointers, and LFS downloads the new files for the commit you end up on.
+
+### Download only some files
+
+A programmer who doesn't need the art can skip the LFS downloads. Setting `GIT_LFS_SKIP_SMUDGE=1` for one command makes LFS leave pointers in the folder:
+
+```console run before=w8-push2
+$ cd ~
+$ GIT_LFS_SKIP_SMUDGE=1 git clone https://github.com/mitu/forest-run.git light
+Cloning into 'light'...
+$ cd light
+$ wc -c textures/* sounds/*
+132 textures/grass.png
+132 textures/sky.png
+131 sounds/coin.wav
+132 sounds/jump.wav
+527 total
+$ git lfs pull --include="textures/sky.png"
+$ wc -c textures/sky.png
+2000000 textures/sky.png
+$ git lfs ls-files
+325acee226 - sounds/coin.wav
+c3198aaa8d - sounds/jump.wav
+d64df96133 - textures/grass.png
+a63b2fbf3c * textures/sky.png
+```
+
+(`wc -c` counts bytes.) Every file was a pointer until `git lfs pull --include` fetched just the sky. `--exclude` works the other way round, and both take patterns like `"sounds/*"`. To make it stick for a repository, set `git config lfs.fetchexclude "sounds/*"` and LFS will never download those files there.
+
+### Locking files that can't be merged
+
+Two people editing the same picture at once is a lost afternoon: Git can't merge them, so one person's work is thrown away. LFS can **lock** a file on the server, so that only one person edits it at a time. Mark the patterns as lockable:
+
+```console
+$ git lfs track "*.psd" --lockable
+Tracking "*.psd"
+$ cat .gitattributes
+*.png filter=lfs diff=lfs merge=lfs -text
+*.wav filter=lfs diff=lfs merge=lfs -text
+*.psd filter=lfs diff=lfs merge=lfs -text lockable
+```
+
+Lockable files are checked out **read-only**, which reminds you to lock before editing. Then:
+
+```console
+$ git lfs lock art/hero.psd
+Locked art/hero.psd
+$ git lfs locks
+art/hero.psd	mitu	ID:1
+$ git lfs unlock art/hero.psd
+Unlocked art/hero.psd
+```
+
+While Mitu holds the lock, other people can't push changes to `art/hero.psd`: LFS's `pre-push` hook stops them. Mitu unlocks it after pushing the change. Locks live on the server (GitHub supports them), so they need a network connection, and the lock id will be different.
+
+## Git LFS on GitHub, and its limits
+
+<Callout kind="gh">
+GitHub stores LFS files beside your repository and shows them as normal files, with a <b>Stored with Git LFS</b> label on the file's page. The limits to know:
+<ul>
+<li><b>File size.</b> Each LFS file can be up to 2 GB on GitHub Free and Pro (larger on Team and Enterprise plans). Without LFS, the limit is 100 MB per file, and 25 MB when you upload through the website.</li>
+<li><b>Storage and bandwidth.</b> Every account gets a free monthly allowance of LFS storage and of bandwidth (data downloaded). Every download counts: clones, pulls, CI jobs that fetch LFS files, and ZIP downloads if you turn that on. Your current usage and the amounts are under Settings > Billing and licensing. If you go over and haven't set up payment, LFS downloads and uploads can be blocked until the allowance resets.</li>
+<li><b>ZIP downloads.</b> The <b>Download ZIP</b> button and release archives contain pointer files unless you turn on <b>Include Git LFS objects in archives</b> in the repository's Settings > General.</li>
+<li><b>Deleting.</b> Removing a file from history does not free its LFS storage on GitHub. To reclaim it, the repository has to be deleted and pushed again (GitHub's docs describe the steps).</li>
+</ul>
+</Callout>
+
+In GitHub Actions, `actions/checkout` doesn't download LFS files unless you ask, which saves bandwidth for jobs that don't need the art:
+
+```yaml
+- uses: actions/checkout@v4
+  with:
+    lfs: true
+```
+
+## Shallow clones: less history
+
+LFS keeps big files out of Git's history. But what about a project that put big files in plain Git years ago, or a huge history you just don't need? Git can download **less of the repository**. Line 6, station 3 shows how these work inside; here's how to use them.
+
+A **shallow clone** gets only the most recent commits. `--depth 1` means "just the newest one":
+
+```console run
+$ cd ~
+$ git clone --depth 1 https://github.com/mitu/forest-run.git shallow
+Cloning into 'shallow'...
+$ git -C shallow log --oneline
+1fd51aa (grafted, HEAD -> main, origin/main, origin/HEAD) Add a coin sound
+$ du -sh shallow/.git
+6.5M	shallow/.git
+```
+
+(`git -C FOLDER` runs a command in that folder without `cd`.) One commit, marked `(grafted)` because its parents were cut off. The `.git` folder is no smaller than Rafi's full clone: in an LFS repository the big files are already downloaded only for the current commit, and the rest of the history is tiny. Shallow clones matter more for repositories with big files in plain Git, or with very long histories.
+
+| Command | What it does |
+| --- | --- |
+| `git clone --depth 1 URL` | Only the newest commit (of the default branch) |
+| `git clone --shallow-since=2025-06-01 URL` | Only commits since a date |
+| `git fetch --deepen 10` | Fetch 10 more commits of history |
+| `git fetch --unshallow` | Fetch the rest: turn it into a full clone |
+
+Shallow clones are ideal for throwaway copies, like CI builds (`actions/checkout` fetches one commit by default). They're awkward for everyday work: `git log` and `git blame` stop at the cut, and merges can fail to find a common ancestor.
+
+## Partial clones: less file content
+
+A **partial clone** gets all the commits but leaves out file contents (blobs) that match a filter, and fetches each missing one from GitHub the moment a command needs it. Mitu kept the old, pre-LFS history of Forest Run on GitHub as `forest-run-plain`. Compare three ways to clone it:
+
+```console run
+$ git clone -q https://github.com/mitu/forest-run-plain.git plain-full
+$ git clone -q --filter=blob:none https://github.com/mitu/forest-run-plain.git plain-blobless
+$ git clone -q --filter=blob:limit=1m https://github.com/mitu/forest-run-plain.git plain-small
+$ du -sh plain-full/.git plain-blobless/.git plain-small/.git
+12M	plain-full/.git
+6.0M	plain-blobless/.git
+6.0M	plain-small/.git
+```
+
+The full clone downloads every version of every texture: 12 MB. `--filter=blob:none` (a **blobless** clone) downloads all commits and trees, but only the file contents needed for the commit it checks out. `--filter=blob:limit=1m` downloads every file smaller than 1 MB (all the code, all its history) and leaves out bigger ones until they're needed.
+
+The missing versions come down by themselves when you ask for them:
+
+```console run
+$ cd plain-blobless
+$ git rev-list --objects --all --missing=print | grep -c '^?'
+2
+$ git log --oneline -- textures/grass.png
+05b6160 (HEAD -> main, origin/main, origin/HEAD) Grass with flowers
+84c0ab3 Brighter grass
+6bc75c1 Start Forest Run
+$ git switch -q --detach HEAD~2
+$ git rev-list --objects --all --missing=print | grep -c '^?'
+1
+$ git switch -q main
+```
+
+Two blobs, the two old grass textures, were missing. `git log` didn't need them. Checking out the first commit needed the first grass texture, so Git fetched that one from GitHub on demand; the middle version is still missing, because nothing has asked for it yet. The cost of a partial clone is that you need a connection to GitHub whenever you reach for an old file for the first time.
+
+| Situation | Best tool |
+| --- | --- |
+| New game or art project | Git LFS from the first commit |
+| Old project with big files in plain Git, history can be rewritten | `git lfs migrate import`, then everyone clones again |
+| Old project, history can't be rewritten | Partial clone: `git clone --filter=blob:none` (or `blob:limit=1m`) |
+| CI build that throws the copy away | Shallow clone: `--depth 1` (and `lfs: true` only if the build needs the art) |
+| Huge repository where you only work in one folder | Partial clone plus sparse checkout (line 7, station 7) |
+
+<Callout kind="gh">
+GitHub supports shallow and partial clones on every repository. GitHub's own advice is that blobless clones (<code>--filter=blob:none</code>) suit developers working on big repositories, and shallow clones suit CI jobs that delete the copy afterwards.
+</Callout>
+
+## Game and art projects
+
+Games are where large files bite hardest: art, audio and video are usually most of a game's size. A setup that works for most small teams:
+
+1. **Ignore what the engine regenerates** (line 1, station 7). Never commit caches and builds: Godot's `.godot/` folder; Unity's `Library/`, `Temp/`, `Logs/`, `obj/` and `Build/`; Unreal's `Binaries/`, `Intermediate/`, `Saved/` and `DerivedDataCache/`. GitHub's `.gitignore` templates for Godot, Unity and Unreal list them.
+2. **Track art and audio with LFS from the first commit**, by extension, in `.gitattributes`. Commit `.gitattributes` before any art.
+3. **Make files that can't be merged lockable**: Photoshop and Krita files, Blender scenes, Unreal's `.uasset` and `.umap` files. Lock before you edit, unlock after you push.
+4. **Keep engine scenes as text where the engine allows it.** Godot's `.tscn` and `.tres` files are text. Unity can save scenes and prefabs as text (Project Settings > Editor > Asset Serialization: Force Text), and its Smart Merge tool can merge them. Text scenes stay in plain Git, where diffs and merges work.
+5. **Keep raw source art in LFS too, or elsewhere.** A 2 GB layered Photoshop file in LFS still costs storage and bandwidth every time it changes. Some teams keep raw sources in a shared drive and commit only exported textures.
+
+A `.gitattributes` for a small Godot game might look like this:
+
+```text
+# Art and audio: stored with Git LFS
+*.png  filter=lfs diff=lfs merge=lfs -text
+*.jpg  filter=lfs diff=lfs merge=lfs -text
+*.wav  filter=lfs diff=lfs merge=lfs -text
+*.ogg  filter=lfs diff=lfs merge=lfs -text
+*.glb  filter=lfs diff=lfs merge=lfs -text
+*.ttf  filter=lfs diff=lfs merge=lfs -text
+# Source art nobody can merge: lock before editing
+*.psd   filter=lfs diff=lfs merge=lfs -text lockable
+*.kra   filter=lfs diff=lfs merge=lfs -text lockable
+*.blend filter=lfs diff=lfs merge=lfs -text lockable
+```
+
+You can write the file by hand like this (with comments and lined-up columns) or build it with `git lfs track`; the effect is the same. `git lfs prune` deletes old LFS files from your own computer that recent commits no longer need (they're still on the server), which frees disk space on a long-running project.
+
+## Try it
+
+The playground has no `git lfs` (it needs the real program), but LFS's rules are just a file, `.gitattributes`, which you can write yourself exactly as `git lfs track` would. The project has code committed and two art files waiting. Practise committing `.gitattributes` first, then the art.
+
+<Lab title="Forest Run, before its first art commit"
+  setup={['git init', 'echo "# Forest Run" > README.md', 'echo "extends CharacterBody2D" > player.gd', 'git add .', 'git commit -m "Start Forest Run"', 'echo "(3 MB of grass picture)" > grass.png', 'echo "(1 MB of jump sound)" > jump.wav']}
+  intro="Try: git status, then echo '*.png filter=lfs diff=lfs merge=lfs -text' > .gitattributes, cat .gitattributes, git add .gitattributes, git commit -m 'Track art with Git LFS', then add and commit the art." />
+
+## Challenges
+
+<Lab id="w8-1" title="Rules before art"
+  ask="Set Forest Run up for Git LFS the right way round. First commit a <code>.gitattributes</code> with two lines, exactly as <code>git lfs track</code> writes them, for <code>*.png</code> and <code>*.wav</code>, with the message <b>Track art with Git LFS</b>. Then commit <code>grass.png</code> and <code>jump.wav</code> with the message <b>Add first art</b>."
+  setup={['git init', 'echo "# Forest Run" > README.md', 'echo "extends CharacterBody2D" > player.gd', 'git add .', 'git commit -m "Start Forest Run"', 'echo "(3 MB of grass picture)" > grass.png', 'echo "(1 MB of jump sound)" > jump.wav']}
+  goal={[
+    ['The commit before last is Track art with Git LFS', 'g.msg("main~1") === "Track art with Git LFS"'],
+    ['It holds .gitattributes with the *.png and *.wav lines', '(g.file(".gitattributes", "main~1") || "").split("\\n").indexOf("*.png filter=lfs diff=lfs merge=lfs -text") >= 0 && (g.file(".gitattributes", "main~1") || "").split("\\n").indexOf("*.wav filter=lfs diff=lfs merge=lfs -text") >= 0'],
+    ['It holds no art yet', 'g.file("grass.png", "main~1") === null && g.file("jump.wav", "main~1") === null'],
+    ['The newest commit is Add first art, with both files', 'g.msg("main") === "Add first art" && g.file("grass.png", "main") !== null && g.file("jump.wav", "main") !== null'],
+    ['Nothing is left uncommitted', 'g.clean()'],
+  ]}
+  hint="echo '*.png filter=lfs diff=lfs merge=lfs -text' > .gitattributes, then the same with >> for *.wav. git add .gitattributes and commit. Then git add grass.png jump.wav and commit."
+  solution={["echo '*.png filter=lfs diff=lfs merge=lfs -text' > .gitattributes", "echo '*.wav filter=lfs diff=lfs merge=lfs -text' >> .gitattributes", 'git add .gitattributes', 'git commit -m "Track art with Git LFS"', 'git add grass.png jump.wav', 'git commit -m "Add first art"']} />
+
+<Lab id="w8-2" title="Too big to push"
+  ask="Your last commit, <b>Add level 2</b>, accidentally includes <code>trailer.mp4</code>, a 300 MB video, and GitHub would reject the push. Take the video out of that commit (keep <code>level2.json</code> in it and keep the message), without deleting the video from your folder. Then add <code>*.mp4</code> to a new <code>.gitattributes</code> (in the <code>git lfs track</code> format) and commit it together with the video as <b>Add the trailer with Git LFS</b>."
+  setup={['git init', 'echo "# Forest Run" > README.md', 'git add .', 'git commit -m "Start Forest Run"', 'echo "{ level: 1 }" > level1.json', 'git add level1.json', 'git commit -m "Add level 1"', 'echo "{ level: 2 }" > level2.json', 'echo "(a 300 MB video)" > trailer.mp4', 'git add .', 'git commit -m "Add level 2"']}
+  goal={[
+    ['main has 4 commits, the third being Add level 2', 'g.count("main") === 4 && g.msg("main~1") === "Add level 2"'],
+    ['Add level 2 has level2.json but not the video', 'g.file("level2.json", "main~1") !== null && g.file("trailer.mp4", "main~1") === null'],
+    ['The newest commit is Add the trailer with Git LFS', 'g.msg("main") === "Add the trailer with Git LFS"'],
+    ['It holds the video and an LFS rule for *.mp4', 'g.file("trailer.mp4", "main") !== null && (g.file(".gitattributes", "main") || "").split("\\n").indexOf("*.mp4 filter=lfs diff=lfs merge=lfs -text") >= 0'],
+    ['Nothing is left uncommitted', 'g.clean()'],
+  ]}
+  hint="git rm --cached trailer.mp4 unstages the video but keeps the file. git commit --amend --no-edit rewrites the last commit without it. Then echo '*.mp4 filter=lfs diff=lfs merge=lfs -text' > .gitattributes, git add .gitattributes trailer.mp4, and commit."
+  solution={['git rm --cached trailer.mp4', 'git commit --amend --no-edit', "echo '*.mp4 filter=lfs diff=lfs merge=lfs -text' > .gitattributes", 'git add .gitattributes trailer.mp4', 'git commit -m "Add the trailer with Git LFS"']} />
+
+<Lab id="w8-3" title="Make Photoshop files lockable for the team"
+  ask="The team's game is on GitHub at <code>https://github.com/you/forest-run.git</code>, and its <code>.gitattributes</code> already tracks PNG and WAV files. Clone it, add a line that tracks <code>*.psd</code> with LFS <b>and makes it lockable</b> (as <code>git lfs track '*.psd' --lockable</code> would), keep the existing lines, commit with the message <b>Make Photoshop files lockable</b>, and push."
+  setup={['github create forest-run --readme', 'github commit main "Track art with Git LFS" ".gitattributes=*.png filter=lfs diff=lfs merge=lfs -text\\n*.wav filter=lfs diff=lfs merge=lfs -text"']}
+  goal={[
+    ['GitHub\'s main has the commit Make Photoshop files lockable', 'g.ghMsgs("main")[0] === "Make Photoshop files lockable"'],
+    ['.gitattributes on GitHub has the lockable *.psd line', '(g.ghFile(".gitattributes", "main") || "").split("\\n").indexOf("*.psd filter=lfs diff=lfs merge=lfs -text lockable") >= 0'],
+    ['The *.png and *.wav lines are still there', '(g.ghFile(".gitattributes", "main") || "").split("\\n").indexOf("*.png filter=lfs diff=lfs merge=lfs -text") >= 0 && (g.ghFile(".gitattributes", "main") || "").split("\\n").indexOf("*.wav filter=lfs diff=lfs merge=lfs -text") >= 0'],
+  ]}
+  hint="git clone the URL, cd forest-run, then append with >> (not >, which would replace the file): echo '*.psd filter=lfs diff=lfs merge=lfs -text lockable' >> .gitattributes. Commit with -am and git push."
+  solution={['git clone https://github.com/you/forest-run.git', 'cd forest-run', "echo '*.psd filter=lfs diff=lfs merge=lfs -text lockable' >> .gitattributes", 'git commit -am "Make Photoshop files lockable"', 'git push']} />
+
+## When large files go wrong
+
+- **A teammate's textures are 130-byte text files.** They don't have Git LFS. Install it, run `git lfs install`, then `git lfs pull`.
+- **GitHub rejects a push with `GH001: Large files detected`.** A file over 100 MB is in one of the commits you're pushing, even if a later commit deleted it. Remove it from the commit that added it (amend, or an interactive rebase), or `git lfs migrate import --include=PATH` on your unpushed commits, then push again.
+- **After `git lfs track`, old files show as modified.** They were committed before the pattern existed. Commit `git add --renormalize .`, or migrate if you want history clean too.
+- **`git lfs track *.png` tracked only some files.** The shell expanded the pattern. Put it in quotes: `git lfs track "*.png"`.
+- **A push says LFS objects are missing, or uploads nothing.** Somebody committed with LFS set up but never pushed the LFS files (or pushed from a computer without Git LFS). `git lfs push --all origin` from the computer that has them uploads them.
+- **CI builds suddenly use lots of LFS bandwidth.** Check `lfs: true` in `actions/checkout`: only fetch LFS files in jobs that need them, and consider caching them.
+- **Two people changed the same picture.** Git can't merge it: pick one version with `git checkout --ours FILE` or `--theirs FILE` (line 2, station 3), and make the pattern lockable for next time.
+
+## Quiz
+
+<Quiz q={[
+  {q: 'Why does a 3 MB texture edited 20 times make a plain Git repository about 60 MB bigger?', o: ['Git compresses pictures badly on purpose', 'Git keeps every version, and new versions of compressed binary files can\'t be stored as small differences', 'GitHub adds a copy for each push', 'Git stores each file twice: once staged and once committed'], a: 1, w: 'Git keeps every version forever, and packing only helps when versions are similar text. A re-exported PNG is different almost everywhere and already compressed.'},
+  {q: 'What does Git itself store for a file tracked with Git LFS?', o: ['Nothing at all', 'A compressed copy of the file', 'A small pointer file with the file\'s SHA-256 hash and size', 'A link to Dropbox'], a: 2, w: 'Git commits a three-line pointer. The real file goes to .git/lfs/objects and, on push, to the LFS store.'},
+  {q: 'You run git lfs track "*.png" in a project that already has PNGs committed. What happens to the PNGs in old commits?', o: ['Nothing: they stay in history as ordinary Git files. Use git lfs migrate import to rewrite them', 'They are moved to LFS automatically', 'They are deleted from history', 'Git refuses to track the pattern'], a: 0, w: 'track only affects files added from now on. git add --renormalize stores the current versions in LFS; git lfs migrate import rewrites history.'},
+  {q: 'Which clone downloads all commits but leaves out file contents until a command needs them?', o: ['git clone --depth 1', 'git clone --mirror', 'GIT_LFS_SKIP_SMUDGE=1 git clone', 'git clone --filter=blob:none'], a: 3, w: 'A blobless partial clone has the full history but fetches each file version on demand. --depth 1 cuts off history instead.'},
+  {q: 'GitHub rejects your push because a file is over 100 MB. You deleted the file in a new commit and pushed again. Why does it still fail?', o: ['GitHub needs a day to notice', 'The big file is still in the earlier commit you are pushing', 'You need to push with --force', 'Deleted files are always uploaded'], a: 1, w: 'A push sends every new commit, and the earlier one still contains the file. Remove it from that commit (amend, rebase or migrate) before pushing.'},
+]} />
+
+## Exercises
+
+<details>
+<summary>1. Write the .gitattributes</summary>
+
+A Unity game has PNG and PSD textures, FBX models, WAV and MP3 audio, and MP4 cut scenes. Artists edit the PSD files and FBX models in place. Write the `git lfs track` commands.
+
+Answer:
+
+```console
+$ git lfs track "*.png" "*.wav" "*.mp3" "*.mp4"
+$ git lfs track "*.psd" "*.fbx" --lockable
+$ git add .gitattributes
+$ git commit -m "Track art, audio and video with Git LFS"
+```
+
+PSD and FBX files are made lockable because two edits can't be merged. Also set Unity to save scenes as text (Asset Serialization: Force Text), keep `Library/`, `Temp/` and `Logs/` in `.gitignore`, and commit `.gitattributes` before any art.
+</details>
+
+<details>
+<summary>2. Rescue a repository that is too big</summary>
+
+Your team's repository is 4 GB, almost all old versions of textures committed in plain Git, and it takes 20 minutes to clone. List two fixes: one that keeps history as it is, and one that rewrites it.
+
+Answer: **Keep history:** tell everyone to clone with `git clone --filter=blob:none URL` (or `--filter=blob:limit=1m`), so old texture versions are downloaded only when someone needs them, and from now on track textures with LFS (`git lfs track "*.png"`, `git add --renormalize .`, commit). **Rewrite history:** run `git lfs migrate info --everything` to see what takes space, then `git lfs migrate import --everything --include="*.png,*.psd"`, `git push --force --all` (and `--tags`), and have everyone clone again. Agree a time with the team first, because every commit id changes.
+</details>
+
+<details>
+<summary>3. A fast CI checkout</summary>
+
+A GitHub Actions job only runs the game's code tests; it never needs the art. Which checkout settings keep it fast and avoid using LFS bandwidth?
+
+Answer: the default `actions/checkout` already does both: it makes a shallow clone of one commit (`fetch-depth: 1`) and doesn't download LFS files (`lfs: false`). Leave those defaults. Only a job that builds the game (and needs the textures) should set `lfs: true`.
+</details>
+
+## Build: a game project whose textures and sounds live in Git LFS
+
+Do this on your own computer, with GitHub:
+
+1. Install Git LFS (`git lfs version` to check, `git lfs install` once).
+2. Make a game project folder, or use an engine's new-project wizard (Godot, Unity or another). Add the engine's `.gitignore` template from GitHub's collection, and run `git init`.
+3. Before adding any art: `git lfs track "*.png" "*.wav" "*.ogg"` and, for source art, `git lfs track "*.psd" "*.blend" --lockable`. Commit `.gitattributes` on its own.
+4. Add a few textures and sounds (any images and recordings will do), commit them, and check with `git lfs ls-files --size` that LFS has them. Look at `git show HEAD:path/to/a.png`: you should see a pointer.
+5. Create an empty repository on GitHub and push. Open a texture on GitHub and find the **Stored with Git LFS** label.
+6. Clone the repository into a second folder and check that the textures open. Then clone again with `GIT_LFS_SKIP_SMUDGE=1` and see the pointers; fetch one folder with `git lfs pull --include="textures/*"`.
+7. Replace one texture with a new version, commit, push, and pull it into the second clone. Try `git lfs lock` on a `.psd` and push a change to it from the other clone to see the lock stop it.
+8. Bonus: clone any large public repository with `--filter=blob:none` and with `--depth 1`, and compare their sizes with `du -sh .git`.
+
+| Command | What it does |
+| --- | --- |
+| `git lfs install` | Set up Git LFS for your user account (once per computer) |
+| `git lfs track "*.png"` | Store files matching the pattern with LFS (writes `.gitattributes`) |
+| `git lfs track "*.psd" --lockable` | Track, and make the files lockable and read-only until locked |
+| `git lfs ls-files [--size] [--all]` | List LFS files in this commit (or every commit) |
+| `git add --renormalize .` | Re-store already committed files under the current rules |
+| `git lfs migrate info --everything` | Show which file types take space in history |
+| `git lfs migrate import --everything --include="*.png"` | Rewrite history so those files are in LFS |
+| `git lfs pull [--include=PATTERN]` | Download LFS files for the current commit |
+| `git lfs lock FILE` / `unlock FILE` / `locks` | Lock a file on the server, release it, list locks |
+| `git lfs prune` | Delete old LFS files from this computer |
+| `git clone --depth 1 URL` | Shallow clone: only the newest commit |
+| `git clone --filter=blob:none URL` | Partial clone: file contents fetched when needed |

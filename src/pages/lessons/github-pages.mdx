@@ -1,0 +1,530 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "GitHub Pages: publish a website"
+line: g
+module: g4
+meta: "about 45 minutes · real Git sessions · 1 playground · 4 challenges · 5-question quiz · 3 exercises"
+lede: "GitHub Pages turns a repository into a website, free, with HTTPS, at an address like mitu.github.io. Publish plain HTML straight from a branch, or build a site with a generator in GitHub Actions. Then learn the details that trip everyone up: base paths for project sites, the 404 page, custom domains, and what Pages can't do."
+---
+import Fig from '../../components/Fig.astro';
+import Lab from '../../components/Lab.astro';
+import Quiz from '../../components/Quiz.astro';
+import Callout from '../../components/Callout.astro';
+
+## The picture
+
+<Fig name="g4-routes" caption="GitHub Pages publishes static files from a repository in one of two ways: straight from a branch (optionally through Jekyll), or from a GitHub Actions workflow that builds the site and uploads the result. A repository named after your account becomes your user site at the root of <code>github.io</code>; any other repository becomes a project site under its own name." />
+
+Three ideas carry this lesson:
+
+1. **Pages serves static files.** HTML, CSS, JavaScript, pictures and fonts, exactly as they are. There's no server code and no database: if a page needs either, Pages is the wrong host.
+2. **There are two ways to publish.** *Deploy from a branch* publishes the files in a branch (the whole branch, or its `/docs` folder). *GitHub Actions* runs a workflow that can build the site first, with any tool you like.
+3. **Where the site lives decides its links.** A user site lives at `https://mitu.github.io/`; a project site lives one folder down, at `https://mitu.github.io/recipes/`. Links written for one break on the other unless you plan for it.
+
+## What GitHub Pages is
+
+**GitHub Pages** is GitHub's free web hosting for static sites. You push files to a repository; GitHub puts them on the web. Every site gets an address under `github.io`, HTTPS, and a global network of servers in front of it, and you can use your own domain name instead.
+
+There are two kinds of site:
+
+| Kind | Repository name | Address | How many |
+| --- | --- | --- | --- |
+| User site (or organisation site) | exactly `USERNAME.github.io`, e.g. `mitu.github.io` | `https://mitu.github.io/` | one per account or organisation |
+| Project site | anything, e.g. `recipes` | `https://mitu.github.io/recipes/` | one per repository |
+
+With GitHub Free, Pages works with **public** repositories. Paid plans (Pro, Team, Enterprise) can publish from private repositories too, but the **site itself is public** either way (only GitHub Enterprise Cloud can limit a site to people with access). Never put anything secret in a Pages site.
+
+## A static site with no build
+
+The simplest site is a folder of hand-written files, with `index.html` as the home page. Mitu wants a personal site. First, an empty repository on GitHub called `mitu.github.io` (**New repository**, public, no README), then the files:
+
+```console run setup=g4-pages
+$ mkdir mitu.github.io && cd mitu.github.io
+$ git init
+Initialized empty Git repository in /home/mitu/mitu.github.io/.git/
+$ cat > index.html <<'EOF'
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mitu Akter</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <h1>Hi, I'm Mitu</h1>
+  <p>I'm learning Git and making small games.</p>
+  <p><a href="https://github.com/mitu">My projects on GitHub</a></p>
+</body>
+</html>
+EOF
+$ cat > style.css <<'EOF'
+body { font-family: system-ui, sans-serif; max-width: 40rem; margin: 3rem auto; padding: 0 1rem; }
+EOF
+$ git add .
+$ git commit -m "Add my home page"
+[main (root-commit) dba259b] Add my home page
+ 2 files changed, 15 insertions(+)
+ create mode 100644 index.html
+ create mode 100644 style.css
+$ git remote add origin https://github.com/mitu/mitu.github.io.git
+$ git push -u origin main
+To https://github.com/mitu/mitu.github.io.git
+ * [new branch]      main -> main
+branch 'main' set up to track 'origin/main'.
+```
+
+(`cat > file <<'EOF'` writes every line up to `EOF` into the file; in real life you'd use an editor.) Before pushing, look at it on your own computer: open `index.html` in a browser, or run a tiny web server in the folder, which behaves more like Pages does:
+
+```console
+$ python3 -m http.server 8000
+Serving HTTP on 0.0.0.0 port 8000 (http://0.0.0.0:8000/) ...
+```
+
+Then visit `http://localhost:8000/` and press <kbd>Ctrl</kbd>+<kbd>C</kbd> in the terminal to stop the server.
+
+## Publishing from a branch
+
+Pushing doesn't publish anything yet. Turn Pages on in the repository:
+
+1. On GitHub, open the repository's **Settings**, then **Pages** in the sidebar.
+2. Under **Build and deployment**, set **Source** to **Deploy from a branch**.
+3. Under **Branch**, pick `main` and the folder `/ (root)`, and press **Save**.
+4. Wait a minute, then refresh. The top of the page says your site is live at `https://mitu.github.io/`, with a **Visit site** button.
+
+The folder can be `/ (root)` (the whole branch) or `/docs`. Use `/docs` when the repository also holds other things, such as a program whose documentation lives in `docs/`: only that folder is published.
+
+<Callout kind="gh">
+Every time you push to the chosen branch, GitHub runs a workflow called <b>pages build and deployment</b>, which you can watch in the repository's <b>Actions</b> tab like any other run. When it's green, the new version is live (give it a minute, and refresh without the browser's cache if you still see the old page). The repository's home page also shows a <b>Deployments</b> section, and Settings > Environments lists the <code>github-pages</code> environment with its history.
+</Callout>
+
+### Jekyll, and how to switch it off
+
+When Pages publishes from a branch, it runs your files through **Jekyll**, a site generator, first. That's why a repository with only a `README.md` or `index.md` gets a web page: Jekyll turns Markdown into HTML with a simple theme. It also means Jekyll's rules apply: files and folders whose names start with `_` (like `_assets/` or `_next/`) are **not published**.
+
+For a hand-written site you don't need Jekyll. An empty file called `.nojekyll` at the top of the published folder tells Pages to publish the files exactly as they are. Mitu adds one, and a page for addresses that don't exist:
+
+```console run
+$ touch .nojekyll
+$ cat > 404.html <<'EOF'
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Page not found</title><link rel="stylesheet" href="/style.css"></head>
+<body>
+  <h1>That page isn't here</h1>
+  <p><a href="/">Back to the home page</a></p>
+</body>
+</html>
+EOF
+$ git add .nojekyll 404.html
+$ git commit -m "Add a 404 page and publish files as they are"
+[main 96cf182] Add a 404 page and publish files as they are
+ 2 files changed, 8 insertions(+)
+ create mode 100644 .nojekyll
+ create mode 100644 404.html
+$ git push
+To https://github.com/mitu/mitu.github.io.git
+   dba259b..96cf182  main -> main
+```
+
+## The 404 page
+
+When someone visits an address on your site that has no file, Pages answers with the status code 404 ("not found") and shows your `404.html` from the top of the site, if there is one, instead of GitHub's plain page. It's worth having one: a friendly sentence and a link home.
+
+One detail matters: the same `404.html` is shown for **every** missing address, such as `/blog/2024/old-post`. So its links must work from any folder. Relative links like `href="style.css"` would be looked up in `/blog/2024/` and fail. That's why Mitu's 404 page uses links that start at the top of the site: `/style.css` and `/`. On a project site, the top is `/recipes/`, so a 404 page there must say `/recipes/style.css` (the challenges practise this).
+
+<Callout kind="tip" title="Single-page apps">
+A site built with a client-side router (React Router, Vue Router and similar) has one real page, <code>index.html</code>, and makes up the others in the browser. Opening <code>/about</code> directly would give a 404, because no such file exists. A common workaround on Pages is to copy <code>index.html</code> to <code>404.html</code> during the build, so every unknown address loads the app, which then shows the right page. The browser still receives status 404, which search engines notice, so for public content prefer a generator that writes a real file for every page.
+</Callout>
+
+## Publishing with GitHub Actions
+
+The second way to publish is a workflow of your own (line 8, station 1). Set **Settings > Pages > Source** to **GitHub Actions**, and Pages stops publishing the branch: from then on, whatever your workflow uploads is the site. Jekyll doesn't run (so `.nojekyll` isn't needed), and the site can be built by any tool that runs on a GitHub runner.
+
+For a site with no build, the workflow uploads the repository's files as they are. This is the same as GitHub's **Static HTML** starter workflow:
+
+```yaml workflow
+name: Deploy site to Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: .
+      - id: deployment
+        uses: actions/deploy-pages@v4
+```
+
+Read it from the top:
+
+| Part | Why it's there |
+| --- | --- |
+| `on: push` to `main`, and `workflow_dispatch` | Deploy on every push to `main`, and allow a run by hand from the Actions tab |
+| `permissions: pages: write, id-token: write` | Let this workflow publish to Pages. `id-token` lets `deploy-pages` prove to Pages which workflow is deploying, so no password or token is stored anywhere |
+| `concurrency: group: pages` | Only one deployment at a time; a newer push waits for the one in progress |
+| `environment: github-pages` | Deploy through the `github-pages` environment, which shows the site's address on the run and can have protection rules (line 8, station 3) |
+| `configure-pages` | Reads the Pages settings (such as the site's address) for later steps |
+| `upload-pages-artifact` with `path: .` | Packs the files to publish (here the whole repository) into an artifact named `github-pages` |
+| `deploy-pages` | Publishes that artifact as the new version of the site |
+
+Mitu saves it as `.github/workflows/pages.yml`, switches the source to **GitHub Actions** in Settings > Pages, and pushes:
+
+```console run before=g4-static-workflow
+$ git status -s
+?? .github/
+$ git add .github
+$ git commit -m "Deploy the site with GitHub Actions"
+[main 7a8665e] Deploy the site with GitHub Actions
+ 1 file changed, 30 insertions(+)
+ create mode 100644 .github/workflows/pages.yml
+$ git push
+To https://github.com/mitu/mitu.github.io.git
+   96cf182..7a8665e  main -> main
+```
+
+The push starts the workflow; the Actions tab shows the run with the site's address under the **deploy** job when it finishes. One thing to watch: `path: .` publishes **everything** in the repository, including the README and the `.github` folder. For a real site, keep the published files in their own folder (such as `site/` or `public/`) and upload only that.
+
+## Building with a site generator
+
+Writing every page by hand gets tiring. A **static site generator** turns Markdown and templates into a folder of HTML, which Pages then serves. Popular ones:
+
+| Generator | Language | Builds into |
+| --- | --- | --- |
+| Jekyll | Ruby | `_site/` (Pages can also run it for you, from a branch) |
+| Astro | JavaScript (Node) | `dist/` |
+| Vite (with any framework) | JavaScript (Node) | `dist/` |
+| Eleventy | JavaScript (Node) | `_site/` |
+| Hugo | Go (a single program) | `public/` |
+| MkDocs | Python | `site/` |
+
+The build happens in the workflow, so the built folder should **not** be committed: list it in `.gitignore` (line 1, station 7) along with `node_modules/`. A workflow for a Node-based generator such as Astro or Vite has two jobs, one to build and one to deploy:
+
+```yaml workflow
+name: Build and deploy to Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
+```
+
+`npm ci` installs exactly what `package-lock.json` lists, `npm run build` runs the generator, and `upload-pages-artifact` packs `dist/`. If the build fails, nothing is deployed and the old site stays up, which is a good reason to build in Actions rather than on your laptop. For other generators, swap the setup and build steps (for Hugo, an action that installs Hugo and `hugo --minify`; for MkDocs, `actions/setup-python` and `mkdocs build`) and change `path`. GitHub also suggests starter workflows for many generators: with the source set to **GitHub Actions**, Settings > Pages offers them, and the Actions tab's **New workflow** page lists them under Pages.
+
+<Callout kind="note" title="This course is published this way">
+Branch Line itself is an Astro site, built and deployed by a workflow very like the one above every time a change is pushed to <code>main</code>. Because it's a project site, its Astro config sets a base path, which is the next section.
+</Callout>
+
+## Base paths: the project-site trap
+
+Mitu's family recipe site lives in the repository `mitu/recipes`, so it's a project site at `https://mitu.github.io/recipes/`. It was written with links that start with `/`:
+
+```console run setup=g4-recipes
+$ git grep -n -E '(href|src)="/'
+about.html:2:<p><a href="/">All recipes</a></p>
+dal.html:2:<p><a href="/">All recipes</a></p>
+index.html:6:  <link rel="stylesheet" href="/style.css">
+index.html:9:  <img src="/images/logo.png" alt="">
+index.html:11:  <a href="/dal.html">Dal</a> · <a href="/about.html">About us</a>
+```
+
+(`git grep` searches the tracked files, line 5, station 2.) A link that starts with `/` is **root-relative**: it starts at the top of the domain. On the project site, `/style.css` means `https://mitu.github.io/style.css`, which is Mitu's user site, not the recipes. The recipe pages load with no styles, no logo, and links that lead somewhere else. On a local server, everything looked fine, because there the site *was* at the top.
+
+| Link | On the page `https://mitu.github.io/recipes/` it means |
+| --- | --- |
+| `href="/style.css"` (root-relative) | `https://mitu.github.io/style.css`: wrong site |
+| `href="style.css"` (relative) | `https://mitu.github.io/recipes/style.css`: right |
+| `href="/recipes/style.css"` (includes the base path) | `https://mitu.github.io/recipes/style.css`: right, from any page |
+| `href="https://mitu.github.io/recipes/style.css"` (absolute) | right, but breaks if the address ever changes |
+
+For a small hand-written site, the easiest fix is relative links. Two `sed` commands do it here: first the "home" links (`/` becomes `./`, the folder the page is in), then every other link that starts with `/` loses the `/`:
+
+```console run
+$ sed -i 's|href="/"|href="./"|' *.html
+$ sed -i -E 's#(href|src)="/#\1="#g' *.html
+$ git diff --stat
+ about.html | 2 +-
+ dal.html   | 2 +-
+ index.html | 6 +++---
+ 3 files changed, 5 insertions(+), 5 deletions(-)
+$ git grep -n -E '(href|src)="/'
+$ git commit -am "Use relative links for the project site"
+[main fb99052] Use relative links for the project site
+ 3 files changed, 5 insertions(+), 5 deletions(-)
+$ git push
+To https://github.com/mitu/recipes.git
+   e489f72..fb99052  main -> main
+```
+
+The second `git grep` finds nothing, which is what you want. Relative links work here because all the pages sit in one folder. In a bigger site with pages in subfolders, it's easier to let a generator add the base path to every link. Each has a setting for it:
+
+| Generator | Setting for a site at `/recipes/` |
+| --- | --- |
+| Astro | `base: '/recipes'` in `astro.config.mjs` (and `site: 'https://mitu.github.io'`) |
+| Vite | `base: '/recipes/'` in `vite.config.js` |
+| Hugo | `baseURL = 'https://mitu.github.io/recipes/'` in `hugo.toml` |
+| Jekyll | `baseurl: "/recipes"` in `_config.yml`, and links written with the `relative_url` filter |
+| Next.js (static export) | `basePath: '/recipes'` in `next.config.js` |
+
+A user site (`mitu.github.io`) and a site on its own custom domain live at the top, so they need no base path. If you later move a project site to a custom domain, remove the base path again.
+
+<Callout kind="warn" title="Pages is case-sensitive">
+On your Windows or Mac laptop, <code>Logo.PNG</code> and <code>logo.png</code> may be the same file, but on Pages they're different addresses. A link to <code>images/Logo.png</code> for a file called <code>logo.png</code> works locally and gives a 404 online. Keep file names lower-case and check the spelling in links.
+</Callout>
+
+## Custom domains and HTTPS
+
+Every Pages site gets HTTPS on its `github.io` address automatically. To use a domain you own instead (say `www.example.com`), you change two things: the domain's DNS records, at the company you bought the domain from, and the Pages settings.
+
+**1. DNS records.** For a subdomain such as `www`, add a **CNAME** record pointing to your `github.io` address. For the bare (apex) domain `example.com`, add **A** records (and optionally **AAAA** records for IPv6) pointing to GitHub's Pages servers:
+
+| Name | Type | Value |
+| --- | --- | --- |
+| `www` | CNAME | `mitu.github.io` |
+| `@` (the apex, `example.com`) | A | `185.199.108.153`, `185.199.109.153`, `185.199.110.153`, `185.199.111.153` |
+| `@` | AAAA | `2606:50c0:8000::153`, `2606:50c0:8001::153`, `2606:50c0:8002::153`, `2606:50c0:8003::153` |
+
+Set up both `www` and the apex, and Pages redirects one to the other.
+
+**2. Pages settings.** In **Settings > Pages > Custom domain**, type `www.example.com` and save. GitHub checks the DNS. When the check passes, tick **Enforce HTTPS**: GitHub gets a free certificate for your domain (from Let's Encrypt) and sends every `http://` visitor to `https://`. The certificate can take a while to arrive after the DNS change (often minutes, sometimes longer); until then the box can't be ticked.
+
+When the site deploys **from a branch**, saving the custom domain adds a file called `CNAME` to the published folder, holding the domain name. You can also add it yourself:
+
+```console run new
+$ mkdir demo-site && cd demo-site && git init -q
+$ echo "www.example.com" > CNAME
+$ cat CNAME
+www.example.com
+```
+
+Keep that file in the branch: if a later push deletes it, the site loses its custom domain. When the site deploys **with GitHub Actions**, the `CNAME` file is ignored and the domain lives only in the Pages settings.
+
+<Callout kind="warn" title="Verify your domain">
+If you delete a Pages site or remove its custom domain but leave the DNS records pointing at GitHub, someone else could claim your domain for their Pages site. Protect it: in your account's <b>Settings > Pages</b> (your profile settings, not the repository's), add the domain under verified domains, and add the TXT record GitHub shows you to your DNS. Then only your account can use that domain on Pages. And never use a wildcard DNS record such as <code>*.example.com</code> pointing at GitHub.
+</Callout>
+
+## The limits of Pages
+
+Pages is generous for personal sites, documentation, portfolios and small project sites. It isn't meant for everything:
+
+| Limit | What it means |
+| --- | --- |
+| Static files only | No PHP, Python or Node on the server, no database, no server-side forms. Use a separate service for forms or comments, or a different host |
+| Site size | A published site may be up to 1 GB, and the source repository should stay under about 1 GB |
+| Deploy time | A deployment that takes more than 10 minutes fails |
+| Bandwidth | A soft limit of about 100 GB a month. Go far beyond it and GitHub may ask you to move |
+| Branch builds | Publishing from a branch has a soft limit of 10 builds an hour (Actions workflows don't have it) |
+| Public | Every Pages site is public, even from a private repository (except with GitHub Enterprise Cloud's access control) |
+| What it's for | Not for running an online shop, handling payments or passwords, or a business's main commercial service: GitHub's terms say so |
+| Free plan | GitHub Free publishes from public repositories only |
+
+## Try it
+
+The playground has your own GitHub account, with an empty repository `you.github.io` ready for your user site. Clone it, write some pages with `echo`, commit and push, and watch the files arrive on GitHub. The playground can't serve the website, but the Git side is exactly what you'd do.
+
+<Lab title="An empty user-site repository"
+  setup={['github create you.github.io']}
+  intro="Try: git clone https://github.com/you/you.github.io.git, cd you.github.io, echo '<h1>Hello</h1>' > index.html, touch .nojekyll, git add ., git commit -m 'Add home page', git push" />
+
+## Challenges
+
+<Lab id="g4-1" title="Your first page on Pages"
+  ask="The repository <code>you.github.io</code> on GitHub is empty. Clone it, add an <code>index.html</code> with an <code>&lt;h1&gt;</code> heading, and an empty <code>.nojekyll</code> file, commit both as <b>Add my home page</b>, and push to <b>main</b>."
+  setup={['github create you.github.io']}
+  goal={[
+    ['GitHub\'s main has index.html with an h1', '(g.ghFile("index.html", "main") || "").indexOf("<h1>") >= 0'],
+    ['GitHub\'s main has .nojekyll', 'g.ghFile(".nojekyll", "main") !== null'],
+    ['The newest commit is Add my home page', 'g.ghMsgs("main")[0] === "Add my home page"'],
+  ]}
+  hint="git clone https://github.com/you/you.github.io.git, cd you.github.io, echo '<h1>Hi</h1>' > index.html, touch .nojekyll, git add ., git commit -m 'Add my home page', git push -u origin main."
+  solution={['git clone https://github.com/you/you.github.io.git', 'cd you.github.io', 'echo "<h1>Hi, I am learning Git</h1>" > index.html', 'touch .nojekyll', 'git add .', 'git commit -m "Add my home page"', 'git push -u origin main']} />
+
+<Lab id="g4-2" title="Publish from /docs"
+  ask="The timetable app's repository has its web page at the top, mixed in with the program. Move <code>index.html</code> and <code>style.css</code> into a <code>docs</code> folder with <code>git mv</code> (so Pages can publish <b>main</b> / <b>/docs</b>), add an empty <code>docs/.nojekyll</code>, keep <code>README.md</code> and <code>timetable.py</code> where they are, commit as <b>Move the website into docs</b>, and push."
+  setup={['github create timetable --readme', 'github commit main "Add the program and its web page" timetable.py="print(\'timetable\')" index.html="<link rel=stylesheet href=style.css>\\n<h1>Timetable</h1>" style.css="h1 { color: teal; }"', 'git clone https://github.com/you/timetable.git', 'cd timetable']}
+  goal={[
+    ['GitHub has docs/index.html and docs/style.css', 'g.ghFile("docs/index.html", "main") !== null && g.ghFile("docs/style.css", "main") !== null'],
+    ['The page itself didn\'t change', 'g.ghFile("docs/index.html", "main") === "<link rel=stylesheet href=style.css>\\n<h1>Timetable</h1>"'],
+    ['Nothing is left at the top except the README and the program', 'g.ghFile("index.html", "main") === null && g.ghFile("style.css", "main") === null && g.ghFile("README.md", "main") !== null && g.ghFile("timetable.py", "main") !== null'],
+    ['docs/.nojekyll is there', 'g.ghFile("docs/.nojekyll", "main") !== null'],
+    ['The newest commit is Move the website into docs', 'g.ghMsgs("main")[0] === "Move the website into docs"'],
+  ]}
+  hint="mkdir docs, git mv index.html docs/index.html, git mv style.css docs/style.css, touch docs/.nojekyll, git add docs, git commit -m 'Move the website into docs', git push."
+  solution={['mkdir docs', 'git mv index.html docs/index.html', 'git mv style.css docs/style.css', 'touch docs/.nojekyll', 'git add docs', 'git commit -m "Move the website into docs"', 'git push']} />
+
+<Lab id="g4-3" title="Fix a project site's links"
+  ask="The recipe site is a project site at <code>https://you.github.io/recipes/</code>, but <code>index.html</code> links to <code>/style.css</code> and <code>/about.html</code>, which point at the wrong site. Make both links relative (<code>style.css</code>, <code>about.html</code>). Also add a <code>404.html</code> whose link back home works from any address, because it links to <code>/recipes/</code>. Commit both as <b>Fix links for the project site</b> and push."
+  setup={['github create recipes --readme', 'git clone https://github.com/you/recipes.git', 'cd recipes', "echo '<link rel=\"stylesheet\" href=\"/style.css\">\\n<h1>Family recipes</h1>\\n<a href=\"/about.html\">About us</a>' > index.html", "echo 'body { font-family: sans-serif; }' > style.css", "echo '<h1>About us</h1>' > about.html", 'git add .', 'git commit -m "Add the recipe site"', 'git push']}
+  goal={[
+    ['index.html on GitHub has no links starting with /', 'g.ghFile("index.html", "main") !== null && g.ghFile("index.html", "main").indexOf("href=\\"/") < 0'],
+    ['It links to style.css and about.html relatively', '(g.ghFile("index.html", "main") || "").indexOf("href=\\"style.css\\"") >= 0 && (g.ghFile("index.html", "main") || "").indexOf("href=\\"about.html\\"") >= 0'],
+    ['404.html links home with /recipes/', '(g.ghFile("404.html", "main") || "").indexOf("href=\\"/recipes/\\"") >= 0'],
+    ['The newest commit is Fix links for the project site', 'g.ghMsgs("main")[0] === "Fix links for the project site"'],
+  ]}
+  hint="sed with | as the separator needs no escaping: sed -i 's|/style.css|style.css|' index.html, and the same for /about.html. Write 404.html with echo in single quotes (so double quotes inside survive) holding a link to /recipes/, git add 404.html, commit with -am and push."
+  solution={["sed -i 's|/style.css|style.css|' index.html", "sed -i 's|/about.html|about.html|' index.html", 'cat index.html', "echo '<h1>Not found</h1>\\n<a href=\"/recipes/\">Back to the recipes</a>' > 404.html", 'git add 404.html', 'git commit -am "Fix links for the project site"', 'git push']} />
+
+### Challenge 4: go live for real (on github.com)
+
+The playground can't serve websites, so this one happens on GitHub.
+
+1. Create a public repository named exactly `YOURNAME.github.io` (your own user name), push an `index.html` to `main`, and publish it from the branch. Find the address in Settings > Pages and open it.
+2. Visit an address that doesn't exist, such as `/nothing-here`. What do you see? Add a `404.html` and try again.
+3. Create a second repository, `pages-test`, with an `index.html` that links to `/style.css`, and publish it. Is the page styled? Fix it.
+4. Switch the user site to **GitHub Actions** using the Static HTML workflow from this lesson. Push a change and find the deployment in the Actions tab.
+
+<details>
+<summary>Solution</summary>
+
+1. The repository name must be your user name plus `.github.io`, all lower-case. After pushing, Settings > Pages > Source: **Deploy from a branch**, Branch: `main`, `/ (root)`, **Save**. Within a minute or two the page shows "Your site is live at `https://YOURNAME.github.io/`".
+2. Without `404.html`, GitHub shows its own "404 There isn't a GitHub Pages site here" style page. With a `404.html` at the top of the site, yours appears for every missing address (and the browser still gets status 404).
+3. No: `/style.css` points at `https://YOURNAME.github.io/style.css`, the top of your user site, not `/pages-test/`. Change the link to `style.css` (relative) or `/pages-test/style.css`, commit and push.
+4. Settings > Pages > Source: **GitHub Actions**. Commit the workflow as `.github/workflows/pages.yml` and push. The run's **deploy** job shows the site's address when it's done. The **pages build and deployment** workflow no longer runs for this repository.
+</details>
+
+## When Pages goes wrong
+
+- **The site shows an old version.** Check the Actions tab: is the latest run finished and green? Then reload without the browser's cache (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd>, or <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd> on a Mac). Changes can take a few minutes to reach every server.
+- **404 for the whole site.** Pages isn't turned on (Settings > Pages), the branch or folder is wrong, or there's no `index.html` (or `index.md`, or `README.md`) at the top of the published folder. For a user site, check the repository name is exactly `USERNAME.github.io`.
+- **The page has no styles or pictures on a project site.** Links start with `/`. Use relative links or the generator's base path setting.
+- **A folder starting with `_` is missing.** Jekyll skipped it. Add `.nojekyll`, or deploy with GitHub Actions.
+- **The workflow fails at deploy with a permissions or environment error.** Settings > Pages > Source must be **GitHub Actions**, the workflow needs `pages: write` and `id-token: write`, and the `github-pages` environment's deployment rules must allow the branch you deploy from (by default, the default branch).
+- **The custom domain stopped working after a push.** With branch deploys, the push deleted the `CNAME` file; add it back. Check the DNS records with your domain company too.
+- **Enforce HTTPS is greyed out.** The certificate isn't ready yet, or the DNS records are wrong (old records, or a CNAME on the apex). Fix the DNS, remove and re-add the custom domain, and wait.
+
+## Quiz
+
+<Quiz q={[
+  {q: 'Your user name is rafi. Which repository becomes the site at https://rafi.github.io/ (with no folder after it)?', o: ['rafi/website', 'rafi/rafi.github.io', 'rafi/pages', 'Any repository with an index.html'], a: 1, w: 'Only a repository named exactly USERNAME.github.io becomes the user site at the root. Any other repository is a project site at USERNAME.github.io/REPOSITORY/.'},
+  {q: 'Your project site lives at https://mitu.github.io/notes/ and a page links to /style.css. What happens?', o: ['It loads notes/style.css', 'Pages rewrites the link for you', 'The browser asks for https://mitu.github.io/style.css, which is not this site\'s file', 'The build fails'], a: 2, w: 'A link starting with / starts at the top of the domain. Use a relative link, or include the base path (/notes/style.css), or set the generator\'s base option.'},
+  {q: 'When does Pages run Jekyll on your files?', o: ['Always', 'Only with the GitHub Actions source', 'Never', 'When publishing from a branch, unless there is a .nojekyll file'], a: 3, w: 'Branch publishing runs Jekyll by default; .nojekyll turns it off. A custom Actions workflow publishes exactly what it uploads.'},
+  {q: 'Which two permissions does a Pages deployment workflow need, besides contents: read?', o: ['pages: write and id-token: write', 'actions: write and packages: write', 'deployments: write and secrets: read', 'None: Pages workflows need no permissions'], a: 0, w: 'pages: write allows publishing; id-token: write lets deploy-pages prove which workflow is deploying, so no stored password is needed.'},
+  {q: 'Which of these can GitHub Pages host?', o: ['A shop that takes card payments on its own server', 'A PHP forum with a database', 'A documentation site built by Hugo', 'A Node.js API'], a: 2, w: 'Pages serves static files only. A generator like Hugo produces static files, so its output is ideal. Anything that runs code on the server needs another host.'},
+]} />
+
+## Exercises
+
+<details>
+<summary>1. Branch or Actions?</summary>
+
+For each project, would you publish from a branch or with GitHub Actions, and why?
+
+1. A one-page CV written in plain HTML.
+2. A documentation site built with MkDocs.
+3. A program's repository with a few hand-written help pages in `docs/`.
+4. A Jekyll blog that needs a plugin GitHub's built-in Jekyll doesn't allow.
+
+Answer: 1. Branch, `/ (root)`, with `.nojekyll`: nothing to build. 2. Actions: the workflow runs `mkdocs build` and uploads `site/`. 3. Branch, `/docs` folder: only the help pages are published. 4. Actions: run Jekyll yourself in the workflow (with your own Gemfile and plugins) and upload `_site/`. Branch publishing only supports a fixed set of Jekyll plugins.
+</details>
+
+<details>
+<summary>2. Plan a custom domain</summary>
+
+Nadia owns `nadia-draws.example` and wants her portfolio, a user site published from a branch, to appear at `https://www.nadia-draws.example/`, with the bare domain working too. List the DNS records and the settings.
+
+Answer: DNS: a CNAME record for `www` pointing to `nadia.github.io`, and A records for the apex (`@`) pointing to `185.199.108.153`, `185.199.109.153`, `185.199.110.153` and `185.199.111.153` (plus the four AAAA records for IPv6 if she wants). Then in the repository's Settings > Pages, Custom domain: `www.nadia-draws.example`, save (this adds a `CNAME` file to the branch), and tick **Enforce HTTPS** once it's available. Finally, verify the domain in her account's Settings > Pages so nobody else can use it.
+</details>
+
+<details>
+<summary>3. Make a 404 page that works everywhere</summary>
+
+A project site at `https://sam.github.io/game/` has pages in folders (`/game/levels/1/`). Write a `404.html` whose stylesheet and home link work for every missing address.
+
+Answer: use links that include the base path, since the 404 page is served at many different addresses:
+
+```html
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Not found</title>
+  <link rel="stylesheet" href="/game/style.css">
+</head>
+<body>
+  <h1>This level doesn't exist</h1>
+  <p><a href="/game/">Back to the game</a></p>
+</body>
+</html>
+```
+
+Relative links (`style.css`) would be looked up in whatever folder the missing address was in, such as `/game/levels/99/style.css`, and fail.
+</details>
+
+## Build: a personal website live at username.github.io
+
+Do this on your own computer and on GitHub:
+
+1. On GitHub, create a public repository named exactly `USERNAME.github.io` (your user name, lower-case), with no README.
+2. On your computer, make a folder with an `index.html` (your name, a sentence about you, links to two projects), a `style.css`, an empty `.nojekyll`, and a `404.html` whose links start with `/`.
+3. Preview it with `python3 -m http.server 8000` and fix anything that looks wrong.
+4. `git init`, commit, add the remote and push to `main`.
+5. In Settings > Pages, choose **Deploy from a branch**, `main`, `/ (root)`. Wait for the **pages build and deployment** run to finish, and open `https://USERNAME.github.io/`. Try a missing address to see your 404 page.
+6. Switch to **GitHub Actions**: move the site files into a `site/` folder, add the Static HTML workflow with `path: site`, set the source to **GitHub Actions**, and push. Check that the site still works and that the README is no longer published.
+7. Bonus: add a project site in another repository and get its links right; or, if you own a domain, point `www` at your user site and turn on **Enforce HTTPS**.
+8. Put the address in your GitHub profile (the **Website** field) and in your profile README (line 7, station 6).
+
+| Command or setting | What it does |
+| --- | --- |
+| Repository `USERNAME.github.io` | Your user site, at `https://USERNAME.github.io/` |
+| Settings > Pages > Source | **Deploy from a branch** (choose branch and `/` or `/docs`) or **GitHub Actions** |
+| `touch .nojekyll` | Publish branch files as they are, without Jekyll |
+| `404.html` | Your page for missing addresses (links should start at the site's top) |
+| `python3 -m http.server 8000` | Preview a static site at `http://localhost:8000/` |
+| `actions/upload-pages-artifact` + `actions/deploy-pages` | Upload a folder and publish it from a workflow |
+| `CNAME` file / Custom domain setting | Use your own domain (the file only matters for branch deploys) |
+| `git grep -n 'href="/'` | Find root-relative links that break on a project site |

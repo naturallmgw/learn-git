@@ -1,0 +1,549 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Blame: who changed this line, and why"
+line: h
+module: h3
+meta: "about 40 minutes · real Git sessions · 1 playground · 3 challenges · 5-question quiz · 3 exercises"
+lede: "Every line in a project was written by someone, in some commit, for some reason. git blame tells you which commit last touched each line, and with the right options it looks past reformatting, moved code and renamed files to the change that really matters. Then the commit message, and the pull request on GitHub, tell you why."
+---
+import Fig from '../../components/Fig.astro';
+import Lab from '../../components/Lab.astro';
+import Quiz from '../../components/Quiz.astro';
+import Callout from '../../components/Callout.astro';
+
+## The picture
+
+<Fig name="h3-layers" caption="A line's history is a stack of commits. Plain <code>git blame</code> reports the newest commit that touched the line, even if it only changed spaces. Options such as <code>-w</code> and <code>--ignore-rev</code> let Git look one layer deeper, to the commit that really changed it." />
+
+Three ideas carry this lesson:
+
+1. **Blame names the last commit that touched each line.** Not the person who wrote the idea, not the person to blame for a bug: the commit that last changed that exact line. It's a starting point for asking *why*.
+2. **Some commits don't really change a line.** Reformatting, moving a function, renaming a file: these touch lines without changing what they mean. `-w`, `-M`, `-C` and an ignore list tell blame to look past them.
+3. **The answer to "why" is in the commit, not the blame.** Blame gives you a commit id. `git show` gives you its message, and on GitHub the commit links to the pull request and issue where the change was discussed.
+
+## A confusing line
+
+Mitu has joined the team that builds the school timetable app. The school has eight periods a day, but the app refuses to book anything after period 7. Here's the file, with line numbers (`cat -n` numbers the lines):
+
+```console run setup=h3-timetable
+$ cat -n app/timetable.py
+     1	from helpers import room
+     2
+     3	DAYS           = ["Sun", "Mon", "Tue", "Wed", "Thu"]
+     4	MAX_PERIODS    = 7
+     5	PERIOD_MINUTES = 45
+     6
+     7	def periods(day):
+     8	    return range(1, MAX_PERIODS + 1)
+     9
+    10	def free_periods(day, classes):
+    11	    busy = [c["period"] for c in classes if c["day"] == day]
+    12	    return [p for p in periods(day) if p not in busy]
+    13
+    14	def show(classes):
+    15	    for c in classes:
+    16	        print(c["day"], c["period"], c["name"], room(c), c["teacher"])
+```
+
+Line 4 says `MAX_PERIODS = 7`. Is that a bug, or did somebody do it on purpose? Changing it back to 8 without knowing could break something. The project has nine commits by four people:
+
+```console run
+$ git log --oneline
+c6b0719 (HEAD -> main) Show the teacher's name
+fb1de18 Move the code into app/
+b295297 Move room() into helpers.py
+2f1fa43 Keep the period functions together
+52c4beb Reformat: four-space indents, aligned constants
+23839db Limit the day to seven periods
+a0cc0b0 Add a function to find free periods
+7c05ed3 Show TBA when a class has no room
+de17857 Start the timetable
+```
+
+Nine is easy to read through. Nine thousand isn't. `git blame` goes straight to the answer for one line.
+
+## git blame: one commit per line
+
+`git blame FILE` prints the file with the commit that last changed each line in front of it:
+
+```console run
+$ git blame app/timetable.py
+b2952972 timetable.py     (Rafi       2025-04-01 10:00:00 +0600  1) from helpers import room
+b2952972 timetable.py     (Rafi       2025-04-01 10:00:00 +0600  2)
+52c4bebf timetable.py     (Sam        2025-03-03 10:00:00 +0600  3) DAYS           = ["Sun", "Mon", "Tue", "Wed", "Thu"]
+52c4bebf timetable.py     (Sam        2025-03-03 10:00:00 +0600  4) MAX_PERIODS    = 7
+^de17857 timetable.py     (Mitu Akter 2025-01-05 10:00:00 +0600  5) PERIOD_MINUTES = 45
+^de17857 timetable.py     (Mitu Akter 2025-01-05 10:00:00 +0600  6)
+^de17857 timetable.py     (Mitu Akter 2025-01-05 10:00:00 +0600  7) def periods(day):
+52c4bebf timetable.py     (Sam        2025-03-03 10:00:00 +0600  8)     return range(1, MAX_PERIODS + 1)
+a0cc0b0b timetable.py     (Rafi       2025-02-02 10:00:00 +0600  9)
+a0cc0b0b timetable.py     (Rafi       2025-02-02 10:00:00 +0600 10) def free_periods(day, classes):
+52c4bebf timetable.py     (Sam        2025-03-03 10:00:00 +0600 11)     busy = [c["period"] for c in classes if c["day"] == day]
+52c4bebf timetable.py     (Sam        2025-03-03 10:00:00 +0600 12)     return [p for p in periods(day) if p not in busy]
+2f1fa437 timetable.py     (Mitu Akter 2025-03-10 10:00:00 +0600 13)
+2f1fa437 timetable.py     (Mitu Akter 2025-03-10 10:00:00 +0600 14) def show(classes):
+2f1fa437 timetable.py     (Mitu Akter 2025-03-10 10:00:00 +0600 15)     for c in classes:
+c6b0719d app/timetable.py (Nadia      2025-05-02 10:00:00 +0600 16)         print(c["day"], c["period"], c["name"], room(c), c["teacher"])
+```
+
+Read one line from left to right:
+
+| Part | Example | Meaning |
+| --- | --- | --- |
+| Commit id | `52c4bebf` | The commit that last changed this line (8 characters here, enough to be unique) |
+| File name | `timetable.py` | The file's name *in that commit*. Shown only when some lines come from a file with another name or path |
+| Author | `Sam` | Who wrote that commit |
+| Date | `2025-03-03 10:00:00 +0600` | When they wrote it (the author date) |
+| Line number | `4` | The line's number in the file today |
+| The line | `MAX_PERIODS    = 7` | The line itself |
+
+Two more things to notice:
+
+- A `^` before an id, as in `^de17857`, marks a **boundary** commit: blame couldn't go back any further. Here it's the very first commit, so those lines have been there since the start.
+- Most lines say `timetable.py`, not `app/timetable.py`. The file was moved into `app/` in April, and blame **followed it back through the move** by itself. The move commit, `Move the code into app/`, doesn't appear at all, because moving a file doesn't change its lines. More on that later.
+
+<Callout kind="note" title="It's called blame, but it's not about blame">
+The name is a joke from older version control systems. Nobody should use it to find someone to scold: the person in the blame column is often just the last one who tidied a line. Some tools call the same thing <b>annotate</b>, and Git has <code>git annotate</code> too (the same information in an older layout). Use blame to find the commit, then read why.
+</Callout>
+
+## Just the lines you care about: -L
+
+A whole file is a lot to read. `-L` limits blame to some lines:
+
+```console run
+$ git blame -L 4,4 app/timetable.py
+52c4bebf timetable.py (Sam 2025-03-03 10:00:00 +0600 4) MAX_PERIODS    = 7
+$ git blame -L 3,5 app/timetable.py
+52c4bebf timetable.py (Sam        2025-03-03 10:00:00 +0600 3) DAYS           = ["Sun", "Mon", "Tue", "Wed", "Thu"]
+52c4bebf timetable.py (Sam        2025-03-03 10:00:00 +0600 4) MAX_PERIODS    = 7
+^de17857 timetable.py (Mitu Akter 2025-01-05 10:00:00 +0600 5) PERIOD_MINUTES = 45
+$ git blame -L :free_periods app/timetable.py
+a0cc0b0b timetable.py (Rafi       2025-02-02 10:00:00 +0600 10) def free_periods(day, classes):
+52c4bebf timetable.py (Sam        2025-03-03 10:00:00 +0600 11)     busy = [c["period"] for c in classes if c["day"] == day]
+52c4bebf timetable.py (Sam        2025-03-03 10:00:00 +0600 12)     return [p for p in periods(day) if p not in busy]
+2f1fa437 timetable.py (Mitu Akter 2025-03-10 10:00:00 +0600 13)
+$ git blame -L '/^MAX_PERIODS/,+1' app/timetable.py
+52c4bebf timetable.py (Sam 2025-03-03 10:00:00 +0600 4) MAX_PERIODS    = 7
+```
+
+| You write | Lines blamed |
+| --- | --- |
+| `-L 4,4` | Line 4 only |
+| `-L 3,5` | Lines 3 to 5 |
+| `-L 10,+3` | Three lines, starting at line 10 |
+| `-L :free_periods` | The function whose name matches (Git guesses where it ends, so a blank line after it may come too) |
+| `-L '/^MAX_PERIODS/,+1'` | One line, starting at the first line that matches the pattern (put it in quotes) |
+
+The `-L` forms are the same ones `git log -L` takes (station 2). Give `-L` more than once to blame several ranges at once.
+
+A few other options change what each line shows:
+
+```console run
+$ git blame -e -L 4,4 app/timetable.py
+52c4bebf timetable.py (<sam@example.com> 2025-03-03 10:00:00 +0600 4) MAX_PERIODS    = 7
+$ git blame --date=short -L 4,4 app/timetable.py
+52c4bebf timetable.py (Sam 2025-03-03 4) MAX_PERIODS    = 7
+$ git blame -s -L 4,4 app/timetable.py
+52c4bebf timetable.py 4) MAX_PERIODS    = 7
+```
+
+`-e` shows the email instead of the name, `--date=short` (or `relative`, `iso` and the other `git log` date formats) shortens the date, and `-s` hides author and date, leaving just the commit and the line.
+
+## From blame to why: git show
+
+Blame says line 4 last changed in `52c4beb`. Look at that commit:
+
+```console run
+$ git show --stat 52c4beb
+commit 52c4bebf679c10c92486122679821acf008e1357
+Author: Sam <sam@example.com>
+Date:   Mon Mar 3 10:00:00 2025 +0600
+
+    Reformat: four-space indents, aligned constants
+
+ timetable.py | 18 +++++++++---------
+ 1 file changed, 9 insertions(+), 9 deletions(-)
+```
+
+A dead end. Sam reformatted the whole file: four-space indents instead of two, and the `=` signs lined up. Line 4 changed from `MAX_PERIODS = 7` to `MAX_PERIODS    = 7`, but the 7 was already there. Asking Sam "why is it 7?" would get the answer "no idea, I only changed the spaces".
+
+This happens all the time in real projects: a formatter runs over every file, and from then on blame points at the formatting commit for half the code. Git has three ways past it. The quickest is `-w`.
+
+## Ignore whitespace: -w
+
+`-w` tells blame to ignore changes in whitespace (spaces, tabs) when it decides which commit changed a line. A line whose only change was spacing is traced further back:
+
+```console run
+$ git blame -w -L 3,8 app/timetable.py
+^de17857 timetable.py (Mitu Akter 2025-01-05 10:00:00 +0600 3) DAYS           = ["Sun", "Mon", "Tue", "Wed", "Thu"]
+23839db3 timetable.py (Nadia      2025-02-20 10:00:00 +0600 4) MAX_PERIODS    = 7
+^de17857 timetable.py (Mitu Akter 2025-01-05 10:00:00 +0600 5) PERIOD_MINUTES = 45
+^de17857 timetable.py (Mitu Akter 2025-01-05 10:00:00 +0600 6)
+^de17857 timetable.py (Mitu Akter 2025-01-05 10:00:00 +0600 7) def periods(day):
+^de17857 timetable.py (Mitu Akter 2025-01-05 10:00:00 +0600 8)     return range(1, MAX_PERIODS + 1)
+```
+
+Now line 4 points at Nadia's commit `23839db`, and lines 3 and 8 go back to the first commit. Sam's reformat has disappeared from the picture. Read Nadia's commit:
+
+```console run
+$ git show 23839db
+commit 23839db38762c2ceda8a1370922a24f976f516fb
+Author: Nadia <nadia@example.com>
+Date:   Thu Feb 20 10:00:00 2025 +0600
+
+    Limit the day to seven periods
+
+    From March 2025 the school's new bell times drop period 8, so
+    nothing can be booked after period 7. Discussed with the head
+    teacher in issue #31.
+
+diff --git a/timetable.py b/timetable.py
+index 5443056..592d798 100644
+--- a/timetable.py
++++ b/timetable.py
+@@ -1,5 +1,5 @@
+ DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu"]
+-MAX_PERIODS = 8
++MAX_PERIODS = 7
+ PERIOD_MINUTES = 45
+
+ def room(cls):
+```
+
+There's the answer, and it's not a bug: the school changed its bell times, and the change was agreed in issue #31. This is why a good commit message (line 1, station 8) explains *why*, not just *what*. Without that body, Mitu would have had to go and ask.
+
+<Callout kind="tip" title="Blame is the start; the message is the answer">
+The usual detective routine is three commands: <code>git blame -w -L</code> on the line, <code>git show</code> on the commit it names, and then the issue or pull request the message mentions. If the message is useless, <code>git log -L</code> (station 2) shows every change to those lines, which often makes the reason obvious.
+</Callout>
+
+## Moved code: -M and -C
+
+Reformatting isn't the only change that hides a line's real history. Moving code is the other.
+
+### Lines moved inside a file: -M
+
+Look at the `show` function, lines 13 to 16, even with `-w`:
+
+```console run
+$ git blame -w -L 13,16 app/timetable.py
+2f1fa437 timetable.py     (Mitu Akter 2025-03-10 10:00:00 +0600 13)
+2f1fa437 timetable.py     (Mitu Akter 2025-03-10 10:00:00 +0600 14) def show(classes):
+2f1fa437 timetable.py     (Mitu Akter 2025-03-10 10:00:00 +0600 15)     for c in classes:
+c6b0719d app/timetable.py (Nadia      2025-05-02 10:00:00 +0600 16)         print(c["day"], c["period"], c["name"], room(c), c["teacher"])
+```
+
+Mitu's commit `Keep the period functions together` moved `show` from the middle of the file to the end. To plain blame, the old lines were deleted and new ones added, so the move gets the credit. `-M` tells blame to notice lines that were **moved or copied within the same file**, and to keep following them back:
+
+```console run
+$ git blame -w -M -L 13,16 app/timetable.py
+^de17857 timetable.py     (Mitu Akter 2025-01-05 10:00:00 +0600 13)
+^de17857 timetable.py     (Mitu Akter 2025-01-05 10:00:00 +0600 14) def show(classes):
+^de17857 timetable.py     (Mitu Akter 2025-01-05 10:00:00 +0600 15)     for c in classes:
+c6b0719d app/timetable.py (Nadia      2025-05-02 10:00:00 +0600 16)         print(c["day"], c["period"], c["name"], room(c), c["teacher"])
+```
+
+Now `show` is traced back to the first commit, where it was written. Line 16 still points at Nadia's commit, because it really did change that line: it added the teacher.
+
+### Lines moved from another file: -C
+
+In April, Rafi moved the `room` function out of `timetable.py` into a new file, `helpers.py`. Plain blame sees a brand-new file:
+
+```console run
+$ git blame app/helpers.py
+b2952972 helpers.py (Rafi 2025-04-01 10:00:00 +0600 1) def room(cls):
+b2952972 helpers.py (Rafi 2025-04-01 10:00:00 +0600 2)     """Return the room a class is in, as text."""
+b2952972 helpers.py (Rafi 2025-04-01 10:00:00 +0600 3)     return cls.get("room", "TBA")
+$ git blame -C app/helpers.py
+^de17857 timetable.py (Mitu Akter 2025-01-05 10:00:00 +0600 1) def room(cls):
+52c4bebf timetable.py (Sam        2025-03-03 10:00:00 +0600 2)     """Return the room a class is in, as text."""
+52c4bebf timetable.py (Sam        2025-03-03 10:00:00 +0600 3)     return cls.get("room", "TBA")
+```
+
+With `-C`, blame found the lines in `timetable.py`, where they came from, and followed them there: the file name column now says `timetable.py`. Line 1 goes back to the first commit. Lines 2 and 3 stop at Sam's reformat, because `-C` on its own doesn't ignore whitespace; add `-w` for that.
+
+`-C` can look harder, and each extra `-C` costs more time:
+
+| Option | Blame also looks for lines that came from |
+| --- | --- |
+| `-M` | Elsewhere in the same file (moved or copied) |
+| `-C` | Other files changed **in the same commit** (the usual "move a function to another file") |
+| `-C -C` | Also any file that existed in the commit that **created** this file |
+| `-C -C -C` | Any file in **any** commit (slow on big projects, but finds copies made long after the original) |
+
+`-C` includes what `-M` does. A good everyday combination for "who really wrote this?" is `git blame -w -C -C -L ...`.
+
+<Callout kind="core">
+Git doesn't record moves or copies: a commit is just a snapshot (line 1, station 4). Blame works them out afterwards, by comparing each commit with its parent and matching lines. By default, a line that matches must be a run of at least about 20 letters and digits, so very short lines (a lone <code>else:</code>) aren't treated as moved. You can change that number, as in <code>-M10</code> or <code>-C10</code>.
+</Callout>
+
+## Following a file through renames
+
+The whole `timetable.py` file was renamed to `app/timetable.py` in Sam's commit `Move the code into app/`. You've seen that blame followed it back without being asked: almost every line says `timetable.py`. Blame tracks whole-file renames automatically, so a move never steals the credit for every line.
+
+`git log` is different. With a path, it follows the *path* and stops at the rename, unless you add `--follow` (station 2):
+
+```console run
+$ git log --oneline -- app/timetable.py
+c6b0719 (HEAD -> main) Show the teacher's name
+fb1de18 Move the code into app/
+$ git log --oneline --follow -- app/timetable.py
+c6b0719 (HEAD -> main) Show the teacher's name
+fb1de18 Move the code into app/
+b295297 Move room() into helpers.py
+2f1fa43 Keep the period functions together
+52c4beb Reformat: four-space indents, aligned constants
+23839db Limit the day to seven periods
+a0cc0b0 Add a function to find free periods
+7c05ed3 Show TBA when a class has no room
+de17857 Start the timetable
+```
+
+If you want to see the old name on every line, not just when it differs, add `-f` (`--show-name`); `-n` (`--show-number`) adds each line's number in that old commit:
+
+```console run
+$ git blame -f -n -L 4,4 app/timetable.py
+52c4bebf timetable.py 2 (Sam 2025-03-03 10:00:00 +0600 4) MAX_PERIODS    = 7
+```
+
+That line was line 2 of `timetable.py` in Sam's commit, and is line 4 of `app/timetable.py` now. You'll need both facts in the next section.
+
+## Blame from an older commit
+
+Blame normally starts from the current version of the file. Put a commit (or branch, or tag) before the file name and it starts from that version instead: `git blame REV -- PATH`. The `--` separates the revision from the path, which helps when the path no longer exists.
+
+The classic use is **"blame the parent"**: blame says a commit changed a line, but you want to know what happened *before* that commit. Blame the commit's parent (`23839db^`, line 5, station 1). The file had its old name then, and the line was line 2:
+
+```console run
+$ git blame -L 2,2 23839db -- timetable.py
+23839db3 (Nadia 2025-02-20 10:00:00 +0600 2) MAX_PERIODS = 7
+$ git blame -L 2,2 23839db^ -- timetable.py
+^de17857 (Mitu Akter 2025-01-05 10:00:00 +0600 2) MAX_PERIODS = 8
+$ git blame -L 2,2 23839db^ -- app/timetable.py
+fatal: no such path app/timetable.py in 23839db^
+```
+
+Before Nadia's change, the line was `MAX_PERIODS = 8`, written in the first commit. The last command shows the usual mistake: in an older commit, you must give the path **as it was then**. `git blame -f -n` (above) tells you the old name and line number.
+
+You can also step back by hand like this, one layer at a time, when the options can't see past a messy commit. Or let `git log -L` show every layer at once; `-s` hides the diffs and leaves just the list of commits that changed those lines:
+
+```console run
+$ git log --oneline -s -L '/^MAX_PERIODS/,+1:app/timetable.py'
+52c4beb Reformat: four-space indents, aligned constants
+23839db Limit the day to seven periods
+de17857 Start the timetable
+```
+
+Two related options, briefly: `git blame --since=2025-03-01 FILE` stops at that date, marking older lines as boundaries with `^`; and `git blame --reverse START..END FILE` works forwards, showing the last commit in which each line still existed (handy for "when was this line deleted?").
+
+## Skip commits for good: .git-blame-ignore-revs
+
+`-w` works for this reformat, but not every big tidy-up is whitespace only. A formatter might also change quotes, add trailing commas or split long lines. For commits like that, you can tell blame to **ignore** them: blame then attributes each line they touched to the commit before.
+
+### For one command: --ignore-rev
+
+```console run
+$ git blame --ignore-rev 52c4beb -L 3,8 app/timetable.py
+^de17857 timetable.py (Mitu Akter 2025-01-05 10:00:00 +0600 3) DAYS           = ["Sun", "Mon", "Tue", "Wed", "Thu"]
+23839db3 timetable.py (Nadia      2025-02-20 10:00:00 +0600 4) MAX_PERIODS    = 7
+^de17857 timetable.py (Mitu Akter 2025-01-05 10:00:00 +0600 5) PERIOD_MINUTES = 45
+^de17857 timetable.py (Mitu Akter 2025-01-05 10:00:00 +0600 6)
+^de17857 timetable.py (Mitu Akter 2025-01-05 10:00:00 +0600 7) def periods(day):
+^de17857 timetable.py (Mitu Akter 2025-01-05 10:00:00 +0600 8)     return range(1, MAX_PERIODS + 1)
+```
+
+### For the whole team: a file in the repository
+
+Typing `--ignore-rev` every time gets old. The convention is a file called `.git-blame-ignore-revs` at the top of the repository, listing the commits everyone should skip. It holds **full** 40-character commit ids, one per line, and `#` comments explaining each:
+
+```console run
+$ echo "# Reformat: four-space indents, aligned constants" > .git-blame-ignore-revs
+$ git rev-parse 52c4beb >> .git-blame-ignore-revs
+$ cat .git-blame-ignore-revs
+# Reformat: four-space indents, aligned constants
+52c4bebf679c10c92486122679821acf008e1357
+$ git blame --ignore-revs-file .git-blame-ignore-revs -L 4,4 app/timetable.py
+23839db3 timetable.py (Nadia 2025-02-20 10:00:00 +0600 4) MAX_PERIODS    = 7
+```
+
+`git rev-parse` turns the short id into the full one; a short id in the file is an error (`fatal: invalid object name`). Now make it the default for this repository, so plain `git blame` uses the file every time:
+
+```console run
+$ git config blame.ignoreRevsFile .git-blame-ignore-revs
+$ git config blame.markIgnoredLines true
+$ git blame -L 3,8 app/timetable.py
+^?de1785 timetable.py (Mitu Akter 2025-01-05 10:00:00 +0600 3) DAYS           = ["Sun", "Mon", "Tue", "Wed", "Thu"]
+?23839db timetable.py (Nadia      2025-02-20 10:00:00 +0600 4) MAX_PERIODS    = 7
+^de17857 timetable.py (Mitu Akter 2025-01-05 10:00:00 +0600 5) PERIOD_MINUTES = 45
+^de17857 timetable.py (Mitu Akter 2025-01-05 10:00:00 +0600 6)
+^de17857 timetable.py (Mitu Akter 2025-01-05 10:00:00 +0600 7) def periods(day):
+^?de1785 timetable.py (Mitu Akter 2025-01-05 10:00:00 +0600 8)     return range(1, MAX_PERIODS + 1)
+```
+
+`blame.markIgnoredLines` puts a `?` before the id of every line that an ignored commit changed, so you know blame skipped something there and the answer is Git's best guess (the `?` takes the place of one character of the id). (`blame.markUnblamableLines` adds a `*` to lines that the ignored commit added outright, which can't be passed back to anyone.) Lines 5 to 7 have no `?`: the reformat didn't touch them.
+
+Commit the file so the whole team gets it:
+
+```console run
+$ git add .git-blame-ignore-revs
+$ git commit -m "Ignore the reformat commit in blame"
+[main 414252f] Ignore the reformat commit in blame
+ 1 file changed, 2 insertions(+)
+ create mode 100644 .git-blame-ignore-revs
+```
+
+<Callout kind="warn" title="Each person still sets the config">
+The file travels with the repository, but <code>git config blame.ignoreRevsFile</code> is a local setting: every teammate runs it once in their clone (put the command in your README or CONTRIBUTING file). And once it's set, Git <b>needs</b> the file: in a branch or an old checkout without it, plain <code>git blame</code> stops with <code>fatal: could not open object name list: .git-blame-ignore-revs</code>. Add the commit's id to the file in the same pull request as the reformat, or straight after it, since the id only exists once the commit does. (If a reformat is merged with a squash or rebase on GitHub, its id changes: list the id that ended up on <code>main</code>.)
+</Callout>
+
+## Blame on GitHub and in your editor
+
+You don't need a terminal to read blame.
+
+<Callout kind="gh">
+Open any file on GitHub and choose <b>Blame</b> at the top of the file view (next to <b>Code</b>). Each block of lines shows the commit message, author and how long ago, with a coloured bar that's darker for older changes. Click the message to open the commit: its page shows the pull request it came from, and the pull request links the issue and the review discussion. Beside each block is a button to <b>view blame prior to this change</b>, which is the "blame the parent" trick in one click. GitHub also reads a <code>.git-blame-ignore-revs</code> file at the top of the repository by itself (no config needed) and says on the blame page that it is ignoring those revisions. The address of a blame view is the file's address with <code>/blob/</code> changed to <code>/blame/</code>.
+</Callout>
+
+Editors show blame too. VS Code can show the last commit for the current line (built into recent versions, or through the popular GitLens extension), and JetBrains IDEs have **Annotate with Git Blame** in the gutter's right-click menu. They all run `git blame` underneath, so they understand `blame.ignoreRevsFile` too.
+
+For scripts, `--porcelain` and `--line-porcelain` print blame in a fixed format that's easy for programs to read: one header block per line with `author`, `author-time`, `summary` and so on. For example, who wrote how many lines of this file:
+
+```console run
+$ git blame --line-porcelain -w -C app/timetable.py | grep '^author ' | sort | uniq -c | sort -rn
+      8 author Mitu Akter
+      6 author Rafi
+      2 author Nadia
+```
+
+(Sam isn't in the list at all: with `-w -C` and the ignore file set up above, the reformat and the moves no longer count, and Sam's other change, the `TBA` line, now lives in `helpers.py`. Line counts make a poor measure of anyone's effort, so treat numbers like these as curiosity, not a scoreboard.)
+
+## Try it
+
+A smaller copy of the timetable app, with the same story. The playground has no `git blame` (it needs real Git), so do it the way blame does: walk the file's history yourself. `git log -p -- timetable.py` shows every change to the file, newest first; `git show ID` shows one commit; `git show ID:timetable.py` shows the whole file as it was then.
+
+<Lab title="The timetable app's history"
+  setup={["git init", "git config user.name 'Mitu Akter'", "echo 'DAYS = 5\\nMAX_PERIODS = 8\\nPERIOD_MINUTES = 45\\n\\ndef room(cls):\\n  return cls[\"room\"]' > timetable.py", "git add timetable.py", "git commit -m 'Start the timetable'", "git config user.name Sam", "sed -i 's/return cls.*/return cls.get(\"room\", \"TBA\")/' timetable.py", "git commit -am 'Show TBA when a class has no room'", "git config user.name Rafi", "echo '\\ndef free_periods(day, busy):\\n  return [p for p in range(1, MAX_PERIODS + 1) if p not in busy]' >> timetable.py", "git commit -am 'Add a function to find free periods'", "git config user.name Nadia", "sed -i 's/MAX_PERIODS = 8/MAX_PERIODS = 7/' timetable.py", "git commit -am 'Limit the day to seven periods' -m 'From March the new bell times drop period 8, so nothing can be booked after period 7. Agreed with the head teacher in issue #31.'", "git config user.name Sam", "echo 'DAYS           = 5\\nMAX_PERIODS    = 7\\nPERIOD_MINUTES = 45\\n\\ndef room(cls):\\n    return cls.get(\"room\", \"TBA\")\\n\\ndef free_periods(day, busy):\\n    return [p for p in range(1, MAX_PERIODS + 1) if p not in busy]' > timetable.py", "git commit -am 'Reformat: four-space indents, aligned constants'", "git config user.name Rafi", "echo 'def room(cls):\\n    return cls.get(\"room\", \"TBA\")' > helpers.py", "echo 'from helpers import room\\n\\nDAYS           = 5\\nMAX_PERIODS    = 7\\nPERIOD_MINUTES = 45\\n\\ndef free_periods(day, busy):\\n    return [p for p in range(1, MAX_PERIODS + 1) if p not in busy]' > timetable.py", "git add .", "git commit -m 'Move room() into helpers.py'", "git config user.name Nadia", "echo '\\ndef show(classes):\\n    for c in classes:\\n        print(c[\"day\"], c[\"period\"], room(c), c[\"teacher\"])' >> timetable.py", "git commit -am \"Show the teacher's name\"", "git config user.name 'Mitu Akter'"]}
+  intro="Try: cat timetable.py, git log --oneline, git log -p -- timetable.py, git log --oneline -- helpers.py, git show HEAD~3, git show HEAD~4:timetable.py" />
+
+## Challenges
+
+<Lab id="h3-1" title="Why seven?"
+  ask="<code>MAX_PERIODS</code> in <code>timetable.py</code> is 7. The last commit to touch that line only reformatted it. Find the commit that really changed the number, and put a tag called <b>why-seven</b> on it."
+  setup={["git init", "git config user.name 'Mitu Akter'", "echo 'DAYS = 5\\nMAX_PERIODS = 8\\nPERIOD_MINUTES = 45\\n\\ndef room(cls):\\n  return cls[\"room\"]' > timetable.py", "git add timetable.py", "git commit -m 'Start the timetable'", "git config user.name Sam", "sed -i 's/return cls.*/return cls.get(\"room\", \"TBA\")/' timetable.py", "git commit -am 'Show TBA when a class has no room'", "git config user.name Rafi", "echo '\\ndef free_periods(day, busy):\\n  return [p for p in range(1, MAX_PERIODS + 1) if p not in busy]' >> timetable.py", "git commit -am 'Add a function to find free periods'", "git config user.name Nadia", "sed -i 's/MAX_PERIODS = 8/MAX_PERIODS = 7/' timetable.py", "git commit -am 'Limit the day to seven periods' -m 'From March the new bell times drop period 8, so nothing can be booked after period 7. Agreed with the head teacher in issue #31.'", "git config user.name Sam", "echo 'DAYS           = 5\\nMAX_PERIODS    = 7\\nPERIOD_MINUTES = 45\\n\\ndef room(cls):\\n    return cls.get(\"room\", \"TBA\")\\n\\ndef free_periods(day, busy):\\n    return [p for p in range(1, MAX_PERIODS + 1) if p not in busy]' > timetable.py", "git commit -am 'Reformat: four-space indents, aligned constants'", "git config user.name Rafi", "echo 'def room(cls):\\n    return cls.get(\"room\", \"TBA\")' > helpers.py", "echo 'from helpers import room\\n\\nDAYS           = 5\\nMAX_PERIODS    = 7\\nPERIOD_MINUTES = 45\\n\\ndef free_periods(day, busy):\\n    return [p for p in range(1, MAX_PERIODS + 1) if p not in busy]' > timetable.py", "git add .", "git commit -m 'Move room() into helpers.py'", "git config user.name Nadia", "echo '\\ndef show(classes):\\n    for c in classes:\\n        print(c[\"day\"], c[\"period\"], room(c), c[\"teacher\"])' >> timetable.py", "git commit -am \"Show the teacher's name\"", "git config user.name 'Mitu Akter'"]}
+  goal={[
+    ['A tag why-seven exists', 'g.tag("why-seven") !== null'],
+    ['It is on the commit that changed 8 to 7', 'g.tag("why-seven") !== null && g.msg("why-seven").indexOf("Limit the day to seven periods") === 0'],
+  ]}
+  hint="git log -p -- timetable.py shows every change, newest first. Skip the reformat (only spaces changed) and find the diff with -MAX_PERIODS = 8 and +MAX_PERIODS = 7. Then git tag why-seven ID."
+  solution={['git log -p -- timetable.py', 'git tag why-seven HEAD~3']} />
+
+<Lab id="h3-2" title="Teach blame to skip the reformat"
+  ask="Make a <code>.git-blame-ignore-revs</code> file that lists the <b>full</b> id of the commit <b>Reformat: four-space indents, aligned constants</b> (a <code>#</code> comment line is fine too). Set <code>blame.ignoreRevsFile</code> to that file in this repository's config, and commit the file with the message <b>Ignore the reformat in blame</b>."
+  setup={["git init", "git config user.name 'Mitu Akter'", "echo 'DAYS = 5\\nMAX_PERIODS = 8\\nPERIOD_MINUTES = 45\\n\\ndef room(cls):\\n  return cls[\"room\"]' > timetable.py", "git add timetable.py", "git commit -m 'Start the timetable'", "git config user.name Sam", "sed -i 's/return cls.*/return cls.get(\"room\", \"TBA\")/' timetable.py", "git commit -am 'Show TBA when a class has no room'", "git config user.name Rafi", "echo '\\ndef free_periods(day, busy):\\n  return [p for p in range(1, MAX_PERIODS + 1) if p not in busy]' >> timetable.py", "git commit -am 'Add a function to find free periods'", "git config user.name Nadia", "sed -i 's/MAX_PERIODS = 8/MAX_PERIODS = 7/' timetable.py", "git commit -am 'Limit the day to seven periods' -m 'From March the new bell times drop period 8, so nothing can be booked after period 7. Agreed with the head teacher in issue #31.'", "git config user.name Sam", "echo 'DAYS           = 5\\nMAX_PERIODS    = 7\\nPERIOD_MINUTES = 45\\n\\ndef room(cls):\\n    return cls.get(\"room\", \"TBA\")\\n\\ndef free_periods(day, busy):\\n    return [p for p in range(1, MAX_PERIODS + 1) if p not in busy]' > timetable.py", "git commit -am 'Reformat: four-space indents, aligned constants'", "git config user.name Rafi", "echo 'def room(cls):\\n    return cls.get(\"room\", \"TBA\")' > helpers.py", "echo 'from helpers import room\\n\\nDAYS           = 5\\nMAX_PERIODS    = 7\\nPERIOD_MINUTES = 45\\n\\ndef free_periods(day, busy):\\n    return [p for p in range(1, MAX_PERIODS + 1) if p not in busy]' > timetable.py", "git add .", "git commit -m 'Move room() into helpers.py'", "git config user.name Nadia", "echo '\\ndef show(classes):\\n    for c in classes:\\n        print(c[\"day\"], c[\"period\"], room(c), c[\"teacher\"])' >> timetable.py", "git commit -am \"Show the teacher's name\"", "git config user.name 'Mitu Akter'"]}
+  goal={[
+    ['The committed file lists the reformat\'s full id on a line of its own', '(g.file(".git-blame-ignore-revs", "main") || "").split("\\n").map(function (l) { return l.trim(); }).indexOf("b31aced59024d56f630a94b7958e07d5682479e5") >= 0'],
+    ['Every other line in it is a comment or blank', '(g.file(".git-blame-ignore-revs", "main") || "x").split("\\n").every(function (l) { l = l.trim(); return l === "" || l[0] === "#" || l === "b31aced59024d56f630a94b7958e07d5682479e5"; })'],
+    ['blame.ignoreRevsFile is set to .git-blame-ignore-revs', '(g.config("blame.ignoreRevsFile") || g.config("blame.ignorerevsfile")) === ".git-blame-ignore-revs"'],
+    ['The newest commit is Ignore the reformat in blame', 'g.msg("main") === "Ignore the reformat in blame"'],
+  ]}
+  hint="git log --oneline finds the reformat. git rev-parse ID prints its full 40-character id; copy it into the file with echo FULLID > .git-blame-ignore-revs. Then git config blame.ignoreRevsFile .git-blame-ignore-revs, git add the file and commit."
+  solution={['git log --oneline', 'git rev-parse HEAD~2', 'echo "# Reformat: four-space indents, aligned constants" > .git-blame-ignore-revs', 'echo b31aced59024d56f630a94b7958e07d5682479e5 >> .git-blame-ignore-revs', 'git config blame.ignoreRevsFile .git-blame-ignore-revs', 'git add .git-blame-ignore-revs', 'git commit -m "Ignore the reformat in blame"']} />
+
+<Lab id="h3-3" title="Who really wrote room()'s last line?"
+  ask="<code>room()</code> now lives in <code>helpers.py</code>, but it was moved there from <code>timetable.py</code>, and reformatted before that. Find the commit that last <b>really</b> changed its <code>return</code> line (what <code>git blame -w -C</code> would report) and tag it <b>room-return</b>."
+  setup={["git init", "git config user.name 'Mitu Akter'", "echo 'DAYS = 5\\nMAX_PERIODS = 8\\nPERIOD_MINUTES = 45\\n\\ndef room(cls):\\n  return cls[\"room\"]' > timetable.py", "git add timetable.py", "git commit -m 'Start the timetable'", "git config user.name Sam", "sed -i 's/return cls.*/return cls.get(\"room\", \"TBA\")/' timetable.py", "git commit -am 'Show TBA when a class has no room'", "git config user.name Rafi", "echo '\\ndef free_periods(day, busy):\\n  return [p for p in range(1, MAX_PERIODS + 1) if p not in busy]' >> timetable.py", "git commit -am 'Add a function to find free periods'", "git config user.name Nadia", "sed -i 's/MAX_PERIODS = 8/MAX_PERIODS = 7/' timetable.py", "git commit -am 'Limit the day to seven periods' -m 'From March the new bell times drop period 8, so nothing can be booked after period 7. Agreed with the head teacher in issue #31.'", "git config user.name Sam", "echo 'DAYS           = 5\\nMAX_PERIODS    = 7\\nPERIOD_MINUTES = 45\\n\\ndef room(cls):\\n    return cls.get(\"room\", \"TBA\")\\n\\ndef free_periods(day, busy):\\n    return [p for p in range(1, MAX_PERIODS + 1) if p not in busy]' > timetable.py", "git commit -am 'Reformat: four-space indents, aligned constants'", "git config user.name Rafi", "echo 'def room(cls):\\n    return cls.get(\"room\", \"TBA\")' > helpers.py", "echo 'from helpers import room\\n\\nDAYS           = 5\\nMAX_PERIODS    = 7\\nPERIOD_MINUTES = 45\\n\\ndef free_periods(day, busy):\\n    return [p for p in range(1, MAX_PERIODS + 1) if p not in busy]' > timetable.py", "git add .", "git commit -m 'Move room() into helpers.py'", "git config user.name Nadia", "echo '\\ndef show(classes):\\n    for c in classes:\\n        print(c[\"day\"], c[\"period\"], room(c), c[\"teacher\"])' >> timetable.py", "git commit -am \"Show the teacher's name\"", "git config user.name 'Mitu Akter'"]}
+  goal={[
+    ['A tag room-return exists', 'g.tag("room-return") !== null'],
+    ['It is on the commit that last changed what the return line does', 'g.tag("room-return") !== null && g.msg("room-return") === "Show TBA when a class has no room"'],
+  ]}
+  hint="git log -- helpers.py only reaches the move. Follow the lines into the file they came from: git log -p -- timetable.py. Skip the move (lines deleted) and the reformat (only spaces), and find where return cls[...] became return cls.get(...)."
+  solution={['git log --oneline -- helpers.py', 'git log -p -- timetable.py', 'git tag room-return HEAD~5']} />
+
+## When blame points the wrong way
+
+- **Blame names a formatting or tidy-up commit.** Add `-w`. If that isn't enough, `--ignore-rev ID`, and for the team, list it in `.git-blame-ignore-revs`.
+- **Blame names the commit that moved the code.** Add `-M` (moved within the file) or `-C`, `-C -C` (moved from another file).
+- **`fatal: no such path ... in REV`.** You blamed an old commit with today's path. Use the path the file had then; `git blame -f -n` shows it, and `git log --follow --name-status -- FILE` lists the renames.
+- **`fatal: invalid object name` from an ignore file.** The file holds a short id. Use full ids (`git rev-parse ID` prints one).
+- **`fatal: could not open object name list`.** `blame.ignoreRevsFile` is set, but this checkout has no such file. Add the file, or `git config --unset blame.ignoreRevsFile`.
+- **Blame names someone who swears they never wrote that.** They may be the committer of a cherry-pick or the author of a squash merge that included other people's work. Open the commit and its pull request: the full story is there.
+- **The line was deleted, so blame can't see it.** Blame only shows lines that exist. Use `git log -S` (station 2) to find when text disappeared, or `git blame --reverse`.
+
+## Quiz
+
+<Quiz q={[
+  {q: 'What does git blame show for each line of a file?', o: ['The person who first wrote the line', 'The commit that last changed the line, with its author and date', 'Every commit that ever changed the line', 'Who has the file open right now'], a: 1, w: 'Blame shows only the most recent commit that touched each line. git log -L shows every commit that changed some lines.'},
+  {q: 'Blame says line 4 was last changed by a commit that only re-indented the whole file. Which option looks past it?', o: ['-L 4,4', '-e', '-s', '-w'], a: 3, w: '-w ignores whitespace changes, so a commit that only changed spaces is skipped and the line is traced further back.'},
+  {q: 'A function was moved from utils.py into a new file, format.py, in one commit. What makes git blame format.py show where the lines really came from?', o: ['-C', '-M', '--follow', '-f'], a: 0, w: '-C looks for lines that came from other files changed in the same commit. -M only looks within the same file, and --follow is a git log option: blame follows whole-file renames by itself but needs -C for code moved between files.'},
+  {q: 'What must a .git-blame-ignore-revs file contain?', o: ['Branch names to skip', 'File names blame should not show', 'Full 40-character commit ids, one per line, with optional # comments', 'Short commit ids separated by commas'], a: 2, w: 'Git needs unabbreviated ids; a short id gives fatal: invalid object name. Each person sets blame.ignoreRevsFile to use it locally; GitHub reads it on its own.'},
+  {q: 'Blame points at commit abc1234 for a line, and you want to know what the line said before that. Which command?', o: ['git blame abc1234 -- FILE', 'git blame abc1234^ -- FILE (with the path the file had then)', 'git blame --reverse FILE', 'git show FILE'], a: 1, w: 'Blaming the parent, abc1234^, starts from the version before that commit. Remember to use the file\'s old path if it has been renamed since.'},
+]} />
+
+## Exercises
+
+<details>
+<summary>1. Read a blame line</summary>
+
+What does each part of this line tell you?
+
+```console
+^9fceb02 src/app.js (Rafi 2024-11-02 14:05:00 +0600 27)   if (!user) return;
+```
+
+Answer: `^9fceb02` is the commit, and the `^` says it's a boundary: blame couldn't go back further (usually the first commit, or the limit you set with `--since`). `src/app.js` is the file's name in that commit, shown because other lines in the output came from a different path (for example the file has since been renamed). Rafi wrote the commit on 2 November 2024. `27` is the line's number in the file today, and the rest is the line itself.
+</details>
+
+<details>
+<summary>2. The ignore file after a formatter</summary>
+
+Your team runs a code formatter over the whole project in a commit called "Format everything with Black". Write the commands that make every teammate's blame skip it, and the line they each need to run.
+
+Answer: after the formatting commit is on `main`:
+
+```console
+$ echo "# Format everything with Black" >> .git-blame-ignore-revs
+$ git rev-parse HEAD >> .git-blame-ignore-revs
+$ git add .git-blame-ignore-revs
+$ git commit -m "Ignore the formatting commit in blame"
+```
+
+(Use the formatting commit's id in place of `HEAD` if it isn't the newest commit.) Each teammate runs once in their clone: `git config blame.ignoreRevsFile .git-blame-ignore-revs`. Put that line in the README or CONTRIBUTING file. GitHub's blame view uses the file with no setup.
+</details>
+
+<details>
+<summary>3. Pick the options</summary>
+
+For each situation, which blame options would you use?
+
+1. You only care about the function `parse_date` in `dates.py`.
+2. Somebody moved the helpers section from the top of `app.py` to the bottom.
+3. Half the project was split out of `main.py` into new files in one commit.
+4. You want to know who wrote line 50 as it was in release `v2.0`, and `src/` was called `lib/` then.
+
+Answer: 1. `git blame -L :parse_date dates.py`. 2. `git blame -M app.py`. 3. `git blame -C NEWFILE` (and `-C -C` if needed). 4. `git blame -L 50,50 v2.0 -- lib/FILE` with the old path (the line number is counted in that version of the file).
+</details>
+
+## Build: a confusing line traced back to its reason
+
+Do the whole detective routine on a real project, your own or an open-source one you clone from GitHub:
+
+1. Find a line that puzzles you: a strange number, an odd check, a comment like `# don't remove this`. Note the file and line number.
+2. Run `git blame -L N,N FILE`. Note the commit id and message.
+3. If that commit is a tidy-up (reformatting, moving code, renaming), dig deeper: `git blame -w -C -C -L N,N FILE`. If the line moved, use `-f -n` to see where it was.
+4. Still a dead end? Blame the parent: `git blame -L M,M ID^ -- OLDPATH`, with the old line number `M` and path from step 3. Or list every change to the line with `git log --oneline -s -L N,N:FILE`.
+5. Read the commit: `git show ID`. Note any issue or pull request number in the message.
+6. On GitHub, open the file, choose **Blame**, find the same line and click its commit. On the commit page, follow the link to the pull request, then to its issue. Read the discussion: that's the real reason.
+7. If the project has had a big formatting commit, add a `.git-blame-ignore-revs` file (full ids, a comment for each), set `git config blame.ignoreRevsFile .git-blame-ignore-revs`, and check that blame now skips it.
+8. Write down what you found in one or two sentences, as if answering the teammate who asked. If the reason should live next to the code, add a short comment to the line and commit it, linking the issue.
+
+| Command | What it does |
+| --- | --- |
+| `git blame FILE` | The last commit to change each line |
+| `git blame -L 10,20 FILE` / `-L :func FILE` | Only those lines / that function |
+| `git blame -w FILE` | Ignore whitespace-only changes |
+| `git blame -M FILE` / `-C FILE` / `-C -C FILE` | Follow lines moved within the file / from other files |
+| `git blame -e`, `--date=short`, `-s`, `-f -n` | Email, short dates, no author or date, old file name and line number |
+| `git blame REV -- PATH` | Blame the file as it was in REV (use the old path) |
+| `git blame --ignore-rev ID FILE` | Skip one commit |
+| `git config blame.ignoreRevsFile .git-blame-ignore-revs` | Always skip the commits listed in that file |
+| `git blame --line-porcelain FILE` | Machine-readable output for scripts |
+| `git log --oneline -s -L N,N:FILE` | Every commit that changed those lines |

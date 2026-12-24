@@ -1,0 +1,2 @@
+# s6: Sam approves the release pull request #10; it is squash-merged and its branch deleted
+as Sam sam@example.com mitu/exam-countdown 'git fetch -q && git switch -q main && git merge -q --ff-only origin/main && git merge -q --squash origin/release-1.0.0 && GIT_AUTHOR_NAME="Mitu Akter" GIT_AUTHOR_EMAIL=mitu@example.com git commit -qm "chore: release 1.0.0 (#10)" && BYPASS=1 git push -q && git push -q origin --delete release-1.0.0'

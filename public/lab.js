@@ -174,8 +174,9 @@
     reset.addEventListener('click', function () { self.start(); self.input.focus(); });
     if (hintB) hintB.addEventListener('click', function () { self.say(cfg.hint, 'hint'); });
     if (solB) solB.addEventListener('click', function () {
-      self.say('One way to do it (type the commands yourself, or press Run them):\n' + cfg.solution.join('\n'), 'sol', function () {
-        self.start(); cfg.solution.forEach(function (c) { if (c.indexOf('todo: ') === 0) self.saveTodo(c.slice(6).split(' | ').join('\n')); else self.exec(c, true); });
+      var sol = cfg.solution.map(function (c) { return c.replace(/^#ok-fail /, ''); });
+      self.say('One way to do it (type the commands yourself, or press Run them):\n' + sol.join('\n'), 'sol', function () {
+        self.start(); sol.forEach(function (c) { if (c.indexOf('todo: ') === 0) self.saveTodo(c.slice(6).split(' | ').join('\n')); else self.exec(c, true); });
       });
     });
     save.addEventListener('click', function () { self.saveTodo(self.edText.value); });

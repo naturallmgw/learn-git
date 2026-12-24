@@ -1,0 +1,2 @@
+# s3: Mitu squash-merges Dependabot's pull request #4 on GitHub; GitHub deletes the branch
+as Mitu mitu@example.com mitu/timetable 'git fetch -q && git merge -q --squash origin/dependabot/npm_and_yarn/lodash-4.17.21 && GIT_AUTHOR_NAME="dependabot[bot]" GIT_AUTHOR_EMAIL="49699333+dependabot[bot]@users.noreply.github.com" git commit -q -m "Bump lodash from 4.17.20 to 4.17.21 (#4)" && git push -q && git push -q origin --delete dependabot/npm_and_yarn/lodash-4.17.21'
