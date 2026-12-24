@@ -126,6 +126,31 @@
     return out;
   }
   function changedFiles(a, b) { return union(a, b).filter(function (f) { return a[f] !== b[f]; }); }
+  // `--stat` lines like real Git: " file | 3 ++-" and a summary line
+  function statLines(a, b, only) {
+    var fs = changedFiles(a, b).filter(function (f) { return !only || only.indexOf(f) >= 0; });
+    if (!fs.length) return [];
+    var rows = fs.map(function (f) {
+      var A = lines(a[f]), B = lines(b[f]), c = lcs(A, B).length;
+      return { f: f, ins: B.length - c, del: A.length - c };
+    });
+    var wn = Math.max.apply(null, rows.map(function (x) { return x.f.length; }));
+    var wc = String(Math.max.apply(null, rows.map(function (x) { return x.ins + x.del; }))).length;
+    var big = Math.max.apply(null, rows.map(function (x) { return x.ins + x.del; }));
+    var scale = big > 50 ? 50 / big : 1, I = 0, D = 0;
+    var out = rows.map(function (x) {
+      I += x.ins; D += x.del;
+      var n = x.ins + x.del, pi = Math.round(x.ins * scale), pd = Math.round(x.del * scale);
+      if (x.ins && !pi) pi = 1; if (x.del && !pd) pd = 1;
+      var name = x.f + new Array(wn - x.f.length + 1).join(' ');
+      var cnt = new Array(wc - String(n).length + 1).join(' ') + n;
+      return ' ' + name + ' | ' + cnt + (n ? ' ' : '') + new Array(pi + 1).join('+') + new Array(pd + 1).join('-');
+    });
+    var sum = ' ' + fs.length + (fs.length === 1 ? ' file' : ' files') + ' changed';
+    if (I || !D) sum += ', ' + I + (I === 1 ? ' insertion(+)' : ' insertions(+)');
+    if (D) sum += ', ' + D + (D === 1 ? ' deletion(-)' : ' deletions(-)');
+    return out.concat([sum]);
+  }
 
   // ---------- the command-line tokenizer ----------
   function tokenize(s) {
@@ -396,7 +421,7 @@
     }
     var R = w.local;
     R.inited = true;
-    R.head = { ref: w.local.config['init.defaultBranch'] || 'main' };
+    R.head = { ref: w.local.config['init.defaultbranch'] || 'main' };
     if (name && name !== '.') { R.dir = name; w.dirs[name] = true; o.p('Initialized empty Git repository in ~/' + name + '/.git/'); }
     else { R.dir = w.cwd === '~' ? '' : w.cwd.slice(2); o.p('Initialized empty Git repository in ' + w.cwd + '/.git/'); }
   };
@@ -633,7 +658,7 @@
         var pt = C.parents[0] ? r.C(C.parents[0]).tree : {};
         var ch = changedFiles(pt, C.tree);
         if (x.f['-p']) { o.p(''); o.p(diffTrees(pt, C.tree).join('\n')); }
-        else { o.p(''); ch.forEach(function (f) { o.p(' ' + f); }); o.p(' ' + plural(ch.length, 'file') + ' changed'); }
+        else { o.p(''); statLines(pt, C.tree).forEach(function (l) { o.p(l); }); }
       }
     });
   };
@@ -663,7 +688,7 @@
     if (C.parents.length < 2) {
       var pt = C.parents[0] ? r.C(C.parents[0]).tree : {};
       o.p('');
-      if (x.f['--stat']) changedFiles(pt, C.tree).forEach(function (f) { o.p(' ' + f); });
+      if (x.f['--stat']) statLines(pt, C.tree).forEach(function (l) { o.p(l); });
       else o.p(diffTrees(pt, C.tree).join('\n'));
     }
   };
@@ -695,7 +720,8 @@
       a = r.C(i3).tree; b = x.f['--staged'] || x.f['--cached'] ? r.index : trackedWork(r);
     } else if (x.f['--staged'] || x.f['--cached']) { a = r.headTree(); b = r.index; }
     else { a = r.index; b = trackedWork(r); }
-    if (x.f['--stat'] || x.f['--name-only']) { changedFiles(a, b).filter(function (f) { return !paths || paths.indexOf(f) >= 0; }).forEach(function (f) { o.p((x.f['--stat'] ? ' ' : '') + f); }); return; }
+    if (x.f['--stat']) { statLines(a, b, paths).forEach(function (l) { o.p(l); }); return; }
+    if (x.f['--name-only']) { changedFiles(a, b).filter(function (f) { return !paths || paths.indexOf(f) >= 0; }).forEach(function (f) { o.p(f); }); return; }
     var d = diffTrees(a, b, paths);
     if (d.length) o.p(d.join('\n'));
   };
@@ -1412,8 +1438,15 @@
     o.p('author ' + C.author + '\ncommitter ' + C.author + '\n\n' + C.msg);
   };
   G['ls-files'] = function (r, args, o) { keys(r.index).sort().forEach(function (f) { o.p(f); }); };
+  function cfgKey(k) {
+    if (!k || k[0] === '-') return k;
+    var p = k.split('.'); if (p.length < 2) return k;
+    p[0] = p[0].toLowerCase(); p[p.length - 1] = p[p.length - 1].toLowerCase(); return p.join('.');
+  }
   G.config = function (r, args, o, w) {
     var a = args.filter(function (s) { return s !== '--global' && s !== '--local' && s !== '--system'; });
+    if (a[0] === '--unset' || a[0] === '--get') a[1] = cfgKey(a[1]); else a[0] = cfgKey(a[0]);
+    if (a[0] === '--get') a = a.slice(1);
     if (a[0] === '--list' || a[0] === '-l') { keys(r.config).forEach(function (k) { o.p(k + '=' + r.config[k]); }); return; }
     if (a[0] === '--unset') { delete r.config[a[1]]; return; }
     if (a.length === 1) { if (r.config[a[0]] !== undefined) o.p(r.config[a[0]]); else o.ok = false; return; }
@@ -1557,12 +1590,20 @@
       if (sp[0] === '+') { force = true; sp = sp.slice(1); }
       var src = sp, dst = sp;
       if (sp.indexOf(':') >= 0) { src = sp.split(':')[0]; dst = sp.split(':')[1]; }
+      var wantTag = /^refs\/tags\//.test(src) || /^refs\/tags\//.test(dst);
+      src = src.replace(/^refs\/(heads|tags)\//, ''); dst = dst.replace(/^refs\/(heads|tags)\//, '');
       if (del || src === '') {
+        if (R.tags[dst] && (wantTag || R.branches[dst] === undefined)) { delete R.tags[dst]; lines2.push(' - [deleted]         ' + dst); any = true; return; }
         if (R.branches[dst] === undefined) { o.err("error: unable to delete '" + dst + "': remote ref does not exist"); rejected = true; return; }
         delete R.branches[dst]; delete r.rb[remote + '/' + dst]; lines2.push(' - [deleted]         ' + dst); any = true; return;
       }
       if (r.tags[src] && !r.branches[src]) {
-        if (R.tags[src]) { if (R.tags[src].id !== r.tags[src].id) { lines2.push(' ! [rejected]        ' + src + ' -> ' + src + ' (already exists)'); rejected = true; } return; }
+        if (R.tags[src]) {
+          if (R.tags[src].id === r.tags[src].id) return;
+          if (!force) { lines2.push(' ! [rejected]        ' + src + ' -> ' + src + ' (already exists)'); rejected = true; return; }
+          var oldT = R.tags[src].id; R.tags[src] = { id: r.tags[src].id, msg: r.tags[src].msg };
+          lines2.push(' + ' + oldT + '...' + r.tags[src].id + ' ' + src + ' -> ' + src + ' (forced update)'); any = true; return;
+        }
         R.tags[src] = { id: r.tags[src].id, msg: r.tags[src].msg }; lines2.push(' * [new tag]         ' + src + ' -> ' + src); any = true; return;
       }
       var id = r.resolve(src);
@@ -1833,7 +1874,7 @@
       rb: function (n) { return r.rb[n] || null; },
       inited: function () { return r.inited; },
       cwdInRepo: function () { return !!w.repoAt(); },
-      config: function (k) { return r.config[k]; },
+      config: function (k) { return r.config[cfgKey(k)]; },
       reflog: function () { return r.reflog.length; },
       // the repository on GitHub
       gh: function (b) { var R = gh(); return R && R.branches[b] ? R.branches[b] : null; },
