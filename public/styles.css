@@ -158,7 +158,8 @@ header nav a:hover{transform:scale(1.12)}
 .sign{margin-top:14px;background:var(--sign);color:var(--signink);border-radius:12px;overflow:hidden;box-shadow:var(--shadow)}
 .sign .band{height:12px;background:var(--lc)}
 .sign .sb{display:grid;grid-template-columns:auto 1fr;gap:18px;align-items:center;padding:18px 22px 20px}
-.sign .snum{width:74px;height:74px;border-radius:50%;border:7px solid var(--lc);display:grid;place-items:center;font:800 22px var(--f-h);background:var(--signink);color:var(--sign)}
+.sign .snum b{font-weight:800;margin:0 .12em}
+.sign .snum{display:flex!important;justify-content:center;align-items:center;width:74px;height:74px;border-radius:50%;border:7px solid var(--lc);display:grid;place-items:center;font:800 22px var(--f-h);background:var(--signink);color:var(--sign)}
 .sign .sline{margin:0;font:700 13px var(--f-h);letter-spacing:.12em;text-transform:uppercase;opacity:.75}
 .sign h1{margin:2px 0 0;font-size:clamp(28px,3.6vw,44px);color:var(--signink)}
 @media (max-width:600px){.sign .snum{width:54px;height:54px;border-width:5px;font-size:17px}}

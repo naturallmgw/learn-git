@@ -17,6 +17,7 @@ const idx = ALL.findIndex((m) => m.id === f.module);
 const next = ALL.slice(idx + 1).find((m) => has(m.lesson));
 const nextLine = next ? T.find((t) => t.id === next.line) : null;
 const no = `${line.num}·${f.module.slice(1)}`;
+const shortName = (t) => { const a = t.split(':')[0]; return line.mods.filter((x) => x[1].split(':')[0] === a).length > 1 && t.includes(':') ? t.split(':')[1].trim().replace(/^./, (c) => c.toUpperCase()) : a; };
 ---
 <Base title={`${f.title} · Branch Line`} description={f.lede}>
   <article class={`lesson`} style={`--lc:${line.colour}`}>
@@ -25,7 +26,7 @@ const no = `${line.num}·${f.module.slice(1)}`;
       <div class="sign">
         <div class="band"></div>
         <div class="sb">
-          <div class="snum" aria-hidden="true">{no}</div>
+          <div class="snum" aria-hidden="true">{String(no).split('·')[0]}<b>·</b>{String(no).split('·')[1]}</div>
           <div>
             <p class="sline">Line {line.num} · {line.name} · station {f.module.slice(1)} of {line.mods.length}</p>
             <h1>{f.title}</h1>
@@ -33,9 +34,9 @@ const no = `${line.num}·${f.module.slice(1)}`;
         </div>
         <nav class="strip" aria-label={`Stations on line ${line.num}`}>
           {line.mods.map((m) => m[0] === f.module
-            ? <span class="here" aria-current="page"><i></i><span class="nm">{m[1].split(':')[0]}</span></span>
-            : has(m[5]) ? <a href={`${base}lessons/${m[5]}/`}><i></i><span class="nm">{m[1].split(':')[0]}</span></a>
-            : <a href={`${base}#m-${m[0]}`} title="Lesson coming soon"><i></i><span class="nm">{m[1].split(':')[0]}</span></a>)}
+            ? <span class="here" aria-current="page"><i></i><span class="nm">{shortName(m[1])}</span></span>
+            : has(m[5]) ? <a href={`${base}lessons/${m[5]}/`}><i></i><span class="nm">{shortName(m[1])}</span></a>
+            : <a href={`${base}#m-${m[0]}`} title="Lesson coming soon"><i></i><span class="nm">{shortName(m[1])}</span></a>)}
         </nav>
       </div>
       <p class="lede">{f.lede}</p>
