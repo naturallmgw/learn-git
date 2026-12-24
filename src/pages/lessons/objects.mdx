@@ -1,0 +1,469 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Objects: blobs, trees and commits"
+line: k
+module: k1
+meta: "about 50 minutes · real Git sessions · 1 playground · 3 challenges · 5-question quiz · 3 exercises"
+lede: "Under every Git command sits a small database of objects, each filed under a name made from its own contents. Meet the four kinds of object (blobs, trees, commits and tags), work out an object's id by hand, read any object with git cat-file, and then make a real commit with no git add and no git commit at all."
+---
+import Fig from '../../components/Fig.astro';
+import Lab from '../../components/Lab.astro';
+import Quiz from '../../components/Quiz.astro';
+import Callout from '../../components/Callout.astro';
+
+## The picture
+
+<Fig name="k1-objects" caption="Two commits of Mitu's recipe repository, as Git stores them. A commit points to a tree (the top folder) and to its parent; a tree lists blobs (file contents) and other trees (subfolders). The second commit's tree reuses three entries, because their content didn't change." />
+
+Three ideas carry this lesson:
+
+1. **Git is a content-addressed store.** Every object is saved under an id that is the hash of its contents. Same content, same id, on every computer in the world; different content, different id.
+2. **There are only four kinds of object.** A **blob** is a file's contents. A **tree** is a folder listing: names, modes and the ids of blobs and other trees. A **commit** names one tree, its parent commits, an author, a committer and a message. A **tag** object names an object and adds a tagger and a message.
+3. **Everyday commands are made of small "plumbing" commands.** `git add` is roughly `git hash-object -w` plus `git update-index`; `git commit` is roughly `git write-tree`, `git commit-tree` and `git update-ref`. You can run those yourself, and by the end of this lesson you will.
+
+## A database where the key is the content
+
+Most databases let you choose the key: you store a recipe under the name "dal". Git doesn't. It works out the key from the content itself, using a **hash function**: a calculation that turns any amount of data into a fixed-size number (for Git, usually 40 hexadecimal digits) in a way that's practically impossible to reverse or to fake. Storing things under their hash is called **content-addressed storage**.
+
+That one decision explains a lot about Git:
+
+- **No duplicates.** A file that's the same in a thousand commits, or in two folders, is stored once, because it has one id.
+- **Built-in checking.** When Git reads an object it can hash it again and compare with the id. A flipped bit on disk, or a sneaky edit, shows up immediately.
+- **Nothing changes in place.** An object can't be edited, because new content means a new id, so it's a new object. "Changing" a commit really makes a new one (line 4, station 2 showed this with `--amend`).
+- **The same everywhere.** Two people who commit the same file get the same blob id, and a commit id names exactly the same snapshot and history in every clone, which is why ids are safe to paste into issues and chats.
+
+## Hash a file yourself: git hash-object
+
+Mitu starts a new recipe repository. Its object database, the folder `.git/objects`, starts empty. `git hash-object` works out the id that some content *would* have:
+
+```console run new
+$ git init recipes
+Initialized empty Git repository in /home/mitu/recipes/.git/
+$ cd recipes
+$ find .git/objects -type f
+$ echo "Dal: lentils, turmeric, salt" | git hash-object --stdin
+cff9420c8f82428ddcfeeed58add6c74cd229fb2
+```
+
+`--stdin` means "read the content from the input" (here, from `echo`); you can also give a file name, as in `git hash-object dal.md`. Nothing has been stored yet.
+
+There's no magic in that id. Git hashes a short **header** followed by the content. The header is the object's type, a space, the content's size in bytes, and a zero byte (`\0`). The content here is 29 bytes long, including the newline `echo` adds, so you can work out the id with ordinary tools:
+
+```console run
+$ printf 'Dal: lentils, turmeric, salt\n' | wc -c
+29
+$ printf 'blob 29\0Dal: lentils, turmeric, salt\n' | sha1sum
+cff9420c8f82428ddcfeeed58add6c74cd229fb2  -
+```
+
+The same 40 digits. Anyone, anywhere, who stores exactly this line as a file gets the id `cff9420c8f82428ddcfeeed58add6c74cd229fb2`.
+
+<Fig name="k1-hash" caption="An object's id is the SHA-1 hash of a header and the content. The object is saved, compressed, in a file whose path comes from the id." />
+
+Add `-w` (write) and Git stores the object too:
+
+```console run
+$ echo "Dal: lentils, turmeric, salt" | git hash-object -w --stdin
+cff9420c8f82428ddcfeeed58add6c74cd229fb2
+$ find .git/objects -type f
+.git/objects/cf/f9420c8f82428ddcfeeed58add6c74cd229fb2
+```
+
+The object went into a folder named after the first two digits of its id, `cf`, in a file named after the other 38. Splitting it this way keeps any one folder from holding millions of files. Such a file is a **loose object**. Git compresses it with zlib, so you can't read it with `cat`, but a line of Python can unzip it and show exactly what was hashed:
+
+```console run
+$ python3 -c "import zlib,sys; print(zlib.decompress(open(sys.argv[1],'rb').read()))" .git/objects/cf/f9420c8f82428ddcfeeed58add6c74cd229fb2
+b'blob 29\x00Dal: lentils, turmeric, salt\n'
+```
+
+`b'...'` is how Python shows raw bytes, and `\x00` is the zero byte. Header, zero byte, content: that's a blob, nothing more. Notice what's *not* there: no file name, no date, no permissions. A blob is pure content.
+
+## Reading objects: git cat-file
+
+`git cat-file` is the tool for looking inside any object. Give it an id (or any name for one, like `HEAD` or `main:dal.md`) and an option:
+
+```console run
+$ git cat-file -t cff9
+blob
+$ git cat-file -s cff9
+29
+$ git cat-file -p cff9
+Dal: lentils, turmeric, salt
+$ git cat-file -e cff9 && echo "it exists"
+it exists
+```
+
+| Option | Shows |
+| --- | --- |
+| `-t` | the type: `blob`, `tree`, `commit` or `tag` |
+| `-s` | the size of the content in bytes |
+| `-p` | the content, "pretty-printed" so a person can read it |
+| `-e` | nothing; just exits with 0 if the object exists (handy in scripts) |
+
+Short ids work, as anywhere else in Git: `cff9` is enough here because no other object starts with those four digits (line 5, station 1).
+
+## Blobs, trees and commits in a real commit
+
+Now Mitu makes a real commit with a file in a subfolder, and looks at what appeared in the object database:
+
+```console run
+$ echo "Dal: lentils, turmeric, salt" > dal.md
+$ mkdir desserts
+$ echo "Kheer: rice, milk, sugar" > desserts/kheer.md
+$ printf '# Recipes\n' > README.md
+$ git add .
+$ git commit -m "Add first recipes"
+[main (root-commit) 131df17] Add first recipes
+ 3 files changed, 3 insertions(+)
+ create mode 100644 README.md
+ create mode 100644 dal.md
+ create mode 100644 desserts/kheer.md
+$ find .git/objects -type f | sort
+.git/objects/13/1df17318ae72cb7de086af7384ded5dcc08a22
+.git/objects/3d/048dc4dae55ee60c189f7b4283ad955496a74e
+.git/objects/ae/5e354863163528256fab6c692aaada622e83bd
+.git/objects/cf/f9420c8f82428ddcfeeed58add6c74cd229fb2
+.git/objects/e0/9c778834ea4ee3c9835ed39f9eba7b65f1a48b
+.git/objects/e5/71b1b0cf2ac9f224585a7aebeeebf47679e704
+```
+
+Six objects for one commit with three files: three blobs (one is the `cff9420` blob from before, reused, because `dal.md` has exactly that content), two trees and one commit. Start from the commit and follow the ids down.
+
+### The commit
+
+```console run
+$ git cat-file -p HEAD
+tree 3d048dc4dae55ee60c189f7b4283ad955496a74e
+author Mitu Akter <mitu@example.com> 1767236940 +0600
+committer Mitu Akter <mitu@example.com> 1767236940 +0600
+
+Add first recipes
+```
+
+A commit object is short and readable:
+
+- `tree` is the id of the top-level tree: the snapshot of the whole project.
+- `parent` lines name the commit or commits before it. This is the first commit, so it has none; a normal commit has one; a merge has two or more.
+- `author` is who wrote the change and `committer` who made this commit (they differ after a cherry-pick, a rebase or `git am`). Each ends with a time in seconds since 1 January 1970 UTC (Unix time) and the time zone. `1767236940 +0600` is 09:09 in Dhaka on 1 January 2026.
+- After a blank line comes the message.
+
+The commit doesn't contain any files. It points to a tree, and the tree points to everything else.
+
+### The trees
+
+`HEAD^{tree}` means "the tree of HEAD", and `HEAD:desserts` means "the object at the path `desserts` in HEAD":
+
+```console run
+$ git cat-file -p HEAD^{tree}
+100644 blob ae5e354863163528256fab6c692aaada622e83bd	README.md
+100644 blob cff9420c8f82428ddcfeeed58add6c74cd229fb2	dal.md
+040000 tree e09c778834ea4ee3c9835ed39f9eba7b65f1a48b	desserts
+$ git cat-file -p HEAD:desserts
+100644 blob e571b1b0cf2ac9f224585a7aebeeebf47679e704	kheer.md
+$ git ls-tree -r HEAD
+100644 blob ae5e354863163528256fab6c692aaada622e83bd	README.md
+100644 blob cff9420c8f82428ddcfeeed58add6c74cd229fb2	dal.md
+100644 blob e571b1b0cf2ac9f224585a7aebeeebf47679e704	desserts/kheer.md
+```
+
+Each line of a tree is one entry: a **mode**, a type, an id, a tab and a name. Names live here, in the tree, not in the blob. That's why renaming a file creates a new tree but no new blob.
+
+| Mode | Means |
+| --- | --- |
+| `100644` | a normal file (blob) |
+| `100755` | an executable file (blob) |
+| `120000` | a symbolic link (a blob that holds the link's target) |
+| `040000` | a subfolder (tree) |
+| `160000` | a submodule: a commit in another repository (line 7, station 7) |
+
+Git only stores those few modes, which is why it tracks "executable or not" but not other permissions, and why an empty folder can't be committed: a tree lists files, and an empty one has nothing to list. `git ls-tree -r` walks into every subtree and lists the whole snapshot.
+
+### A second commit shares what didn't change
+
+```console run
+$ echo "Lassi: yoghurt, sugar" > lassi.md
+$ git add lassi.md
+$ git commit -m "Add lassi"
+[main 1692007] Add lassi
+ 1 file changed, 1 insertion(+)
+ create mode 100644 lassi.md
+$ git cat-file -p HEAD
+tree 44537795239e6940c5d850572610a44f0f44ed0a
+parent 131df17318ae72cb7de086af7384ded5dcc08a22
+author Mitu Akter <mitu@example.com> 1767237300 +0600
+committer Mitu Akter <mitu@example.com> 1767237300 +0600
+
+Add lassi
+$ git cat-file -p HEAD^{tree}
+100644 blob ae5e354863163528256fab6c692aaada622e83bd	README.md
+100644 blob cff9420c8f82428ddcfeeed58add6c74cd229fb2	dal.md
+040000 tree e09c778834ea4ee3c9835ed39f9eba7b65f1a48b	desserts
+100644 blob c47e90bf1a45d0d8bb315dd60202af2e4b455f0a	lassi.md
+```
+
+The new commit has a `parent` line naming the first one. Its tree is new (it has a new entry), but three of its four entries have exactly the same ids as before: `README.md`, `dal.md` and the whole `desserts` tree are shared, not copied. That's how Git can store a full snapshot for every commit and still be small. The figure at the top of the page draws these two commits.
+
+<Callout kind="core" title="Why one change changes every id after it">
+A commit's id is the hash of its text, which includes its tree's id and its parent's id. Change one byte of one file in an old commit, and that blob's id changes, so its tree's id changes, so the commit's id changes, so its child's <code>parent</code> line changes, and so on to the newest commit. That's why rewriting history gives every later commit a new id, and why an id is a guarantee of everything before it.
+</Callout>
+
+### The fourth kind: tag objects
+
+A lightweight tag is just a name for a commit. An **annotated** tag (line 3, station 6) is an object of its own:
+
+```console run
+$ git tag -a v1.0 -m "First menu"
+$ git cat-file -t v1.0
+tag
+$ git cat-file -p v1.0
+object 169200712003708f2999b76999b7b4e34f95f48c
+type commit
+tag v1.0
+tagger Mitu Akter <mitu@example.com> 1767237480 +0600
+
+First menu
+$ git count-objects
+10 objects, 40 kilobytes
+```
+
+A tag object holds the id and type of the object it tags (almost always a commit), the tag's name, the tagger with a time, and a message. Signed tags add a signature at the end. `git count-objects` reports how many loose objects there are and how much disk they use; here, 10 objects (4 blobs, 3 trees, 2 commits, 1 tag). Line 6, station 3 shows how Git later packs loose objects into packfiles to save space.
+
+## SHA-1 and SHA-256
+
+The hash function Git has used since 2005 is **SHA-1**. In 2017 researchers showed the first practical SHA-1 *collision*: two different PDF files with the same SHA-1 hash ("SHAttered"). For Git, a collision could in theory let someone swap one object for another with the same id. Two things followed:
+
+- Since Git 2.13, Git uses a hardened version of SHA-1 ("SHA-1DC") that detects the known collision attack and refuses such objects. The ids are the same as plain SHA-1 for normal data, so nothing changed for users.
+- Git gained support for **SHA-256**, a stronger hash with 64-digit ids. Since Git 2.29 you can create a SHA-256 repository:
+
+```console run
+$ git init --object-format=sha256 ~/modern
+Initialized empty Git repository in /home/mitu/modern/.git/
+$ cd ~/modern
+$ echo "Dal: lentils, turmeric, salt" | git hash-object --stdin
+800ffc8434a76dbb17a48bac8dd254d01672f6381ba116dee3a909a8949481ed
+$ git rev-parse --show-object-format
+sha256
+```
+
+The same content, a different and longer id. Everything in this lesson works the same way in a SHA-256 repository; only the hash differs.
+
+So why isn't everyone using SHA-256? A SHA-1 repository and a SHA-256 repository can't share history: every id is different, so they can't push to or fetch from each other, and you can't convert a repository without changing every id. Support across tools and hosting services has been slow to arrive, so check that the services you use support SHA-256 repositories before you start a real project with one. Git's developers plan to make SHA-256 the default for new repositories in Git 3.0, with work under way on letting the two kinds talk to each other. For now, almost every repository you'll meet uses SHA-1.
+
+## Build a commit with plumbing only
+
+Git's commands come in two layers. **Porcelain** commands are the friendly ones you use every day: `add`, `commit`, `log`, `switch`. **Plumbing** commands do one small job each and are meant for scripts: `hash-object`, `cat-file`, `update-index`, `write-tree`, `commit-tree`, `update-ref`. The porcelain is built from the plumbing. To prove it, Mitu makes a repository and a commit without `git add` or `git commit`, and without even creating the file first:
+
+```console run new
+$ git init plumbing
+Initialized empty Git repository in /home/mitu/plumbing/.git/
+$ cd plumbing
+$ blob=$(echo "My notes" | git hash-object -w --stdin)
+$ echo $blob
+325863902c56fe4ef5e1e5ce3df3d11a8ab7a6e6
+$ git update-index --add --cacheinfo 100644,$blob,README.md
+$ git ls-files --stage
+100644 325863902c56fe4ef5e1e5ce3df3d11a8ab7a6e6 0	README.md
+```
+
+Step 1 stored a blob and kept its id in a shell variable, `blob`. Step 2 put an entry in the **index** (the staging area): "a normal file, `100644`, with this blob, called `README.md`". `--add` allows a new name, and `--cacheinfo` says the blob is already in the database. `git ls-files --stage` shows the index: mode, blob id, a stage number (0 means no conflict; line 6, station 2 explains it) and the path.
+
+```console run
+$ tree=$(git write-tree)
+$ echo $tree
+f112f73d5424e54abc70a29a9037bbf469301f7b
+$ git cat-file -p $tree
+100644 blob 325863902c56fe4ef5e1e5ce3df3d11a8ab7a6e6	README.md
+$ commit=$(echo "Start notes, by hand" | git commit-tree $tree)
+$ echo $commit
+7953c9e2d774e09095740fb23f2b2219073c7469
+$ git cat-file -p $commit
+tree f112f73d5424e54abc70a29a9037bbf469301f7b
+author Mitu Akter <mitu@example.com> 1767236820 +0600
+committer Mitu Akter <mitu@example.com> 1767236820 +0600
+
+Start notes, by hand
+$ git update-ref refs/heads/main $commit
+$ git log --oneline
+7953c9e Start notes, by hand
+$ git status
+On branch main
+Changes not staged for commit:
+  (use "git add/rm <file>..." to update what will be committed)
+  (use "git restore <file>..." to discard changes in working directory)
+	deleted:    README.md
+
+no changes added to commit (use "git add" and/or "git commit -a")
+```
+
+Step 3, `git write-tree`, turns the index into tree objects and prints the top tree's id. Step 4, `git commit-tree`, makes a commit object for that tree, with the message from its input (or from `-m`), and your name and the time from your settings. No parent was given, so this is a root commit. It prints the new commit's id and does nothing else: no branch points at the commit yet. Step 5, `git update-ref`, moves the branch `main` to the new commit (a branch is a file under `.git/refs/heads/`, and line 6, station 2 is all about refs). Now `git log` shows a perfectly normal commit.
+
+`git status` says `README.md` is deleted. That's right: the commit and the index both have `README.md`, but the working tree doesn't, because Mitu never made the file. Plumbing does exactly what you ask and nothing more. Ask Git to write the file out from the index:
+
+```console run
+$ git restore README.md
+$ cat README.md
+My notes
+$ git status
+On branch main
+nothing to commit, working tree clean
+```
+
+### A second commit, with a parent
+
+The next commit works the same way, plus a parent. This time the file is edited normally, and `git hash-object -w FILE` stores its new contents:
+
+```console run
+$ echo "- buy rice" >> README.md
+$ blob=$(git hash-object -w README.md)
+$ git update-index --cacheinfo 100644,$blob,README.md
+$ tree=$(git write-tree)
+$ commit=$(git commit-tree $tree -p main -m "Add a to-do, by hand")
+$ git update-ref refs/heads/main $commit
+$ git log --oneline
+29518ad Add a to-do, by hand
+7953c9e Start notes, by hand
+$ git status
+On branch main
+nothing to commit, working tree clean
+```
+
+`-p main` names the parent (repeat `-p` for a merge commit with several parents). Everything matches, so `git status` is clean. That's exactly what `git commit` does for you, along with running hooks, opening your editor, and printing a summary.
+
+| Porcelain | Is roughly this plumbing |
+| --- | --- |
+| `git add FILE` | `git hash-object -w FILE`, then `git update-index --add --cacheinfo MODE,ID,FILE` (or just `git update-index --add FILE`) |
+| `git commit -m MSG` | `git write-tree`, then `git commit-tree TREE -p HEAD -m MSG`, then `git update-ref refs/heads/BRANCH ID` |
+| `git show HEAD:FILE` | `git cat-file -p HEAD:FILE` |
+| `git ls-files` | reads the index; `--stage` shows ids and modes |
+
+<Callout kind="warn" title="Use plumbing on purpose">
+Plumbing commands skip the safety checks of the porcelain. <code>git update-ref</code> moves a branch anywhere you say, even to a commit with an unrelated history. They're great for learning and for scripts, but for everyday work use <code>add</code>, <code>commit</code> and <code>switch</code>. Never edit or delete files under <code>.git/objects</code> by hand.
+</Callout>
+
+## Try it
+
+The playground models commits, so `git cat-file -p` works on commits (try `HEAD`, `main~1`, a branch name or an id) and shows their `tree` and `parent` lines. Its ids are short fake hashes rather than real SHA-1, and it can't show trees, blobs or tag objects with `cat-file`; use `git show REV:FILE` and `git ls-files` for files. Try `git rev-parse HEAD`, `git cat-file -t HEAD`, `git cat-file -p HEAD` (a merge, with two parents), and follow the parent ids back.
+
+<Lab title="The recipe repository, with a merge"
+  setup={['git init', 'echo "# Recipes" > README.md', 'echo "Dal: lentils, turmeric, salt" > dal.md', 'git add .', 'git commit -m "Add first recipes"', 'mkdir desserts', 'echo "Kheer: rice, milk, sugar" > desserts/kheer.md', 'git add .', 'git commit -m "Add kheer"', 'git switch -c drinks', 'echo "Lassi: yoghurt, sugar" > lassi.md', 'git add .', 'git commit -m "Add lassi"', 'git switch main', 'echo "Serves 4" >> dal.md', 'git commit -am "Say how many dal serves"', 'git merge --no-ff drinks', 'git tag -a v1.0 -m "First menu"']}
+  intro="Try: git cat-file -p HEAD, then git cat-file -p with one of its parent ids. Also: git rev-parse HEAD, git ls-files, git show HEAD:dal.md" />
+
+## Challenges
+
+<Lab id="k1-1" title="Follow the parents to the root"
+  ask="Starting from <code>git cat-file -p main</code>, follow the <code>parent</code> lines from commit to commit until you reach a commit with no parent (the root). Put a lightweight tag <b>root</b> on it."
+  setup={['git init', 'echo "# Recipes" > README.md', 'echo "Dal: lentils, turmeric, salt" > dal.md', 'git add .', 'git commit -m "Add first recipes"', 'echo "Serves 4" >> dal.md', 'git commit -am "Say how many dal serves"', 'echo "Lassi: yoghurt, sugar" > lassi.md', 'git add .', 'git commit -m "Add lassi"', 'echo "Kheer: rice, milk, sugar" > kheer.md', 'git add .', 'git commit -m "Add kheer"', 'echo "Mango lassi: add mango" >> lassi.md', 'git commit -am "Add mango lassi"']}
+  goal={[
+    ['The tag root exists', 'g.tag("root") !== null'],
+    ['It is on the commit with no parent', 'g.tag("root") === g.id("main~4") && g.parents("root") === 0'],
+  ]}
+  hint="git cat-file -p main shows a parent id. Run git cat-file -p on that id, and again, until no parent line appears. Then git tag root ID (or count the steps: main~4)."
+  solution={['git cat-file -p main', 'git cat-file -p main~1', 'git cat-file -p main~2', 'git cat-file -p main~3', 'git cat-file -p main~4', 'git tag root main~4']} />
+
+<Lab id="k1-2" title="Rebuild a deleted branch from a merge's parents"
+  ask="The <b>drinks</b> branch was merged into main and then deleted. The merge commit still remembers it: read the merge with <code>git cat-file -p</code> and recreate <b>drinks</b> at the merge's second parent."
+  setup={['git init', 'echo "# Recipes" > README.md', 'echo "Dal: lentils, turmeric, salt" > dal.md', 'git add .', 'git commit -m "Add first recipes"', 'git switch -c drinks', 'echo "Lassi: yoghurt, sugar" > lassi.md', 'git add .', 'git commit -m "Add lassi"', 'echo "Tea: milk, sugar" > tea.md', 'git add .', 'git commit -m "Add tea"', 'git switch main', 'echo "Serves 4" >> dal.md', 'git commit -am "Say how many dal serves"', 'git merge --no-ff drinks', 'git branch -d drinks', 'echo "Kheer: rice, milk, sugar" > kheer.md', 'git add .', 'git commit -m "Add kheer"']}
+  goal={[
+    ['A branch drinks exists', 'g.has("drinks")'],
+    ['It points at the merge\'s second parent', 'g.same("drinks", "main~1^2")'],
+    ['Its tip is Add tea', 'g.msg("drinks") === "Add tea"'],
+  ]}
+  hint="git log --oneline shows the merge one commit below main. git cat-file -p main~1 lists two parent lines; the second is the old tip of drinks. git branch drinks with that id, or with main~1^2."
+  solution={['git cat-file -p main~1', 'git branch drinks main~1^2']} />
+
+<Lab id="k1-3" title="A new commit with the same tree"
+  ask="Make a new commit on <b>main</b> with the message <b>Mark the menu ready</b> that changes no files at all, so its tree is exactly its parent's tree. (In real Git, <code>git cat-file -p</code> would show the same <code>tree</code> line in both commits.)"
+  setup={['git init', 'echo "# Recipes" > README.md', 'echo "Dal: lentils, turmeric, salt" > dal.md', 'git add .', 'git commit -m "Add first recipes"', 'echo "Serves 4" >> dal.md', 'git commit -am "Say how many dal serves"']}
+  goal={[
+    ['main has a new commit', 'g.count("main") === 3'],
+    ['Its message is Mark the menu ready', 'g.msg("main") === "Mark the menu ready"'],
+    ['Every file is the same as in the parent', 'g.file("dal.md", "main") === g.file("dal.md", "main~1") && g.file("README.md", "main") === g.file("README.md", "main~1")'],
+  ]}
+  hint="git commit refuses when nothing changed, unless you say it's on purpose: git commit --allow-empty -m 'Mark the menu ready'"
+  solution={['git commit --allow-empty -m "Mark the menu ready"', 'git cat-file -p HEAD']} />
+
+## When things go wrong
+
+- **`fatal: Not a valid object name ...`.** No object has that id (a typo, or a short id copied from another repository), or a name like `HEAD:path` points at a path that isn't in that commit. Check with `git cat-file -e ID`.
+- **`short object ID ... is ambiguous`.** Two objects start with the digits you typed. Use more digits.
+- **`git commit-tree` made a commit, but `git log` doesn't show it.** No ref points at it yet. Use `git update-ref refs/heads/BRANCH ID` (or `git branch NAME ID`). An unreferenced commit is cleaned up eventually by garbage collection (line 6, station 3).
+- **`git status` shows a file as deleted after a plumbing commit.** The index and commit have it, the working tree doesn't. `git restore FILE` writes it out.
+- **`error: object file ... is empty` or `fatal: loose object ... is corrupt`.** A disk or sync problem damaged an object file. Run `git fsck` to list damaged objects, then get good copies by fetching from another clone or from GitHub. Don't keep repositories inside folders synced by cloud storage tools, which can half-copy `.git`.
+
+## Quiz
+
+<Quiz q={[
+  {q: 'Two different repositories each commit a file containing exactly the text "hello" and a newline. What is true of the two blobs?', o: ['They have different ids, because the repositories differ', 'They have the same id, because the id depends only on the content', 'They have the same id only if the file names match', 'They have the same id only if they were committed at the same time'], a: 1, w: 'A blob\'s id is the hash of "blob", its size, a zero byte and its content. Names and dates are not part of a blob.'},
+  {q: 'Where does Git store a file\'s name?', o: ['In the blob, before the content', 'In the commit object', 'In the tree object that lists the file', 'In the .git/index file only'], a: 2, w: 'A tree entry holds a mode, a type, an id and a name. That is why a rename makes a new tree but reuses the blob.'},
+  {q: 'Which command prints the type of an object?', o: ['git cat-file -p', 'git hash-object -t', 'git ls-tree', 'git cat-file -t'], a: 3, w: 'cat-file -t prints blob, tree, commit or tag. -p prints the content and -s the size.'},
+  {q: 'What does git commit-tree do?', o: ['Makes a commit object from a tree id (and parents and a message) and prints its id, without moving any branch', 'Commits the working tree and moves the current branch', 'Writes the index as a tree', 'Moves a branch to a commit'], a: 0, w: 'commit-tree only creates the object. write-tree makes the tree from the index, and update-ref moves the branch.'},
+  {q: 'Why can\'t a SHA-256 repository simply push to a SHA-1 repository?', o: ['SHA-256 is too slow for networks', 'GitHub blocks it on purpose', 'Every object has a different id under each hash, so the two histories cannot be matched up', 'SHA-256 repositories cannot have branches'], a: 2, w: 'Ids are hashes of content, so the same commit has a different id in each format. Converting means changing every id, and interoperability is still being worked on.'},
+]} />
+
+## Exercises
+
+<details>
+<summary>1. Predict an id, then check it</summary>
+
+Without using `git hash-object`, work out the id Git would give to a file containing just `hi` and a newline. Then check.
+
+Answer: the content is 3 bytes (`h`, `i`, newline), so Git hashes `blob 3`, a zero byte, then `hi` and a newline:
+
+```console
+$ printf 'blob 3\0hi\n' | sha1sum
+45b983be36b73c0788dc9cbcb76cbb80fc7bb057  -
+$ echo hi | git hash-object --stdin
+45b983be36b73c0788dc9cbcb76cbb80fc7bb057
+```
+
+Every Git repository in the world uses this id for that content (with SHA-1).
+</details>
+
+<details>
+<summary>2. Count the objects</summary>
+
+A new repository gets one commit with these files: `README.md`, `src/app.py` and `src/util.py`, where `app.py` and `util.py` happen to have identical contents. How many objects are created? Then you change only `README.md` and commit again. How many new objects?
+
+Answer: first commit: 2 blobs (README, and one shared by the two identical Python files), 2 trees (the top folder and `src`), 1 commit: 5 objects. Second commit: 1 new blob (the new README), 1 new top tree (it has a new README id; the `src` tree is reused unchanged) and 1 commit: 3 new objects.
+</details>
+
+<details>
+<summary>3. Make a merge commit with plumbing</summary>
+
+You have branches `main` and `idea`, and you've already resolved the merge in the index the way you want it. Which plumbing commands make a merge commit with both as parents, and put `main` on it?
+
+Answer:
+
+```console
+$ tree=$(git write-tree)
+$ commit=$(git commit-tree $tree -p main -p idea -m "Merge idea by hand")
+$ git update-ref refs/heads/main $commit
+```
+
+The first `-p` becomes the first parent, which is what `~` and `--first-parent` follow (line 5, station 1). `git cat-file -p $commit` shows two `parent` lines.
+</details>
+
+## Build: a commit made without git add or git commit
+
+On your own computer:
+
+1. Make a new repository with `git init by-hand` and go into it. Check that `find .git/objects -type f` prints nothing.
+2. Work out the id of a line of text with `printf 'blob N\0...' | sha1sum` (count the bytes with `wc -c` first), then confirm it with `git hash-object --stdin`. (On macOS, use `shasum` instead of `sha1sum`.)
+3. Store two blobs with `git hash-object -w`, one for `README.md` and one for `notes/todo.md`. Find them in `.git/objects` and read them back with `git cat-file -p`.
+4. Add both to the index with `git update-index --add --cacheinfo 100644,ID,PATH` and check with `git ls-files --stage`.
+5. `git write-tree`, then `git cat-file -p` the tree, and the `notes` tree inside it.
+6. Make a commit with `git commit-tree TREE -m "First commit, by hand"`, and point `main` at it with `git update-ref refs/heads/main ID`.
+7. Run `git log --stat` and `git status`, then `git restore .` to write the files out. Make a second commit by hand with `-p main`, and check `git log --oneline` shows both.
+
+| Command | What it does |
+| --- | --- |
+| `git hash-object [-w] FILE`, `--stdin` | Print an object's id (`-w` also stores it) |
+| `git cat-file -t`, `-s`, `-p`, `-e ID` | Type, size, content, or existence of an object |
+| `git ls-tree [-r] TREE-ISH` | List a tree's entries (`-r` for all subtrees) |
+| `git update-index --add --cacheinfo MODE,ID,PATH` | Put an entry in the index |
+| `git ls-files --stage` | Show the index with modes, ids and stage numbers |
+| `git write-tree` | Turn the index into trees; print the top tree's id |
+| `git commit-tree TREE [-p PARENT...] -m MSG` | Make a commit object; print its id |
+| `git update-ref refs/heads/NAME ID` | Point a branch at a commit |
+| `git count-objects` | Count loose objects and their size |
+| `git init --object-format=sha256` | Make a repository that uses SHA-256 ids |

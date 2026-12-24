@@ -1,0 +1,456 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Code review on GitHub"
+line: w
+module: w3
+meta: "about 50 minutes · real Git sessions · 1 playground · 3 challenges · 5-question quiz · 3 exercises"
+lede: "Code review is a teammate reading your change before it joins main, and you reading theirs. Learn to review a pull request on GitHub with comments and one-click suggestions, to approve or request changes, to give and take review kindly, to route reviews automatically with CODEOWNERS, and to check a pull request out on your own computer."
+---
+import Fig from '../../components/Fig.astro';
+import Lab from '../../components/Lab.astro';
+import Quiz from '../../components/Quiz.astro';
+import Callout from '../../components/Callout.astro';
+
+## The picture
+
+<Fig name="w3-review-loop" caption="The review loop. The author opens a pull request and requests a reviewer. The reviewer reads the changes and comments, suggests or requests changes. The author answers with new commits and re-requests review. When the reviewer approves, the pull request can be merged." />
+
+Three ideas carry this lesson:
+
+1. **Review is a conversation about the code, not a test of the author.** Its jobs are to catch mistakes, keep the code understandable, and spread knowledge, so that more than one person knows how each part works.
+2. **A review is a set of comments plus a verdict.** On GitHub you collect comments on lines of the diff, then submit them together as **Comment**, **Approve** or **Request changes**.
+3. **The author answers with commits.** Feedback is fixed on the same branch and pushed (or applied with GitHub's **Commit suggestion** button), and the reviewer is asked to look again.
+
+## Why review code
+
+A second pair of eyes catches the bug you've stared past for an hour. But review does more than find bugs:
+
+| Review helps with | For example |
+| --- | --- |
+| Correctness | "This waits 10 seconds, not 10 minutes." |
+| Clarity | "I had to read this three times. Could the function have a clearer name?" |
+| Design | "We already have a helper for this in `utils.js`." |
+| Tests | "What happens with an empty list? A test would show it." |
+| Security | "This puts the user's text into the page without escaping it." |
+| Sharing knowledge | The reviewer now knows the timer code too, and can fix it when the author is away. |
+
+What review is **not** good at: catching things a computer can check. Formatting, lint warnings and failing tests should be caught by automatic checks (line 8) before a human looks, so reviewers can spend their attention on what only people can judge.
+
+## Reviewing a pull request on GitHub
+
+Sam has opened pull request **#7, "Add cooking timer"**, and requested Mitu as a reviewer. Mitu gets a notification and opens it.
+
+### Read the description, then the commits
+
+Start on the **Conversation** tab: what is the change for, and how should it be tested? Then the **Commits** tab shows the steps. A review is much easier when you know what the author meant to do.
+
+### The Files changed tab
+
+**Files changed** shows the whole pull request as one diff: every file, with removed lines in red and added lines in green.
+
+- A file list or tree lets you jump between files. Big pull requests are easier file by file.
+- Each file has a **Viewed** tick box. Tick it when you've read a file and it folds away; if the author changes it later, GitHub un-ticks it so you know to look again.
+- A settings menu switches between a **unified** diff (one column) and a **split** diff (old and new side by side), and can hide whitespace changes.
+
+### Comment on lines
+
+Hover over a line and a small **+** button appears next to it. Click it to write a comment on that line. To comment on several lines at once, drag the **+** down over them (or click the first line's number and Shift-click the last). Comments use Markdown.
+
+Under the comment box you get two buttons:
+
+- **Add single comment** posts it straight away, on its own.
+- **Start a review** keeps it as a *pending* comment, visible only to you, so you can collect all your comments and send them as one review. Use this one almost always: the author gets one notification instead of twelve, and sees the whole picture at once.
+
+You can also comment on a whole file (a comment button in the file's header) or on the pull request as a whole (the box at the bottom of the Conversation tab).
+
+### Suggestions
+
+When you know exactly what a line should say, don't describe it: **suggest** it. In the comment box, the toolbar has an **Insert a suggestion** button (it looks like a file with plus and minus signs), or you can type the block yourself. Whatever you write inside a `suggestion` block replaces the line or lines you're commenting on:
+
+````markdown
+This waits `minutes * 1000` milliseconds, which is seconds, not minutes.
+
+```suggestion
+  setTimeout(beep, minutes * 60 * 1000);
+```
+````
+
+The author sees your comment with the old line and your new version as a diff, and two buttons: **Commit suggestion**, which makes a commit on their branch right away, and **Add suggestion to batch**, which collects several suggestions into one commit (then **Commit suggestions**). The default message for a batch is "Apply suggestions from code review", and the reviewer is added as a co-author. An empty `suggestion` block suggests deleting the lines.
+
+Suggestions are perfect for typos, names and small fixes. For anything bigger, describe the problem and let the author decide how to fix it.
+
+### Submit the review: Comment, Approve or Request changes
+
+When you've been through everything, press the **Review changes** button (on the Files changed tab; newer versions of the page call it **Submit review**). Write a short summary, choose one of three verdicts, and submit:
+
+| Verdict | Means | Effect |
+| --- | --- | --- |
+| **Comment** | "Here are some thoughts" with no decision, such as questions | Nothing is blocked or approved |
+| **Approve** | "This is good to merge" (perhaps after small fixes you trust the author with) | Counts as an approval; required approvals may now be met |
+| **Request changes** | "This must change before it's merged" | Shown on the pull request; with a review rule (station 7·4) it blocks merging until you approve, or until your review is dismissed |
+
+All your pending comments are published together with the verdict. You can't approve or request changes on your own pull request: only **Comment**.
+
+<Callout kind="gh" title="Whose approval counts">
+Anyone who can see a pull request can review it, but only reviews from people with <b>write</b> access to the repository count towards required approvals. People with the right permissions can also <b>dismiss</b> a review (for example a stale request for changes from someone on holiday), with a message saying why.
+</Callout>
+
+## Reviewing well
+
+A good review is useful, specific and kind. Some habits that help:
+
+- **Review soon.** A pull request waiting two days goes stale and blocks its author. Many teams aim to respond within a working day.
+- **Understand the goal first.** Read the description and issue before the code.
+- **Say why.** "Please rename this" helps less than "`data` doesn't say what's inside. `recipes` would make the loop below easier to read."
+- **Ask, don't accuse.** "What happens if the list is empty?" invites an answer; "This is broken" invites a defence.
+- **Mark how much it matters.** Prefixes like `nit:` (tiny, optional), `suggestion:`, `question:` and `blocking:` tell the author what must change and what's just taste.
+- **Comment on the code, not the person.** "This function" rather than "you".
+- **Praise what's good.** "Nice test, this covers the edge case I'd have missed" costs nothing and teaches as much as criticism.
+- **Don't hold up a good change for small things.** If only nits are left, approve and say "a couple of optional nits".
+- **Keep pull requests small**, as an author, so they can be reviewed well. A 50-line change gets a careful review; a 2,000-line change gets "looks good to me".
+
+| Less helpful comment | More helpful comment |
+| --- | --- |
+| `wrong` | `blocking: minutes * 1000 is seconds. Should this be minutes * 60 * 1000?` (with a suggestion) |
+| `why did you do it like this??` | `question: is there a reason not to use the formatTime helper here?` |
+| `ugly` | `nit: this line is 140 characters; splitting it after the comma would match the rest of the file.` |
+| `LGTM` on a 900-line change | `I've read timer.js closely and skimmed the CSS. Could someone who knows the CSS look too?` |
+
+## Receiving review well
+
+Being reviewed is a skill too:
+
+- **It's about the code.** A comment on your code isn't a comment on you, and every experienced developer gets plenty.
+- **Answer every comment**, even with "Done" or "Good point, fixed in the next commit". Silence leaves the reviewer guessing.
+- **Fix it on the same branch and push.** The pull request updates itself (station 7·2).
+- **Disagree politely, with reasons.** "I kept the loop because the list is never longer than ten; happy to change it if you feel strongly." Sometimes a quick call settles in two minutes what comments couldn't in a day.
+- **Resolve conversations** with the **Resolve conversation** button once a thread is dealt with, so everyone can see what's left. (Teams differ on who resolves: some let the reviewer do it, to confirm they're happy.)
+- **Re-request review** when you're done (below), rather than waiting for the reviewer to notice.
+
+### Answering review from your computer
+
+Back to Mitu's own pull request, #8, which adds a search box. Here's the branch being pushed:
+
+```console run setup=w3-recipes
+$ git clone https://github.com/mitu/recipes.git
+Cloning into 'recipes'...
+done.
+$ cd recipes
+$ git switch -c add-search
+Switched to a new branch 'add-search'
+$ echo "<input>" > search.html
+$ git add search.html
+$ git commit -m "Add search box"
+[add-search 7ae1e42] Add search box
+ 1 file changed, 1 insertion(+)
+ create mode 100644 search.html
+$ git push -u origin add-search
+To https://github.com/mitu/recipes.git
+ * [new branch]      add-search -> add-search
+branch 'add-search' set up to track 'origin/add-search'.
+```
+
+Sam's review suggests giving the box a type and a label for screen readers, as a suggestion, and also asks for a line in the README. Mitu presses **Commit suggestion** on GitHub. That made a commit on the branch **on GitHub**, so the first thing to do on the computer is to get it:
+
+```console run before=w3-suggestion
+$ git fetch
+From https://github.com/mitu/recipes
+   7ae1e42..482ca3f  add-search -> origin/add-search
+$ git status
+On branch add-search
+Your branch is behind 'origin/add-search' by 1 commit, and can be fast-forwarded.
+  (use "git pull" to update your local branch)
+
+nothing to commit, working tree clean
+$ git pull
+Updating 7ae1e42..482ca3f
+Fast-forward
+ search.html | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+$ git log -1
+commit 482ca3f41d0f0194658dd8f84033bdd42964e43a (HEAD -> add-search, origin/add-search)
+Author: Mitu Akter <mitu@example.com>
+Date:   Thu Jan 1 09:20:00 2026 +0600
+
+    Apply suggestions from code review
+
+    Co-authored-by: Sam <sam@example.com>
+```
+
+The suggestion commit has Mitu as author and Sam as co-author, through the `Co-authored-by:` line at the end of its message. GitHub shows both people's pictures on such a commit. Now the README comment, as an ordinary commit:
+
+```console run
+$ echo "Type in the search box to filter recipes." >> README.md
+$ git commit -am "Explain the search box in the README"
+[add-search 4ce9ac2] Explain the search box in the README
+ 1 file changed, 1 insertion(+)
+$ git push
+To https://github.com/mitu/recipes.git
+   482ca3f..4ce9ac2  add-search -> add-search
+```
+
+<Callout kind="warn" title="Pull before you carry on">
+After committing a suggestion on GitHub, your local branch is behind. If you commit locally without pulling first, your next push is rejected (station 3·4). Then <code>git pull --rebase</code> puts your new commits on top of the suggestion commit, and the push goes through.
+</Callout>
+
+### Re-requesting review
+
+When you've dealt with everything, ask the reviewer to look again. In the pull request's sidebar, next to the reviewer's name under **Reviewers**, there's a **Re-request review** button (a circular-arrows icon). GitHub notifies them, and the pull request shows as waiting for their review again.
+
+## Review requests: who should review?
+
+In the pull request's sidebar, the gear next to **Reviewers** lets you request people, or a whole team in an organization. GitHub suggests reviewers who've recently changed the same files. Requested reviewers get a notification, and the pull request appears in their list of review requests. Your own list is at the top of github.com under **Pull requests**, filtered to "Review requests", or from a terminal with `gh pr status`.
+
+Organizations can also have a team's review request handed to one or two members automatically, in the team's settings (**code review** settings, with round-robin or load-balanced assignment). On some GitHub plans you can also request an automated review from Copilot (station 8·7), which leaves comments like a person would. It's a helpful first pass, but not a replacement for a teammate who knows the project.
+
+## CODEOWNERS: automatic review requests
+
+In a bigger project you don't want to remember who knows which part. A **CODEOWNERS** file says who owns which files. When a pull request (not a draft) changes a file, GitHub automatically requests a review from that file's owners.
+
+Put the file in `.github/CODEOWNERS`, in the top folder as `CODEOWNERS`, or in `docs/CODEOWNERS`. GitHub uses the first one it finds in that order, on the pull request's base branch. Each line is a file pattern followed by one or more owners:
+
+```gitignore
+# Lines starting with # are comments.
+
+# The default owner of everything, unless a later line matches.
+*                    @mitu
+
+# Sam owns all JavaScript files, anywhere in the repository.
+*.js                 @sam
+
+# Rafi and Nadia own everything in the styles folder at the top.
+/styles/             @rafi @nadia
+
+# A team in an organization, and an email address of a GitHub user, work too.
+/docs/               @recipe-club/writers
+/recipes/            nadia@example.com
+
+# No owner: changes here need no code owner's review.
+/generated/
+```
+
+<Fig name="w3-codeowners" caption="Which line owns which file, for a shorter version of the file above. Every file matches <code>*</code>, so later lines decide. A line with no owners, like <code>/generated/</code>, means no code owner review is needed there." />
+
+The rules:
+
+- Patterns work mostly like `.gitignore` patterns (station 1·7): `*.js` matches anywhere, `/styles/` only the top folder, `docs/` any folder called `docs`. A few `.gitignore` features don't work, such as `!` to un-ignore.
+- **The last matching line wins.** So put the broad default (`*`) first and the specific rules after it. A file `timer.js` matches both `*` and `*.js`; the later line, `@sam`, owns it.
+- Owners must have write access to the repository (teams need it too, and must be visible).
+- On its own, CODEOWNERS only *requests* reviews. Combined with a branch rule that requires a review from code owners (station 7·4), an owner's approval becomes required before merging.
+
+<Callout kind="gh" title="Check your CODEOWNERS file">
+Open the file on GitHub: if a line has a problem, such as an owner who doesn't exist or lacks write access, GitHub highlights it and explains the error. On any file's page, a shield icon near the top shows who owns that file.
+</Callout>
+
+## Reviewing on your own computer
+
+Reading a diff isn't always enough. You may want to run the code, try the feature, or run the tests. Since Sam's branch is in the same repository, it's already a remote branch for Mitu:
+
+```console run
+$ git switch main
+Switched to branch 'main'
+Your branch is up to date with 'origin/main'.
+$ git branch -r
+  origin/HEAD -> origin/main
+  origin/add-search
+  origin/add-timer
+  origin/main
+$ git switch add-timer
+Switched to a new branch 'add-timer'
+branch 'add-timer' set up to track 'origin/add-timer'.
+$ git log --oneline main..add-timer
+bb923ff (HEAD -> add-timer, origin/add-timer) Add a button that starts the timer
+c9736d5 Add cooking timer
+$ git diff main...add-timer --stat
+ index.html | 1 +
+ timer.js   | 4 ++++
+ 2 files changed, 5 insertions(+)
+```
+
+`git switch add-timer` saw that there's no local branch of that name but there is an `origin/add-timer`, so it made a local branch that tracks it (station 3·3). `main..add-timer` lists the commits the pull request adds, and `main...add-timer` (three dots) shows the changes the pull request makes since it left `main`: exactly what **Files changed** shows. Now Mitu can open the page, press the button, and wait ten minutes for the beep that comes after ten seconds.
+
+If the branch is in someone's fork, it isn't in `origin`. Two ways get it anyway:
+
+```console run
+$ git fetch origin pull/7/head:pr-7
+From https://github.com/mitu/recipes
+ * [new ref]         refs/pull/7/head -> pr-7
+$ git log --oneline -2 pr-7
+bb923ff (HEAD -> add-timer, origin/add-timer, pr-7) Add a button that starts the timer
+c9736d5 Add cooking timer
+```
+
+Every pull request has a read-only reference on GitHub, `pull/NUMBER/head`, in the base repository, even when the branch lives in a fork. That command fetches it into a new local branch `pr-7`. The GitHub CLI does it in one step, and also sets up the branch so you can push to it if the author allowed maintainers to edit:
+
+```console
+$ gh pr checkout 7
+$ gh pr diff 7
+```
+
+<Callout kind="tip" title="Don't push to someone else's branch unasked">
+Checking out a teammate's branch to read and run it is always fine. Pushing commits to it changes their work under them, so agree first. If you do push, tell them, so they <code>git pull</code> before carrying on.
+</Callout>
+
+### Reviewing from the terminal
+
+`gh` can submit reviews too, which is handy for a quick approval after testing locally:
+
+```console
+$ gh pr review 7 --comment --body "Tried it locally: the button works."
+$ gh pr review 7 --request-changes --body "The timer waits seconds, not minutes. See timer.js line 3."
+$ gh pr review 7 --approve
+$ gh pr edit 8 --add-reviewer sam
+```
+
+For line-by-line comments and suggestions, the website is still the better tool.
+
+## Try it
+
+A pretend GitHub repository, `you/recipes`, is ready, and Sam has pushed a branch `add-timer` with a mistake in it (minutes are counted wrongly). Clone it, check out Sam's branch, read it, and fix it. Use `github commit add-timer "Message" file=text` to play Sam answering your review with a new commit, then pull it.
+
+<Lab title="A teammate's branch to review"
+  setup={['github create recipes --readme', 'github branch add-timer', 'github commit add-timer "Add cooking timer" timer.txt="wait minutes * 1000 ms"']}
+  intro="Start with: git clone https://github.com/you/recipes.git, cd recipes, git branch -r, git switch add-timer, git log --oneline main..add-timer, git diff main...add-timer, cat timer.txt." />
+
+## Challenges
+
+<Lab id="w3-1" title="Check out a teammate's branch"
+  ask="Sam has pushed a branch <b>add-timer</b> to GitHub after you cloned. Get it onto your computer as a local branch <b>add-timer</b> that tracks <code>origin/add-timer</code>, and switch to it so you can try it."
+  setup={['github create recipes --readme', 'git clone https://github.com/you/recipes.git', 'cd recipes', 'github branch add-timer', 'github commit add-timer "Add cooking timer" timer.txt="wait minutes * 1000 ms"']}
+  goal={[
+    ['You are on add-timer', 'g.head() === "add-timer"'],
+    ['It tracks origin/add-timer', 'g.upstream("add-timer") === "origin/add-timer"'],
+    ['It has Sam\'s commit', 'g.msg("add-timer") === "Add cooking timer"'],
+  ]}
+  hint="Your clone doesn't know about the branch yet: git fetch first. Then git switch add-timer makes a tracking branch from origin/add-timer."
+  solution={['git fetch', 'git switch add-timer']} />
+
+<Lab id="w3-2" title="Fix review feedback and push"
+  ask="You're on your branch <b>add-timer</b>, whose pull request is under review. Sam's review says: <i>timer.txt must say <b>wait minutes * 60 * 1000 ms</b></i>. Make <code>timer.txt</code> say exactly that, commit it on the branch, and push, so the pull request shows the fix."
+  setup={['github create recipes --readme', 'git clone https://github.com/you/recipes.git', 'cd recipes', 'git switch -c add-timer', 'echo "wait minutes * 1000 ms" > timer.txt', 'git add timer.txt', 'git commit -m "Add cooking timer"', 'git push -u origin add-timer']}
+  goal={[
+    ['timer.txt is fixed on GitHub\'s add-timer', 'g.ghFile("timer.txt", "add-timer") === "wait minutes * 60 * 1000 ms"'],
+    ['The fix is a new commit, on top of the first', 'g.ghCount("add-timer") === 3'],
+    ['Your branch and GitHub\'s match', 'g.pushed("add-timer")'],
+  ]}
+  hint="echo 'wait minutes * 60 * 1000 ms' > timer.txt, then git commit -am with a message, then git push."
+  solution={['echo "wait minutes * 60 * 1000 ms" > timer.txt', 'git commit -am "Count minutes, not seconds"', 'git push']} />
+
+<Lab id="w3-3" title="A suggestion was committed on GitHub"
+  ask="On GitHub you pressed <b>Commit suggestion</b> on your pull request for <b>add-search</b>, which added a commit <b>Apply suggestions from code review</b> to GitHub's branch. Meanwhile you made a local commit <b>Explain search in README</b>. Get your commit onto GitHub's <b>add-search</b>, on top of the suggestion commit, with no merge commit."
+  setup={['github create recipes --readme', 'git clone https://github.com/you/recipes.git', 'cd recipes', 'git switch -c add-search', 'echo "<input>" > search.html', 'git add search.html', 'git commit -m "Add search box"', 'git push -u origin add-search', 'github commit add-search "Apply suggestions from code review" search.html="<input type=search>"', 'echo "Type to search." >> README.md', 'git commit -am "Explain search in README"']}
+  goal={[
+    ['GitHub\'s add-search ends with your commit', 'g.ghMsgs("add-search")[0] === "Explain search in README"'],
+    ['The suggestion commit comes just before it', 'g.ghMsgs("add-search")[1] === "Apply suggestions from code review"'],
+    ['No merge commit', 'g.ghMerges("add-search") === 0'],
+    ['Your branch matches GitHub\'s', 'g.pushed("add-search")'],
+  ]}
+  hint="A plain push is rejected: GitHub's branch has a commit you don't. git pull --rebase replays your commit on top of it; then git push."
+  solution={['git pull --rebase', 'git push']} />
+
+## When review goes wrong
+
+- **The pull request is too big to review.** Ask for it to be split, or review it in parts and say which parts you've covered. As an author, open small pull requests, and draft ones early.
+- **Comments sit unanswered for days.** Re-request review, or ask in chat. As a team, agree on how fast reviews should happen.
+- **Review turns into an argument.** Move to a call or a chat, then write the decision in the pull request so others can see it.
+- **Your push is rejected after committing suggestions.** GitHub's branch has the suggestion commit. `git pull --rebase`, then push.
+- **Your old comments show as "Outdated".** The lines they were on have changed since. GitHub keeps them in the Conversation tab; check whether the change answered them, and resolve them.
+- **Nobody was asked to review.** Check the Reviewers sidebar, and consider a CODEOWNERS file so the right people are requested automatically.
+- **An approval was given, then big changes were pushed.** The approval may no longer mean much. A branch rule can dismiss stale approvals automatically when new commits are pushed (station 7·4).
+
+## Quiz
+
+<Quiz q={[
+  {q: 'Why use Start a review instead of Add single comment?', o: ['Single comments cannot use Markdown', 'Only reviews can contain suggestions', 'Your comments are collected and sent together with one verdict, as one notification', 'Start a review makes the comments private forever'], a: 2, w: 'Pending comments are only visible to you until you submit the review. Then they are published together with Comment, Approve or Request changes.'},
+  {q: 'What happens when the author presses Commit suggestion?', o: ['A commit with the suggested lines is made on the pull request\'s branch on GitHub', 'The suggestion is copied into the author\'s local files', 'The pull request is merged', 'The reviewer\'s comment is deleted'], a: 0, w: 'It makes a commit on the branch, on GitHub, with the reviewer as co-author. The author then needs git pull before carrying on locally.'},
+  {q: 'A CODEOWNERS file contains "* @mitu" and then "*.js @sam". Who is asked to review a change to src/timer.js?', o: ['Mitu', 'Sam', 'Both, always', 'Nobody'], a: 1, w: 'The last matching pattern wins. Both lines match timer.js, and *.js comes later, so @sam owns it.'},
+  {q: 'Which review comment is most helpful?', o: ['wrong', 'Why would anyone write this?', 'LGTM', 'blocking: minutes * 1000 is seconds; should this be minutes * 60 * 1000?'], a: 3, w: 'It says how much it matters, what the problem is and what the fix might be, and it is about the code, not the person.'},
+  {q: 'The pull request\'s branch is in a contributor\'s fork. How can you check it out locally without adding their fork as a remote?', o: ['git clone the pull request', 'git fetch origin pull/7/head:pr-7, or gh pr checkout 7', 'git switch pull-7', 'You cannot: you must add the fork'], a: 1, w: 'GitHub keeps a read-only ref pull/NUMBER/head in the base repository for every pull request. gh pr checkout uses it too.'},
+]} />
+
+## Exercises
+
+<details>
+<summary>1. Rewrite three review comments</summary>
+
+Make each comment more useful: (a) "this is wrong" on a line `if (age > 18)` that should accept 18-year-olds; (b) "rename" on a variable called `x` holding a list of recipes; (c) "LGTM!!" on a large pull request you only skimmed.
+
+Answer (one good version each):
+
+(a)
+
+````markdown
+blocking: this leaves out people who are exactly 18. Should it be >=?
+
+```suggestion
+if (age >= 18)
+```
+````
+
+(b) `nit: x doesn't say what's inside. Could this be recipes? The loop below would read more naturally.`
+
+(c) Don't approve what you haven't read. Leave a **Comment** review instead: "I've read the API changes and they look good. I haven't looked at the CSS; could someone else check that part?"
+</details>
+
+<details>
+<summary>2. Write a CODEOWNERS file</summary>
+
+The timetable app has these folders: `app/` (Mitu and Sam), `app/payments/` (Nadia only), `docs/` (anyone, no owner needed), and everything else should go to Mitu. Write the file.
+
+Answer:
+
+```gitignore
+*                @mitu
+/app/            @mitu @sam
+/app/payments/   @nadia
+/docs/
+```
+
+Order matters: `/app/payments/` comes after `/app/`, so it wins for files in that folder. `/docs/` with no owner overrides the `*` line, so docs changes need no code owner.
+</details>
+
+<details>
+<summary>3. Review a pull request locally, start to finish</summary>
+
+Rafi opened pull request #15 from a fork. Write the commands to check it out, look at its commits and changes, run the tests (`npm test`), approve it from the terminal, and get back to `main`.
+
+Answer:
+
+```console
+$ gh pr checkout 15
+$ git log --oneline main..
+$ git diff main...
+$ npm test
+$ gh pr review 15 --approve --body "Read it and ran the tests: all pass. Thanks!"
+$ git switch main
+```
+
+Without `gh`: `git fetch origin pull/15/head:pr-15` and `git switch pr-15`. `main..` and `main...` with nothing after the dots mean "up to the current commit".
+</details>
+
+## Build: a pull request reviewed, improved with suggestions, and approved
+
+You need a GitHub repository and a friend (or a second GitHub account) to play the reviewer. You can't approve your own pull request, so the friend matters.
+
+1. **Add your friend as a collaborator:** repository **Settings**, **Collaborators**, **Add people**. They accept the invitation.
+2. **Make a small branch with a deliberate mistake**, say a typo and a wrong number, and push it: `git switch -c add-faq`, commit, `git push -u origin add-faq`.
+3. **Open a pull request** with a good description and request your friend under **Reviewers**.
+4. **Friend reviews:** on **Files changed**, comment on the wrong number with **Start a review**, add a `suggestion` block fixing the typo, then **Review changes**, **Request changes**, with a short summary.
+5. **You answer:** press **Commit suggestion** on the typo. Then on your computer `git pull`, fix the number, commit, `git push`. Reply to each comment and resolve the conversations.
+6. **Re-request review** with the circular-arrows icon next to your friend's name.
+7. **Friend approves:** optionally check the branch out first (`gh pr checkout NUMBER` or `git fetch` and `git switch add-faq`), then **Approve**.
+8. **Add a CODEOWNERS file** in a second small pull request: `.github/CODEOWNERS` with `* @your-friend`. After it's merged, open a third pull request and watch your friend get requested automatically.
+9. **Merge** with your team's button and tidy up (`git switch main`, `git pull`, delete the branch).
+
+| Command | What it does |
+| --- | --- |
+| `git fetch` then `git switch BRANCH` | Check out a teammate's branch from the same repository |
+| `git fetch origin pull/N/head:pr-N` | Fetch pull request N (even from a fork) into branch `pr-N` |
+| `git log --oneline main..BRANCH` | The commits a pull request adds |
+| `git diff main...BRANCH` | The changes it makes (what Files changed shows) |
+| `git pull` | Get suggestion commits made on GitHub before carrying on |
+| `git pull --rebase` then `git push` | Put local commits on top of suggestion commits |
+| `gh pr checkout N` | Check out pull request N in one step |
+| `gh pr diff N` | Show its diff in the terminal |
+| `gh pr review N --approve` / `--request-changes` / `--comment` | Submit a review (`--body` for the summary) |
+| `gh pr edit N --add-reviewer NAME` | Request a reviewer |

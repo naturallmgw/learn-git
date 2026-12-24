@@ -1,0 +1,568 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Cherry-pick: copying commits between branches"
+line: b
+module: b8
+meta: "about 45 minutes · real Git sessions · 1 playground · 4 challenges · 5-question quiz · 3 exercises"
+lede: "Sometimes you want one commit from another branch, not the whole branch. git cherry-pick copies the change a commit made and commits it again where you are. Learn how to pick single commits and ranges, mark copies with -x, get through conflicts, back-port a fix to an older release, and recognise when cherry-picking makes things worse."
+---
+import Fig from '../../components/Fig.astro';
+import Lab from '../../components/Lab.astro';
+import Quiz from '../../components/Quiz.astro';
+import Callout from '../../components/Callout.astro';
+
+## The picture
+
+<Fig name="b8-backport" caption="<code>main</code> has moved on since version 1.0 with three new features and four fixes. The fixes are copied onto <code>release/1.0</code> with <code>git cherry-pick</code>: one commit, then a range of two, then one that conflicts. Each copy (marked ′) is a new commit; the features stay on main." />
+
+Three ideas carry this lesson:
+
+1. **Cherry-pick copies a change, not a commit.** Git works out what the chosen commit changed compared with its parent, applies that change to your current branch, and makes a new commit with the same message and author. Different parent, so a different id.
+2. **It's the right tool for a few commits that must go somewhere the rest can't**: a bug fix for an older release, a commit made on the wrong branch, one useful commit from an abandoned branch.
+3. **Copies are duplicates.** The same change now exists in two commits on two branches. Git can usually cope, but for whole features, merging or rebasing is cleaner, and cherry-picking lots of commits back and forth leads to conflicts later.
+
+## A release that needs a fix
+
+Mitu's timetable app shipped version 1.0. Schools use it, so Mitu keeps a branch, `release/1.0`, for small fixes to that version, while new work goes on `main`. Since 1.0, `main` has gained dark mode, a teacher column, a CSV export and some fixes:
+
+```console run setup=b8-timetable
+$ git log --oneline --graph --all
+* 61d1f38 (HEAD -> main, origin/main) Pad day names so the columns line up
+* 6d78f68 Skip classes on holidays
+* 2365212 Add the 2026 holiday list
+* b946ba1 Add a CSV export
+* 87581d5 Show the teacher's name
+* acda36d Fix crash when a class has no room
+* 9e8ab1b Add dark mode
+| * 69265a3 (origin/release/1.0, release/1.0) Set version to 1.0.0
+|/
+* cda3f58 (tag: v1.0) Add the timetable
+* 7247486 Start timetable
+```
+
+A school reports that the app crashes when a class has no room. Sam already fixed that on `main` (`acda36d`). Merging `main` into `release/1.0` would bring the fix, but also dark mode and every other new feature, which don't belong in a 1.0.x release. Mitu wants **only the fix**.
+
+First, switch to the branch that should receive the copy, and list what `main` has that the release doesn't (line 5, station 1 explains `a..b`):
+
+```console run
+$ git switch release/1.0
+Switched to branch 'release/1.0'
+Your branch is up to date with 'origin/release/1.0'.
+$ git log --oneline release/1.0..main
+61d1f38 (origin/main, main) Pad day names so the columns line up
+6d78f68 Skip classes on holidays
+2365212 Add the 2026 holiday list
+b946ba1 Add a CSV export
+87581d5 Show the teacher's name
+acda36d Fix crash when a class has no room
+9e8ab1b Add dark mode
+```
+
+## git cherry-pick: copy one commit
+
+Name the commit you want, by id or any other name (station 1 of line 5):
+
+```console run
+$ git cherry-pick acda36d
+[release/1.0 bcf294f] Fix crash when a class has no room
+ Author: Sam <sam@example.com>
+ Date: Thu Jan 1 09:18:00 2026 +0600
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+$ git log --oneline -3
+bcf294f (HEAD -> release/1.0) Fix crash when a class has no room
+69265a3 (origin/release/1.0) Set version to 1.0.0
+cda3f58 (tag: v1.0) Add the timetable
+```
+
+`release/1.0` has a new commit, `bcf294f`, with the fix's message. It is **not** `acda36d`: that commit's parent is `Add dark mode`, and this one's parent is `Set version to 1.0.0`. Same change, new commit.
+
+Git keeps two people and two times in every commit, and cherry-pick shows why:
+
+```console run
+$ git log --format=fuller -1
+commit bcf294f13423f5e1b08e28fa1672c0785968d638 (HEAD -> release/1.0)
+Author:     Sam <sam@example.com>
+AuthorDate: Thu Jan 1 09:18:00 2026 +0600
+Commit:     Mitu Akter <mitu@example.com>
+CommitDate: Thu Jan 1 09:31:00 2026 +0600
+
+    Fix crash when a class has no room
+```
+
+The **author** is still Sam, who wrote the change, with the original time. The **committer** is Mitu, who made this copy, just now. Plain `git log` shows only the author, which is usually what you want: credit stays with whoever wrote the fix.
+
+<Callout kind="core">
+How does Git "copy a change"? It does a small three-way merge (line 2, station 2). The base is the picked commit's <b>parent</b>, one side is the picked commit, and the other side is your current commit. Whatever the picked commit changed relative to its parent gets applied to your files; everything else in your files stays as it is. That's why a cherry-pick can conflict, just like a merge, when your branch has different text where the change needs to go.
+</Callout>
+
+## -x: say where the copy came from
+
+Mitu undoes that pick (it isn't pushed, so a reset is fine, line 4, station 2) and does it again with `-x`:
+
+```console run
+$ git reset --hard HEAD~1
+HEAD is now at 69265a3 Set version to 1.0.0
+$ git cherry-pick -x acda36d
+[release/1.0 dba2533] Fix crash when a class has no room
+ Author: Sam <sam@example.com>
+ Date: Thu Jan 1 09:18:00 2026 +0600
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+$ git log -1
+commit dba2533cb23f6ce540d5b5c9eb31819ce996e258 (HEAD -> release/1.0)
+Author: Sam <sam@example.com>
+Date:   Thu Jan 1 09:18:00 2026 +0600
+
+    Fix crash when a class has no room
+
+    (cherry picked from commit acda36dac9f1b740fda69d1fa32eb3e92e9b8da4)
+```
+
+`-x` adds a line to the message with the full id of the original. Months later, anyone reading the release branch can find the original commit, its pull request and its discussion. **Use `-x` whenever you copy a commit from a shared branch to another shared branch**, such as back-ports. Leave it out when the original will never be seen by anyone (say, a commit on your own local branch that you're about to delete): the line would point at nothing.
+
+<Callout kind="gh">
+GitHub turns a full commit id in a commit message into a link, so on GitHub the <code>(cherry picked from commit ...)</code> line takes you straight to the original commit, and from there to the pull request it came in with.
+</Callout>
+
+## Picking several commits, and ranges
+
+The holiday feature on `main` turned out to be a fix too: 1.0 was showing classes on public holidays. It took two commits, `Add the 2026 holiday list` and `Skip classes on holidays`. You can list several ids (`git cherry-pick A B C`), or give a **range**:
+
+```console run
+$ git cherry-pick -x b946ba1..6d78f68
+[release/1.0 18c560d] Add the 2026 holiday list
+ Date: Thu Jan 1 09:23:00 2026 +0600
+ 1 file changed, 2 insertions(+)
+ create mode 100644 holidays.txt
+[release/1.0 faec7cb] Skip classes on holidays
+ Date: Thu Jan 1 09:25:00 2026 +0600
+ 1 file changed, 1 insertion(+)
+ create mode 100644 holidays.py
+$ git log --oneline -4
+faec7cb (HEAD -> release/1.0) Skip classes on holidays
+18c560d Add the 2026 holiday list
+dba2533 Fix crash when a class has no room
+69265a3 (origin/release/1.0) Set version to 1.0.0
+```
+
+Careful with the range: `A..B` means "commits after A, up to and including B", so **A itself is not picked**. Mitu wrote `b946ba1..6d78f68` (from just after `Add a CSV export` to `Skip classes on holidays`), which is exactly the two holiday commits. To include the first commit of a range, start from its parent: `2365212^..6d78f68` means the same two commits.
+
+| You type | Git picks |
+| --- | --- |
+| `git cherry-pick C` | C |
+| `git cherry-pick A C` | A, then C (in the order you list them) |
+| `git cherry-pick A..C` | Every commit after A up to C, oldest first (not A) |
+| `git cherry-pick A^..C` | A up to C, oldest first |
+| `git cherry-pick main` | The newest commit on main (a branch name means its tip) |
+
+Git picks commits from a range in history order, oldest first, so each one lands on top of the one before, as it did originally.
+
+## Conflicts during a cherry-pick
+
+One more fix: `Pad day names so the columns line up`. But on `main` it was made **after** `Show the teacher's name`, which changed the same line. The release doesn't have the teacher column, so Git can't find the line the fix expects:
+
+```console run
+$ git cherry-pick -x 61d1f38
+Auto-merging timetable.py
+CONFLICT (content): Merge conflict in timetable.py
+error: could not apply 61d1f38... Pad day names so the columns line up
+hint: After resolving the conflicts, mark them with
+hint: "git add/rm <pathspec>", then run
+hint: "git cherry-pick --continue".
+hint: You can instead skip this commit with "git cherry-pick --skip".
+hint: To abort and get back to the state before "git cherry-pick",
+hint: run "git cherry-pick --abort".
+$ git status
+On branch release/1.0
+Your branch is ahead of 'origin/release/1.0' by 3 commits.
+  (use "git push" to publish your local commits)
+
+You are currently cherry-picking commit 61d1f38.
+  (fix conflicts and run "git cherry-pick --continue")
+  (use "git cherry-pick --skip" to skip this patch)
+  (use "git cherry-pick --abort" to cancel the cherry-pick operation)
+
+Unmerged paths:
+  (use "git add <file>..." to mark resolution)
+	both modified:   timetable.py
+
+no changes added to commit (use "git add" and/or "git commit -a")
+$ cat timetable.py
+DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu"]
+
+def room(cls):
+    return cls.get("room", "TBA")
+
+def show(classes):
+    for c in classes:
+<<<<<<< HEAD
+        print(c["day"], c["name"], room(c))
+=======
+        print(c["day"].ljust(3), c["name"], room(c), c["teacher"])
+>>>>>>> 61d1f38 (Pad day names so the columns line up)
+```
+
+The labels are the same way round as in a merge (line 2, station 3): `HEAD` is **your current branch**, the release; the other side is the commit you're picking. (That's the opposite of a rebase, station 6, where your own commit is the "theirs" side.)
+
+Read the conflict carefully: the picked side contains **two** changes, the padding (the fix) and `c["teacher"]` (a feature the release doesn't have). Taking the picked side as it is would smuggle in half of the teacher feature and crash, because 1.0's data has no teacher field. Mitu keeps only the fix:
+
+```console run
+$ cat > timetable.py <<'PY'
+DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu"]
+
+def room(cls):
+    return cls.get("room", "TBA")
+
+def show(classes):
+    for c in classes:
+        print(c["day"].ljust(3), c["name"], room(c))
+PY
+$ git add timetable.py
+$ git cherry-pick --continue
+[release/1.0 ca6494c] Pad day names so the columns line up
+ Date: Thu Jan 1 09:26:00 2026 +0600
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+```
+
+`--continue` makes the commit with the original message (plus the `-x` line); on your computer it opens the editor first so you can mention the conflict, which is a kind thing to do for whoever reads the release history.
+
+| During a cherry-pick | What it does |
+| --- | --- |
+| fix files, `git add`, `git cherry-pick --continue` | Commit the resolved copy, then go on with the rest of a range |
+| `git cherry-pick --skip` | Leave out the commit that stopped, and go on with the rest |
+| `git cherry-pick --abort` | Cancel the whole cherry-pick: back to where you were before it started |
+| `git cherry-pick --quit` | Stop, but keep the commits already made in this run |
+
+### Picking something you already have
+
+Cherry-pick doesn't check whether your branch already has the change. Pick the crash fix a second time, and Git applies a change that's already there, finds nothing left to commit, and stops:
+
+```console run
+$ git cherry-pick acda36d
+Auto-merging timetable.py
+The previous cherry-pick is now empty, possibly due to conflict resolution.
+If you wish to commit it anyway, use:
+
+    git commit --allow-empty
+
+Otherwise, please use 'git cherry-pick --skip'
+On branch release/1.0
+Your branch is ahead of 'origin/release/1.0' by 4 commits.
+  (use "git push" to publish your local commits)
+
+You are currently cherry-picking commit acda36d.
+  (all conflicts fixed: run "git cherry-pick --continue")
+  (use "git cherry-pick --skip" to skip this patch)
+  (use "git cherry-pick --abort" to cancel the cherry-pick operation)
+
+nothing to commit, working tree clean
+$ git cherry-pick --skip
+```
+
+`--skip` drops it. In a range, `--skip` carries on with the next commit, while `--abort` throws away the whole run, including commits it already made. Here Mitu, meaning to type something else, asks for dark mode and the crash fix together (`9e8ab1b^..acda36d`: from dark mode, because of the `^`, up to the fix):
+
+```console run
+$ git cherry-pick 9e8ab1b^..acda36d
+[release/1.0 298fe72] Add dark mode
+ Date: Thu Jan 1 09:17:00 2026 +0600
+ 1 file changed, 1 insertion(+)
+ create mode 100644 theme.txt
+Auto-merging timetable.py
+The previous cherry-pick is now empty, possibly due to conflict resolution.
+If you wish to commit it anyway, use:
+
+    git commit --allow-empty
+
+Otherwise, please use 'git cherry-pick --skip'
+On branch release/1.0
+Your branch is ahead of 'origin/release/1.0' by 5 commits.
+  (use "git push" to publish your local commits)
+
+You are currently cherry-picking commit acda36d.
+  (all conflicts fixed: run "git cherry-pick --continue")
+  (use "git cherry-pick --skip" to skip this patch)
+  (use "git cherry-pick --abort" to cancel the cherry-pick operation)
+
+nothing to commit, working tree clean
+$ git cherry-pick --abort
+$ git log --oneline -2
+ca6494c (HEAD -> release/1.0) Pad day names so the columns line up
+faec7cb Skip classes on holidays
+```
+
+Git copied `Add dark mode`, then stopped on the fix the release already has. Dark mode must not go into 1.0, so `--abort` it is: both the stop and the dark mode copy are gone, and the branch is back at the padding fix, as if the command had never run.
+
+## Back-porting a fix to a release branch
+
+What Mitu just did has a name: **back-porting**, carrying a fix from the newest code back to an older version that people still use. The usual routine:
+
+1. **Fix it on `main` first** (through a normal pull request, with a test). Fixing on the newest code first means the fix can never be forgotten in the next release.
+2. **Cherry-pick it with `-x`** onto each release branch that needs it, oldest supported version last or first, as your team prefers. Resolve conflicts with care: the old code may need the fix written differently.
+3. **Test on the release branch**, then tag a patch release and push:
+
+```console run
+$ git tag -a v1.0.1 -m "Version 1.0.1"
+$ git push
+To https://github.com/mitu/timetable.git
+   69265a3..ca6494c  release/1.0 -> release/1.0
+$ git push origin v1.0.1
+To https://github.com/mitu/timetable.git
+ * [new tag]         v1.0.1 -> v1.0.1
+```
+
+Version 1.0.1 contains four fixes and none of the new features. Line 3, station 6 covers tags and GitHub Releases; a patch version (the last number) is exactly for releases like this.
+
+<Callout kind="gh">
+GitHub's website has no cherry-pick button. On teams with protected release branches, you push the cherry-pick to a new branch (for example <code>backport/room-crash-1.0</code>) and open a pull request into <code>release/1.0</code>, so the copy gets reviewed and tested like any change. Some projects automate this: a GitHub Action watches for a label such as <i>backport 1.0</i> on a merged pull request and opens the back-port pull request for you.
+</Callout>
+
+## When not to cherry-pick
+
+Every cherry-pick creates a **duplicate**: two commits on two branches that make the same change. Git can spot them. `git cherry` compares two branches by the *changes* commits make, not by their ids:
+
+```console run
+$ git cherry -v main
++ 69265a3dc19042fce7f809eef2b0007e54566772 Set version to 1.0.0
+- dba2533cb23f6ce540d5b5c9eb31819ce996e258 Fix crash when a class has no room
+- 18c560de3ddcd9dcca8a27d718bca2e0ac43682b Add the 2026 holiday list
+- faec7cb6167541c5cf91bac7dda46ec08d69227a Skip classes on holidays
++ ca6494c3843eb04c65cb23a0fcec6405d8624a51 Pad day names so the columns line up
+```
+
+It lists the commits on the current branch that aren't on `main`. `-` means "`main` already has an equivalent change", `+` means it doesn't. The padding fix shows `+` because Mitu resolved it differently, so its change is not identical to the original. `git log --cherry-mark` shows the same thing with `=` for equivalent commits:
+
+```console run
+$ git log --oneline --cherry-mark --left-right main...release/1.0
+> ca6494c (HEAD -> release/1.0, tag: v1.0.1, origin/release/1.0) Pad day names so the columns line up
+= faec7cb Skip classes on holidays
+= 18c560d Add the 2026 holiday list
+= dba2533 Fix crash when a class has no room
+< 61d1f38 (origin/main, main) Pad day names so the columns line up
+= 6d78f68 Skip classes on holidays
+= 2365212 Add the 2026 holiday list
+< b946ba1 Add a CSV export
+< 87581d5 Show the teacher's name
+= acda36d Fix crash when a class has no room
+< 9e8ab1b Add dark mode
+> 69265a3 Set version to 1.0.0
+```
+
+(`<` marks commits only on the left branch, `main`, and `>` only on the right, the release.) Duplicates cause two real problems:
+
+- **History shows every change twice** if the branches are ever merged.
+- **Merging can conflict** where the copies differ. If Mitu ever merges the release branch back into `main`:
+
+```console run
+$ git switch main
+Switched to branch 'main'
+Your branch is up to date with 'origin/main'.
+$ git merge release/1.0
+Auto-merging timetable.py
+CONFLICT (content): Merge conflict in timetable.py
+Automatic merge failed; fix conflicts and then commit the result.
+$ git merge --abort
+```
+
+The two padding commits changed the same line in different ways, so the merge stops. For a release branch that's an acceptable price (and many teams never merge release branches back). For everyday work it isn't. So:
+
+| Situation | Use |
+| --- | --- |
+| One fix needed on an older release | **Cherry-pick** with `-x` |
+| A commit made on the wrong branch | **Cherry-pick** it to the right one, then remove it from the wrong one (below) |
+| One good commit from a branch you're abandoning | **Cherry-pick** |
+| A whole feature branch into `main` | **Merge** (or rebase, then merge): not a pile of cherry-picks |
+| Your branch needs the latest `main` | **Merge** `main` in, or **rebase** onto it (station 6) |
+| The same fix needed on several long-lived branches, regularly | Make the fix on the **oldest** branch and **merge upward**, so no duplicates exist |
+| Copying commits back and forth between two branches | Stop: merge them, or rethink the branches |
+
+Some teams prefer the "merge upward" approach for every fix: branch the fix from `release/1.0`, merge it there, then merge `release/1.0` into `main`. The fix then exists once, and `git branch --contains <commit>` can tell you every branch that has it. Cherry-picking from `main` is simpler day to day; both are fine if the team agrees.
+
+## Moving a commit made on the wrong branch
+
+A classic use. Mitu has a `feature/friday` branch, but forgets to switch to it and commits a Friday change on `main`:
+
+```console run
+$ git switch -c feature/friday
+Switched to a new branch 'feature/friday'
+$ echo 'FRIDAY = True' > friday.py
+$ git add friday.py
+$ git commit -qm "Start Friday support"
+$ git switch main
+Switched to branch 'main'
+Your branch is up to date with 'origin/main'.
+$ sed -i 's/"Thu"\]/"Thu", "Fri"]/' timetable.py
+$ git commit -qam "Add Friday to the days"
+$ git status -sb
+## main...origin/main [ahead 1]
+```
+
+`main` is now one commit ahead of GitHub, with a commit that belongs on the feature branch. Copy it there, then take it off `main`:
+
+```console run
+$ git switch feature/friday
+Switched to branch 'feature/friday'
+$ git cherry-pick main
+[feature/friday 971b477] Add Friday to the days
+ Date: Thu Jan 1 10:00:00 2026 +0600
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+$ git switch main
+Switched to branch 'main'
+Your branch is ahead of 'origin/main' by 1 commit.
+  (use "git push" to publish your local commits)
+$ git reset --hard origin/main
+HEAD is now at 61d1f38 Pad day names so the columns line up
+$ git log --oneline -2 feature/friday
+971b477 (feature/friday) Add Friday to the days
+83a1288 Start Friday support
+```
+
+`git cherry-pick main` picked the tip of `main`. No `-x` here: the original is about to disappear, so a link to it would be useless. The reset is safe only because the commit was never pushed; if it had been, you'd `git revert` it on `main` instead (line 4, station 3).
+
+## Other useful options
+
+- **`-n` (`--no-commit`)**: apply the change to your working tree and staging area but don't commit. Useful to combine several picks into one commit, or to change something before committing.
+- **`-e` (`--edit`)**: open the editor to change the message before committing.
+- **`-m 1`**: picking a **merge** commit needs you to say which parent to compare with; `-m 1` means "the change this merge brought into its first parent" (line 4, station 3 explains parent numbers for revert, which works the same way).
+- **`--signoff` (`-s`)**: adds a `Signed-off-by:` line, which some projects require.
+
+## Try it
+
+The timetable app in the playground: `main` with new features and fixes, `release/1.0` with its version commit. You start on `release/1.0`. Pick things across and watch the copies appear on the release line.
+
+<Lab title="A release branch and a busy main"
+  setup={['git init', 'echo "# Timetable" > README.md', 'printf "days: Sun Mon Tue Wed Thu\\nroom: required\\n\\nsort: by day\\nsort: by time\\n\\nprint: day name room\\n" > timetable.txt', 'git add .', 'git commit -m "Add the timetable"', 'git tag v1.0', 'git switch -c release/1.0', 'echo "1.0.0" > version.txt', 'git add version.txt', 'git commit -m "Set version to 1.0.0"', 'git switch main', 'echo "theme = dark" > theme.txt', 'git add theme.txt', 'git commit -m "Add dark mode"', 'sed -i "s/room: required/room: TBA if missing/" timetable.txt', 'git commit -am "Fix crash when a class has no room"', 'sed -i "s/print: day name room/print: day name room teacher/" timetable.txt', 'git commit -am "Show the teacher"', 'echo "2026-02-21" > holidays.txt', 'git add holidays.txt', 'git commit -m "Add the 2026 holiday list"', 'echo "skip holidays" > holidays.py', 'git add holidays.py', 'git commit -m "Skip classes on holidays"', 'sed -i "s/print: day name/print: day(3) name/" timetable.txt', 'git commit -am "Pad day names"', 'git switch release/1.0']}
+  intro="You are on release/1.0. Try: git log --oneline main, git cherry-pick -x main~4 (the crash fix), git log --oneline, cat timetable.txt, git cherry-pick main~3..main~1." />
+
+## Challenges
+
+<Lab id="b8-1" title="Back-port one fix, with -x"
+  ask="Copy <b>Fix crash when a class has no room</b> from <b>main</b> onto <b>release/1.0</b>, recording where it came from with <code>-x</code>. Don't bring any of main's features (dark mode, teacher) into the release."
+  setup={['git init', 'echo "# Timetable" > README.md', 'printf "days: Sun Mon Tue Wed Thu\\nroom: required\\n\\nsort: by day\\nsort: by time\\n\\nprint: day name room\\n" > timetable.txt', 'git add .', 'git commit -m "Add the timetable"', 'git tag v1.0', 'git switch -c release/1.0', 'echo "1.0.0" > version.txt', 'git add version.txt', 'git commit -m "Set version to 1.0.0"', 'git switch main', 'echo "theme = dark" > theme.txt', 'git add theme.txt', 'git commit -m "Add dark mode"', 'sed -i "s/room: required/room: TBA if missing/" timetable.txt', 'git commit -am "Fix crash when a class has no room"', 'sed -i "s/print: day name room/print: day name room teacher/" timetable.txt', 'git commit -am "Show the teacher"', 'git switch release/1.0']}
+  goal={[
+    ['release/1.0 has the fix as its newest commit', 'g.msgs("release/1.0")[0] === "Fix crash when a class has no room"'],
+    ['The message records the original commit (-x)', 'g.msg("release/1.0").indexOf("(cherry picked from commit ") > 0'],
+    ['The release now says TBA if missing', 'g.file("timetable.txt", "release/1.0").indexOf("room: TBA if missing") >= 0'],
+    ['No dark mode or teacher on the release', 'g.file("theme.txt", "release/1.0") === null && g.file("timetable.txt", "release/1.0").indexOf("teacher") < 0'],
+    ['main is unchanged', 'g.msg("main") === "Show the teacher" && g.count("main") === 4'],
+  ]}
+  hint="You're on release/1.0. git log --oneline main shows the fix one below the top, so it's main~1. git cherry-pick -x main~1 (or use its id)."
+  solution={['git cherry-pick -x main~1']} />
+
+<Lab id="b8-2" title="Pick a range"
+  ask="The holiday fix on <b>main</b> took two commits: <b>Add the 2026 holiday list</b> and <b>Skip classes on holidays</b>. Copy both, in order, onto <b>release/1.0</b> with one cherry-pick command and a range. Nothing else from main."
+  setup={['git init', 'echo "# Timetable" > README.md', 'printf "days: Sun Mon Tue Wed Thu\\nroom: required\\n\\nsort: by day\\nsort: by time\\n\\nprint: day name room\\n" > timetable.txt', 'git add .', 'git commit -m "Add the timetable"', 'git tag v1.0', 'git switch -c release/1.0', 'echo "1.0.0" > version.txt', 'git add version.txt', 'git commit -m "Set version to 1.0.0"', 'git switch main', 'echo "theme = dark" > theme.txt', 'git add theme.txt', 'git commit -m "Add dark mode"', 'echo "2026-02-21" > holidays.txt', 'git add holidays.txt', 'git commit -m "Add the 2026 holiday list"', 'echo "skip holidays" > holidays.py', 'git add holidays.py', 'git commit -m "Skip classes on holidays"', 'sed -i "s/print: day name/print: day(3) name/" timetable.txt', 'git commit -am "Pad day names"', 'git switch release/1.0']}
+  goal={[
+    ['release/1.0 ends with the two holiday commits, in order', 'JSON.stringify(g.msgs("release/1.0").slice(0, 3)) === JSON.stringify(["Skip classes on holidays", "Add the 2026 holiday list", "Set version to 1.0.0"])'],
+    ['Both holiday files are on the release', 'g.file("holidays.txt", "release/1.0") !== null && g.file("holidays.py", "release/1.0") !== null'],
+    ['No dark mode and no padding on the release', 'g.file("theme.txt", "release/1.0") === null && g.file("timetable.txt", "release/1.0").indexOf("day(3)") < 0'],
+  ]}
+  hint="git log --oneline main: the two commits are main~2 and main~1. A range A..B leaves out A, so start one earlier: git cherry-pick main~3..main~1."
+  solution={['git cherry-pick main~3..main~1']} />
+
+<Lab id="b8-3" title="Resolve a back-port conflict"
+  ask="Bring <b>Pad day names</b> (the newest commit on main) to <b>release/1.0</b>. It conflicts, because on main it was made after the teacher column. The release's print line must end up as <code>print: day(3) name room</code>: the padding, but no teacher. Finish so the release's newest commit is <b>Pad day names</b>."
+  setup={['git init', 'echo "# Timetable" > README.md', 'printf "days: Sun Mon Tue Wed Thu\\nroom: required\\n\\nsort: by day\\nsort: by time\\n\\nprint: day name room\\n" > timetable.txt', 'git add .', 'git commit -m "Add the timetable"', 'git switch -c release/1.0', 'echo "1.0.0" > version.txt', 'git add version.txt', 'git commit -m "Set version to 1.0.0"', 'git switch main', 'sed -i "s/print: day name room/print: day name room teacher/" timetable.txt', 'git commit -am "Show the teacher"', 'sed -i "s/print: day name/print: day(3) name/" timetable.txt', 'git commit -am "Pad day names"', 'git switch release/1.0']}
+  goal={[
+    ['Nothing is in progress and you are on release/1.0', 'g.busy() === null && g.head() === "release/1.0"'],
+    ['The release\'s newest commit is Pad day names', 'g.msgs("release/1.0")[0] === "Pad day names" && g.only("release/1.0", "main") === 2'],
+    ['Its print line is padded, with no teacher', 'g.file("timetable.txt", "release/1.0").split("\\n").pop() === "print: day(3) name room"'],
+    ['Nothing is left uncommitted', 'g.cleanTracked()'],
+  ]}
+  hint="git cherry-pick main stops with a conflict. Keep the release's side with git checkout --ours timetable.txt, add the padding with sed -i 's/print: day name/print: day(3) name/' timetable.txt, then git add timetable.txt and git cherry-pick --continue. (Show solution makes the same commit by hand, without the conflict, because the checker can't run a command that stops on purpose.)"
+  solution={['sed -i "s/print: day name/print: day(3) name/" timetable.txt', 'git commit -am "Pad day names"']} />
+
+<Lab id="b8-4" title="Wrong branch: move the commit"
+  ask="You committed <b>Add Friday to the days</b> on <b>main</b>, but it belongs on <b>feature/friday</b>. Copy it to feature/friday, then remove it from main (it was never pushed)."
+  setup={['git init', 'echo "# Timetable" > README.md', 'printf "days: Sun Mon Tue Wed Thu\\nroom: required\\n" > timetable.txt', 'git add .', 'git commit -m "Add the timetable"', 'git switch -c feature/friday', 'echo "FRIDAY = True" > friday.txt', 'git add friday.txt', 'git commit -m "Start Friday support"', 'git switch main', 'sed -i "s/Thu/Thu Fri/" timetable.txt', 'git commit -am "Add Friday to the days"']}
+  goal={[
+    ['feature/friday has the commit on top of its own', 'JSON.stringify(g.msgs("feature/friday").slice(0, 2)) === JSON.stringify(["Add Friday to the days", "Start Friday support"])'],
+    ['feature/friday has Friday in the days', 'g.file("timetable.txt", "feature/friday").indexOf("Thu Fri") >= 0'],
+    ['main no longer has it', 'g.msg("main") === "Add the timetable" && g.count("main") === 1'],
+  ]}
+  hint="git switch feature/friday, git cherry-pick main (a branch name means its newest commit), git switch main, git reset --hard HEAD~1."
+  solution={['git switch feature/friday', 'git cherry-pick main', 'git switch main', 'git reset --hard HEAD~1']} />
+
+## When things go wrong
+
+- **"I picked the wrong commit."** If you haven't pushed: `git reset --hard HEAD~1` (or `HEAD~N` for a range). If you have: `git revert` the copy.
+- **A range picked one commit too few.** `A..B` leaves out A. Use `A^..B`.
+- **A conflict you don't understand.** Look at what the original commit changed: `git show <commit>`. Often the picked commit depends on an earlier commit your branch doesn't have; you may need that one too, or to write the fix by hand for the old code. `git cherry-pick --abort` gets you out.
+- **"The previous cherry-pick is now empty".** Your branch already has that change. `git cherry-pick --skip`.
+- **`error: commit ... is a merge but no -m option was given`.** You named a merge commit. Pick the individual commits instead, or use `-m 1`.
+- **`error: cherry-pick is already in progress`.** An earlier cherry-pick stopped and was never finished. `git status` tells you; `--continue`, `--skip` or `--abort` it first.
+
+## Quiz
+
+<Quiz q={[
+  {q: 'What does git cherry-pick abc1234 do?', o: ['Moves commit abc1234 to the current branch, removing it from its old branch', 'Merges the branch that contains abc1234', 'Applies the change abc1234 made to the current branch as a new commit, with the same message and author', 'Checks out abc1234 in detached HEAD'], a: 2, w: 'Cherry-pick copies the change. The original stays where it was; the copy has a new id because its parent is different.'},
+  {q: 'Which commits does git cherry-pick A..D pick, if the history is A-B-C-D?', o: ['B, C and D', 'A, B, C and D', 'A and D', 'Only D'], a: 0, w: 'A..D means commits after A up to D. To include A, use A^..D.'},
+  {q: 'Why use -x when back-porting a fix to a release branch?', o: ['It makes the cherry-pick faster', 'It adds a (cherry picked from commit ...) line, so readers can find the original commit and its discussion', 'It skips conflicts', 'It pushes the copy to GitHub'], a: 1, w: 'The line records the original\'s full id. On GitHub it becomes a link.'},
+  {q: 'During a cherry-pick conflict, what does HEAD mean in the conflict markers?', o: ['The commit being picked', 'The merge base', 'The tip of main', 'Your current branch, the one receiving the copy'], a: 3, w: 'Like a merge: HEAD is where you are; the other side is the commit you are picking.'},
+  {q: 'When is cherry-picking the wrong choice?', o: ['Bringing a whole feature branch of twenty commits into main', 'Copying one bug fix to an older release branch', 'Moving a commit you made on the wrong branch', 'Saving one good commit from a branch you are deleting'], a: 0, w: 'For whole branches, merge (or rebase). Cherry-picking many commits creates duplicates that clutter history and can conflict later.'},
+]} />
+
+## Exercises
+
+<details>
+<summary>1. Pick three commits that aren't next to each other</summary>
+
+On `main`, the commits you want for the release are `a1a1a1a` (oldest), `c3c3c3c` and `e5e5e5e` (newest), with other commits between them. Write one command that copies all three with `-x`, in the right order.
+
+Answer:
+
+```console
+$ git switch release/1.0
+$ git cherry-pick -x a1a1a1a c3c3c3c e5e5e5e
+```
+
+Git applies them in the order you list them, so list them oldest first. If one conflicts, resolve it, `git add`, `git cherry-pick --continue`, and Git goes on with the rest.
+</details>
+
+<details>
+<summary>2. Combine two picks into one commit</summary>
+
+You want the two holiday commits on the release as **one** commit called `Skip classes on public holidays`. How?
+
+Answer: use `-n` so nothing is committed until you say so:
+
+```console
+$ git cherry-pick -n b946ba1..6d78f68
+$ git status -s
+$ git commit -m "Skip classes on public holidays" -m "Back-ported from main: 2365212, 6d78f68."
+```
+
+(Or pick them normally and squash them with an interactive rebase, station 7.) With `-n`, `-x` can't add its line, so mention the originals in the message yourself.
+</details>
+
+<details>
+<summary>3. Which branches have the fix?</summary>
+
+Three months later someone asks: "Is the room crash fixed in 1.0?" How can you check, given that the release has a copy with a different id?
+
+Answer: the original id won't be on the release, so `git branch --contains acda36d` lists only `main`. Instead, search for the `-x` line: `git log --oneline release/1.0 --grep=acda36d` finds the copy, because its message contains the original's id. Or compare by change: `git cherry -v main release/1.0` marks copies with `-`. Or simply `git log --oneline release/1.0 --grep="no room"`. That's one more reason to use `-x`.
+</details>
+
+## Build: a bug fix copied from main onto an older release branch
+
+On your own computer:
+
+1. Make a repository with two or three commits on `main`, tag it `v1.0`, and make a branch `release/1.0` from that tag (`git switch -c release/1.0 v1.0`). Push both and the tag to a GitHub repository of yours.
+2. Back on `main`, add a feature commit, then a bug-fix commit that changes a line the feature didn't touch, then another feature commit.
+3. `git log --oneline release/1.0..main` and find the fix's id.
+4. `git switch release/1.0` and `git cherry-pick -x <id>`. Check with `git log -1` that the message has the `cherry picked from` line, and with `git show` that only the fix came across.
+5. Make a second fix on `main` that changes a line one of your features also changed. Cherry-pick it to the release and resolve the conflict so the release gets the fix but not the feature. `git cherry-pick --continue`.
+6. Tag `v1.0.1` on the release branch and push the branch and the tag.
+7. On GitHub, open the release branch's newest commits: the `cherry picked from commit` line links to the original. Optionally create a GitHub Release for `v1.0.1` with notes listing the fixes.
+8. Run `git cherry -v main release/1.0` and explain each `+` and `-`.
+
+| Command | What it does |
+| --- | --- |
+| `git cherry-pick <commit>` | Copy that commit's change onto the current branch as a new commit |
+| `git cherry-pick -x <commit>` | The same, and record the original's id in the message |
+| `git cherry-pick A B C` | Copy several commits, in that order |
+| `git cherry-pick A..B` / `A^..B` | Copy a range, without / with A |
+| `git cherry-pick -n <commit>` | Apply the change but don't commit |
+| `git cherry-pick --continue` | After fixing a conflict and `git add`: commit and go on |
+| `git cherry-pick --skip` | Leave out the commit that stopped |
+| `git cherry-pick --abort` | Cancel the whole cherry-pick |
+| `git cherry -v <upstream>` | List your commits, marking those `<upstream>` already has a copy of |
+| `git log --cherry-mark --left-right a...b` | Compare two branches, marking equivalent commits with `=` |

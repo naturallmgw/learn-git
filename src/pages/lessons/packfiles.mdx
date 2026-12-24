@@ -1,0 +1,541 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Packfiles and garbage collection"
+line: k
+module: k3
+meta: "about 45 minutes · real Git sessions · 1 playground · 3 challenges · 5-question quiz · 3 exercises"
+lede: "Git saves a whole snapshot with every commit, yet a repository with years of history stays small. The trick is the packfile: Git squeezes its objects together and stores most versions of a file as tiny differences from another. Learn how loose objects become packs, what git gc and git maintenance do, how long unreachable work survives, and what shallow and partial clones leave out."
+---
+import Fig from '../../components/Fig.astro';
+import Lab from '../../components/Lab.astro';
+import Quiz from '../../components/Quiz.astro';
+import Callout from '../../components/Callout.astro';
+
+## The picture
+
+<Fig name="k3-packing" caption="Left: every new version of a file starts as a loose object, a whole copy squeezed with zlib in its own file. Right: <code>git gc</code> packs them into one packfile, keeps one version whole and stores the others as small deltas, with an index file to find each object fast." />
+
+Three ideas carry this lesson:
+
+1. **Objects start loose and end up packed.** Each `git add` and `git commit` writes new objects as separate compressed files. From time to time Git gathers them into a **packfile**, one big file plus an index.
+2. **Inside a pack, most objects are deltas.** A delta says "take that other object and change these bytes". Git keeps one version of a file whole and describes the rest as small changes, which is why a full history costs so little space.
+3. **Garbage collection only deletes what nothing can reach, and only after a delay.** An object that no branch, tag or reflog entry leads to is *unreachable*. Git keeps it for a grace period (two weeks by default) before `git gc` removes it.
+
+## Loose objects
+
+Station 6·1 ([objects](/learn-git/lessons/objects/)) showed that Git stores every file version, folder listing and commit as an **object**, named by the hash of its contents. When Git first writes an object, it writes it as a **loose object**: one file in `.git/objects`, compressed with zlib, in a folder named after the first two characters of its id.
+
+Mitu's timetable app has a big file, `timetable.txt`, with a row for every class, day and hour. Mitu has moved classes to new rooms twelve times, one line per commit:
+
+```console run setup=k3-timetable
+$ wc -c timetable.txt
+8753 timetable.txt
+$ git log --oneline -3
+669989f (HEAD -> main, origin/main) Move a class to room 912
+7bb0713 Move a class to room 911
+dfb22d6 Move a class to room 910
+$ find .git/objects -type f | head -4
+.git/objects/1c/b731ed9c1068de5d71864ff9447c8dd4aedf00
+.git/objects/8c/68bcf087cc63a8b1952496bfba6e4241410db2
+.git/objects/56/d1ed7feacff4d0189ce62f2db09fcf479eac1a
+.git/objects/7c/2c9341d28afbb5555ffb9d1133bc1f0fd5a08e
+$ find .git/objects -type f | wc -l
+52
+```
+
+Fifty-two objects: 13 commits, 13 trees (one root folder listing per commit), 13 versions of `timetable.txt` and 13 of `README.md`. Every one of the 13 timetable versions is a complete 8.7 KB file, compressed. Changing one line of a file means a whole new blob.
+
+`git count-objects` sums it up. `-v` gives every line and `-H` makes sizes readable:
+
+```console run
+$ git count-objects -vH
+count: 52
+size: 208.00 KiB
+in-pack: 0
+packs: 0
+size-pack: 0 bytes
+prune-packable: 0
+garbage: 0
+size-garbage: 0 bytes
+```
+
+| Line | Means |
+| --- | --- |
+| `count` | Loose objects |
+| `size` | Disk space the loose objects take (each small file uses at least one disk block, so this is bigger than the data) |
+| `in-pack` | Objects inside packfiles |
+| `packs` | Number of packfiles |
+| `size-pack` | Disk space of the packfiles |
+| `prune-packable` | Loose objects that are also in a pack, so the loose copy can go (`git prune-packed`) |
+| `garbage`, `size-garbage` | Files in the object folder that aren't valid objects or packs |
+
+Loose objects are quick to write: Git just compresses and saves. They are wasteful to keep, though: thousands of tiny files are slow for the file system, and twelve near-identical copies of a file are twelve copies.
+
+## Packing: git gc
+
+`git gc` ("garbage collect") tidies the repository. Its main job is packing:
+
+```console run
+$ git gc
+$ git count-objects -vH
+count: 0
+size: 0 bytes
+in-pack: 52
+packs: 1
+size-pack: 7.26 KiB
+prune-packable: 0
+garbage: 0
+size-garbage: 0 bytes
+$ ls .git/objects/pack
+pack-874d434037226cba5a303e56a51d20b0aadd4645.idx
+pack-874d434037226cba5a303e56a51d20b0aadd4645.pack
+pack-874d434037226cba5a303e56a51d20b0aadd4645.rev
+```
+
+All 52 objects moved into one pack, and 208 KiB became about 7 KiB. (`git gc` prints progress only when it runs in a terminal; here it is quiet.) A pack is a set of files with the same name:
+
+- **`.pack`**: the objects themselves, one after another, each compressed, many stored as deltas.
+- **`.idx`**: the index. It lists every object id in sorted order with its position (offset) in the `.pack`, so Git can find any object without reading the whole pack.
+- **`.rev`**: a reverse index (position to id), which newer Git writes to speed up some lookups. It can always be rebuilt.
+
+`git gc` did more than pack objects. In one run it:
+
+1. **Packs refs**: moves branch and tag files from `refs/` into the single file `.git/packed-refs` (station 6·2, [refs and the index](/learn-git/lessons/refs-and-index/), looks at it).
+2. **Expires old reflog entries** (90 days for most, 30 days for commits no branch reaches; line 4's reflog station covers this).
+3. **Repacks**: puts reachable objects into a fresh pack, working out good deltas.
+4. **Deals with unreachable objects**: keeps young ones, deletes old ones (more below).
+5. Cleans up leftovers such as old `git rerere` records and stale worktree data.
+
+<Callout kind="core" title="Nothing you can reach is ever lost by gc">
+<code>git gc</code> starts from every branch, tag, remote-tracking branch, the stash, HEAD and every reflog entry, and keeps everything they lead to. It only ever removes objects none of them reach. That's why it's safe to run whenever you like.
+</Callout>
+
+### Inside a pack: git verify-pack
+
+`git verify-pack -v` checks a pack and lists what's in it. Here are just the blobs:
+
+```console run
+$ git verify-pack -v .git/objects/pack/pack-*.idx | grep blob
+4c7b28a4ed25610fd38f9789669bcacdf00a0a38 blob   186 96 2066
+dcdcda162e8a26781ec339da2bc1a4a951259677 blob   8755 1011 2162
+71a671e47118c2c132eb1e8c6d238a10f4d939a0 blob   20 33 3173 1 dcdcda162e8a26781ec339da2bc1a4a951259677
+a9b0ace3b1d48b6ed31d41a7ef9ae1e21fa29d07 blob   16 28 3206 2 71a671e47118c2c132eb1e8c6d238a10f4d939a0
+b70a8610d872551838472211f14828e9a104dceb blob   35 47 3234 3 a9b0ace3b1d48b6ed31d41a7ef9ae1e21fa29d07
+fcef26125e3d453bd0a1a0e058b7a1a997cadda4 blob   16 27 3281 4 b70a8610d872551838472211f14828e9a104dceb
+7c2c9341d28afbb5555ffb9d1133bc1f0fd5a08e blob   6 17 3480 1 4c7b28a4ed25610fd38f9789669bcacdf00a0a38
+1bcdab9fff8ac94e32a9619f9d564dd762db8afe blob   6 17 3583 1 4c7b28a4ed25610fd38f9789669bcacdf00a0a38
+cee99a00f7d4a7c3a7aa01c2b242494ae9e2e2b4 blob   6 17 3687 1 4c7b28a4ed25610fd38f9789669bcacdf00a0a38
+315c21f7a6c4763d2954aa2699eb9ef1e5cd2e8b blob   6 17 3791 1 4c7b28a4ed25610fd38f9789669bcacdf00a0a38
+12368a716a6d5298267e50a113bc266a73b01578 blob   6 17 3893 1 4c7b28a4ed25610fd38f9789669bcacdf00a0a38
+2b2220b80067ddc94aeb78f89a35c9a0a25acb05 blob   24 37 3910 3 a9b0ace3b1d48b6ed31d41a7ef9ae1e21fa29d07
+5a2abf1f057f8df8e2e0a27a0f124240c1dc1907 blob   5 16 4033 1 4c7b28a4ed25610fd38f9789669bcacdf00a0a38
+b23b8ccc58bc94b3bbfff8656890f4b87983bb39 blob   20 33 4049 4 2b2220b80067ddc94aeb78f89a35c9a0a25acb05
+962c2fed7259bb099b42fc7df299da331de82b5e blob   4 15 4168 2 5a2abf1f057f8df8e2e0a27a0f124240c1dc1907
+56d1ed7feacff4d0189ce62f2db09fcf479eac1a blob   16 29 4183 5 b23b8ccc58bc94b3bbfff8656890f4b87983bb39
+c85f136b9a572a7e405fff4dc5f4c923db50e41e blob   4 15 4298 2 5a2abf1f057f8df8e2e0a27a0f124240c1dc1907
+d083ec9b39eaca96c21af3846fc104a8dd2e0563 blob   32 45 4313 6 56d1ed7feacff4d0189ce62f2db09fcf479eac1a
+27ece6429f3d196de6f905a8987d316fb35507fb blob   4 15 4444 2 5a2abf1f057f8df8e2e0a27a0f124240c1dc1907
+fe09c4251f9680230fbd39cc6e386da6f9df4652 blob   20 33 4459 7 d083ec9b39eaca96c21af3846fc104a8dd2e0563
+e02ecd659397d26b6944cd781538e32644385da7 blob   4 15 4578 2 5a2abf1f057f8df8e2e0a27a0f124240c1dc1907
+faa859173a2eccd49205a5c0fd4ae3b7f4eba8d6 blob   16 28 4593 8 fe09c4251f9680230fbd39cc6e386da6f9df4652
+e004a4b449d224d31f45615010ebcc0b360ba0dc blob   4 15 4707 2 5a2abf1f057f8df8e2e0a27a0f124240c1dc1907
+7e24eab6a033dea27b29a267ecbd4021973a9bd0 blob   25 38 4722 8 fe09c4251f9680230fbd39cc6e386da6f9df4652
+7e5edde02a4f403532c6f93a2acc2d92d3c283e5 blob   4 15 4846 2 5a2abf1f057f8df8e2e0a27a0f124240c1dc1907
+8c68bcf087cc63a8b1952496bfba6e4241410db2 blob   16 29 4861 9 7e24eab6a033dea27b29a267ecbd4021973a9bd0
+```
+
+Each line is: **id, type, size, size in the pack, offset**, and for deltas two more: **depth** and **base**.
+
+- The second line is a timetable version: 8755 bytes of data, stored whole in 1011 bytes. That's the **base** the other timetable versions build on.
+- `71a671e... blob 20 33 3173 1 dcdcda1...` is another timetable version, stored as a **delta**: 20 bytes of instructions ("copy the base, but change this line") that take 33 bytes in the pack, at depth 1, built on `dcdcda1`.
+- Lines with depth 2, 3, ... 9 are deltas built on other deltas: a **delta chain**. To read the depth-9 object, Git starts from the whole base and applies nine small changes.
+- The README versions form their own chains on the README blob stored whole, `4c7b28a`.
+
+Which version did Git keep whole? Ask for the blob ids of the newest three:
+
+```console run
+$ git rev-parse HEAD:timetable.txt HEAD~1:timetable.txt HEAD~2:timetable.txt
+fcef26125e3d453bd0a1a0e058b7a1a997cadda4
+b70a8610d872551838472211f14828e9a104dceb
+dcdcda162e8a26781ec339da2bc1a4a951259677
+```
+
+The whole one, `dcdcda1`, is the version from two commits ago. The newest, `fcef261`, is a delta at depth 4. Twelve of the thirteen timetable versions cost about 30 bytes each. That's the secret of cheap snapshots.
+
+<Callout kind="core" title="Deltas are chosen by Git, not by your commits">
+A delta in a pack has nothing to do with your commit order or with <code>git diff</code>. When repacking, Git sorts objects by type, file name and size (biggest first, since files usually grow, so newer versions tend to come first), tries each one against its neighbours in a small window, and picks whichever base gives the smallest result. That usually keeps recent versions whole or near the top of a chain, but it's a rule of thumb: here every version is the same size, so the whole one landed on an older commit. The chain length is capped (<code>pack.depth</code>, 50 by default) so reading an object never takes too long.
+</Callout>
+
+`git verify-pack -v` ends with a summary, and checks every object as it goes:
+
+```console run
+$ git verify-pack -v .git/objects/pack/pack-*.idx | tail -6
+chain length = 5: 1 object
+chain length = 6: 1 object
+chain length = 7: 1 object
+chain length = 8: 2 objects
+chain length = 9: 1 object
+.git/objects/pack/pack-874d434037226cba5a303e56a51d20b0aadd4645.pack: ok
+```
+
+`ok` means every object's data matches its id. Packs are also what goes over the network: when you push or fetch, Git builds a pack of just the objects the other side lacks and sends that.
+
+## When Git packs by itself
+
+You rarely need to type `git gc`. After commands that add lots of objects (a commit, a fetch, a merge), Git runs `git gc --auto`, which does nothing unless there's work worth doing:
+
+| Setting | Default | `git gc --auto` packs when... |
+| --- | --- | --- |
+| `gc.auto` | 6700 | there are more than about this many loose objects (0 turns auto gc off) |
+| `gc.autoPackLimit` | 50 | there are more than this many packs, so it combines them |
+
+```console run
+$ git gc --auto
+$ git config gc.auto || echo "not set, so the default 6700 is used"
+not set, so the default 6700 is used
+```
+
+Nothing happened: 52 objects are far below 6700. On a busy project, auto gc kicks in every so often and you may see `Auto packing the repository for optimum performance` while it works.
+
+`git gc --aggressive` throws away existing deltas and searches much harder for better ones. It's slow and rarely worth it; run it once after importing a huge history from another system, not as a habit.
+
+## git maintenance: tidying on a schedule
+
+Big repositories don't want to stop for a long `gc` in the middle of your work. **`git maintenance`** (Git 2.29 and later) splits the job into small tasks that can run in the background.
+
+`git maintenance run` runs maintenance now. With no options it runs the `gc` task; `--task` picks tasks:
+
+```console run
+$ git maintenance run --task=gc
+$ git maintenance run --task=pack-refs --task=commit-graph
+```
+
+| Task | What it does |
+| --- | --- |
+| `gc` | the full `git gc` |
+| `commit-graph` | updates a file that makes `git log --graph` and finding merge bases much faster in big histories |
+| `prefetch` | fetches from every remote into a hidden place (`refs/prefetch/`), so your next `git fetch` has little left to download; it doesn't move your remote-tracking branches |
+| `loose-objects` | packs loose objects into a small new pack without a full repack |
+| `incremental-repack` | combines small packs a few at a time |
+| `pack-refs` | packs ref files into `packed-refs` |
+
+`git maintenance start` adds the current repository to the list in your global config (`maintenance.repo`) and asks your system's scheduler to run maintenance in the background: hourly and daily tasks such as prefetch, commit-graph, loose-objects and incremental-repack. It uses launchd on macOS, Task Scheduler on Windows, and systemd timers or cron on Linux. On a normal computer:
+
+```console
+$ cd ~/timetable
+$ git maintenance start
+$ git maintenance stop
+```
+
+The sandbox that runs this course's sessions has no scheduler, so `start` fails there with `fatal: neither systemd timers nor crontab are available`. You can see the registration step on its own, though:
+
+```console run
+$ git maintenance register
+$ git config --global --get-regexp maintenance
+maintenance.repo /home/mitu/timetable
+$ git maintenance unregister
+```
+
+`git maintenance stop` turns the background schedule off for every repository; `git maintenance unregister` removes just this one from the list.
+
+## Unreachable objects, and how long they live
+
+An object is **reachable** if you can get to it from some starting point: a branch, a tag, a remote-tracking branch, HEAD, the stash or a reflog entry. Follow commits to their parents and trees, trees to their blobs. Everything else is **unreachable**, and garbage collection may eventually delete it.
+
+Mitu tries a change, commits it, then decides against it and resets it away:
+
+```console run
+$ echo "- draft idea" >> README.md
+$ git commit -qam "Try a draft"
+$ git reset -q --hard HEAD~1
+$ git fsck --unreachable
+```
+
+`git fsck` ("file system check") checks the whole object database and can report on reachability. `--unreachable` printed nothing, because `fsck` counts reflog entries as starting points, and the reflog still remembers "Try a draft". Ignore the reflog and the truth shows:
+
+```console run
+$ git fsck --unreachable --no-reflogs
+unreachable commit 9c218c93652a5e1353f9b70110485207b556d9a8
+unreachable blob 69ef5d0f4fb4ca17e1562daf86570e38b43496c6
+unreachable tree 7ee4b3c828486b2abe3eccb23aa0ad9013d645c1
+$ git fsck --lost-found --no-reflogs
+dangling commit 9c218c93652a5e1353f9b70110485207b556d9a8
+$ ls .git/lost-found/commit
+9c218c93652a5e1353f9b70110485207b556d9a8
+```
+
+The commit, its tree and the new README blob are unreachable. A **dangling** object is an unreachable one that no other unreachable object points to either: the top of an abandoned pile. Here that's the commit (its tree and blob hang off it). `--lost-found` writes the id of each dangling commit into `.git/lost-found/commit/` (and dangling blobs into `.git/lost-found/other/`) so you can look at them with `git show` and rescue them with `git branch`. It's the tool of last resort when even the reflog is gone.
+
+<Callout kind="tip" title="Lost a staged file you never committed?">
+<code>git add</code> writes a blob straight away. If you staged a file and then lost it with <code>git reset --hard</code>, it's still in the database as a dangling blob. <code>git fsck --lost-found</code> drops it into <code>.git/lost-found/other/</code>, where <code>git show &lt;id&gt;</code> prints its contents.
+</Callout>
+
+### Three clocks before an object goes
+
+So when does the draft really disappear? Three settings decide:
+
+| Setting | Default | Controls |
+| --- | --- | --- |
+| `gc.reflogExpire` | 90 days | how long reflog entries for reachable commits last |
+| `gc.reflogExpireUnreachable` | 30 days | how long reflog entries for commits no branch reaches last |
+| `gc.pruneExpire` | 2 weeks | how long an unreachable object is kept after that, before `git gc` deletes it |
+
+The draft's reflog entry protects it for 30 days. Once that expires, it is unreachable, and it then survives at least two more weeks, counted from when the object file was last written. Run `gc` now and watch:
+
+```console run
+$ git gc
+$ git count-objects -v
+count: 0
+size: 0
+in-pack: 55
+packs: 2
+size-pack: 8
+prune-packable: 0
+garbage: 0
+size-garbage: 0
+$ git cat-file -t $(ls .git/lost-found/commit)
+commit
+```
+
+Two packs now, and 55 objects: the draft's three objects are still there. They went into a separate **cruft pack** (Git 2.37 and later, the default since Git 2.40), a pack for unreachable objects with a `.mtimes` file recording how old each one is. Older Git turned such objects back into loose files instead. Either way the draft can still be rescued.
+
+To really delete it today, expire the reflog entries and prune with no grace period:
+
+```console run
+$ git reflog expire --expire-unreachable=now --all
+$ git gc --prune=now
+$ git cat-file -t $(ls .git/lost-found/commit)
+fatal: git cat-file: could not get object info
+$ git count-objects -v
+count: 0
+size: 0
+in-pack: 52
+packs: 1
+size-pack: 7
+prune-packable: 0
+garbage: 0
+size-garbage: 0
+```
+
+Gone for good: back to 52 objects in one pack. You need this only when something must vanish now, such as a password you removed from history (line 4, station 5). Day to day, leave the clocks alone; they're what makes `git reflog` a safety net.
+
+<Callout kind="warn" title="Pushing is the only real backup">
+Every one of these clocks lives in your own <code>.git</code> folder. Reflogs are never pushed or cloned, and deleting the folder deletes them. If work matters, put it on a branch and push it.
+</Callout>
+
+## Shallow and partial clones
+
+A normal clone downloads every object the remote can reach: every commit, tree and blob ever made. For a huge project that can be gigabytes. Git has two ways to download less, and they leave out different things.
+
+<Fig name="k3-clones" caption="A full clone has every commit, tree and blob. A shallow clone (<code>--depth 1</code>) cuts history off: older commits simply aren't there. A partial clone (<code>--filter=blob:none</code>) has every commit and tree but fetches file contents only when you need them." />
+
+### Shallow clones: --depth
+
+Mitu has pushed the timetable to GitHub. A **shallow clone** takes only the last few commits:
+
+```console run
+$ cd ~
+$ git clone --depth 1 https://github.com/mitu/timetable.git tt-shallow
+Cloning into 'tt-shallow'...
+$ cd tt-shallow
+$ git log --oneline
+669989f (grafted, HEAD -> main, origin/main, origin/HEAD) Move a class to room 912
+$ cat .git/shallow
+669989f9ffa16a45660bb63751cea5da10209373
+$ git count-objects -vH
+count: 0
+size: 0 bytes
+in-pack: 4
+packs: 1
+size-pack: 2.51 KiB
+prune-packable: 0
+garbage: 0
+size-garbage: 0 bytes
+```
+
+One commit, its tree and its two blobs: 4 objects. `(grafted)` marks a commit whose parents were cut off, and `.git/shallow` lists those cut points. Git simply pretends the history starts there. You can dig deeper later:
+
+```console run
+$ git fetch --deepen 3
+$ git log --oneline
+669989f (HEAD -> main, origin/main, origin/HEAD) Move a class to room 912
+7bb0713 Move a class to room 911
+dfb22d6 Move a class to room 910
+93a7b62 (grafted) Move a class to room 909
+$ git fetch --unshallow
+$ git log --oneline | wc -l
+13
+```
+
+`--deepen 3` fetched three more commits; `--unshallow` fetched the rest and made it a normal clone. `git clone --shallow-since=2025-01-01` cuts by date instead of count.
+
+Shallow clones are perfect for **throwaway copies**, above all CI builds: GitHub Actions' `actions/checkout` fetches only one commit by default (its `fetch-depth: 1`). They're awkward for real work: `git log` and `git blame` stop at the cut, `git merge-base` can't find a base that's older than the cut, and pushing from a shallow clone can fail when the server needs history you don't have.
+
+### Partial clones: --filter
+
+A **partial clone** downloads all of history, every commit and tree, but leaves out objects that match a filter, usually the blobs (file contents). The most useful one is the **blobless clone**:
+
+```console run
+$ cd ~
+$ git clone --filter=blob:none https://github.com/mitu/timetable.git tt-partial
+Cloning into 'tt-partial'...
+$ cd tt-partial
+$ git rev-list --objects --all --missing=print | grep -c '^?'
+24
+$ git config --get-regexp remote.origin
+remote.origin.url https://github.com/mitu/timetable.git
+remote.origin.fetch +refs/heads/*:refs/remotes/origin/*
+remote.origin.promisor true
+remote.origin.partialclonefilter blob:none
+```
+
+`git rev-list --objects --all --missing=print` lists every object history refers to and prints the missing ones with a `?` in front: 24 blobs aren't here yet. Git fetched only the blobs needed to check out the newest commit. `remote.origin.promisor true` marks GitHub as a **promisor remote**: it "promises" to hand over a missing object whenever Git asks.
+
+Commands that only need commits and trees work at full speed:
+
+```console run
+$ git log --oneline -3 -- timetable.txt
+669989f (HEAD -> main, origin/main, origin/HEAD) Move a class to room 912
+7bb0713 Move a class to room 911
+dfb22d6 Move a class to room 910
+$ git show HEAD~5:timetable.txt | head -2
+Class 6  Sunday    08:00  room 608  History
+Class 6  Sunday    09:00  room 609  Art
+$ git rev-list --objects --all --missing=print | grep -c '^?'
+23
+```
+
+`git log -- timetable.txt` compared trees, not file contents, so nothing was downloaded. `git show HEAD~5:timetable.txt` needed an old blob, so Git quietly fetched just that one from GitHub: 23 missing now.
+
+| Filter | Leaves out | Good for |
+| --- | --- | --- |
+| `--filter=blob:none` | all blobs except those you check out | everyday work on big repositories: full history, small download |
+| `--filter=blob:limit=1m` | blobs bigger than 1 MB | repositories with some large files |
+| `--filter=tree:0` | all trees and blobs except for what you check out | one-off builds; later commands fetch a lot, so it's poor for daily work |
+
+<Callout kind="gh">
+GitHub supports both shallow and partial clones. GitHub's own advice is that blobless clones suit developers and shallow clones suit CI jobs that are deleted after the build. Line 7's large-files station shows how these combine with Git LFS for game and art projects.
+</Callout>
+
+## Try it
+
+The playground models commits, branches and the reflog, but not packs or garbage collection, so try the reachability side: make commits, lose them with `reset --hard`, and find them again.
+
+<Lab title="A timetable repository to lose and find commits in"
+  setup={['git init', 'echo "Class 6 Sunday 08:00 room 608 Maths" > timetable.txt', 'git add timetable.txt', 'git commit -m "Start timetable"', 'echo "Class 6 Sunday 09:00 room 609 Physics" >> timetable.txt', 'git commit -am "Add Sunday 09:00"', 'echo "Class 6 Sunday 10:00 room 610 Art" >> timetable.txt', 'git commit -am "Add Sunday 10:00"']}
+  intro="Try: git cat-file -p HEAD, git reset --hard HEAD~2, git log --oneline (the commits are gone from the branch, drawn faded on the map), git reflog, then git branch found HEAD@{1}." />
+
+## Challenges
+
+<Lab id="k3-1" title="Rescue the draft before gc does"
+  ask="Mitu committed <b>Try a draft</b>, then reset it away. Before garbage collection can delete it, make it reachable again with a branch called <b>draft</b>. Keep <b>main</b> where it is now."
+  setup={['git init', 'echo "# Timetable" > README.md', 'git add README.md', 'git commit -m "Start timetable"', 'echo "Class 6 room 608" > timetable.txt', 'git add timetable.txt', 'git commit -m "Add class 6"', 'echo "- draft idea" >> README.md', 'git commit -am "Try a draft"', 'git reset --hard HEAD~1']}
+  goal={[
+    ['A branch called draft exists', 'g.has("draft")'],
+    ['draft points at Try a draft', 'g.msg("draft") === "Try a draft"'],
+    ['main still ends at Add class 6', 'g.msg("main") === "Add class 6"'],
+  ]}
+  hint="git reflog shows where HEAD was one move ago: HEAD@{1}. Make a branch there with git branch draft HEAD@{1}."
+  solution={['git branch draft HEAD@{1}']} />
+
+<Lab id="k3-2" title="Keep unreachable work longer"
+  ask="Mitu wants a bigger safety net in this repository. Set <code>gc.reflogExpireUnreachable</code> to <b>90.days</b> and <code>gc.pruneExpire</code> to <b>1.month.ago</b>."
+  setup={['git init', 'echo "# Timetable" > README.md', 'git add README.md', 'git commit -m "Start timetable"']}
+  goal={[
+    ['gc.reflogExpireUnreachable is 90.days', 'g.config("gc.reflogExpireUnreachable") === "90.days"'],
+    ['gc.pruneExpire is 1.month.ago', 'g.config("gc.pruneExpire") === "1.month.ago"'],
+  ]}
+  hint="git config takes a key and a value: git config gc.pruneExpire 1.month.ago"
+  solution={['git config gc.reflogExpireUnreachable 90.days', 'git config gc.pruneExpire 1.month.ago']} />
+
+<Lab id="k3-3" title="Protect an experiment with a tag"
+  ask="Mitu made a commit <b>Try two-week view</b> on a detached HEAD and then switched back to <b>main</b>. No branch reaches it, so one day gc will delete it. Make it reachable with a tag called <b>two-week-view</b>, without moving main."
+  setup={['git init', 'echo "Class 6 room 608" > timetable.txt', 'git add timetable.txt', 'git commit -m "Start timetable"', 'git switch --detach HEAD', 'echo "Week 2" >> timetable.txt', 'git commit -am "Try two-week view"', 'git switch main']}
+  goal={[
+    ['A tag two-week-view exists', 'g.tag("two-week-view") !== null'],
+    ['The tag is on Try two-week view', 'g.msg("two-week-view") === "Try two-week view"'],
+    ['main is unchanged', 'g.msg("main") === "Start timetable" && g.count("main") === 1'],
+  ]}
+  hint="git reflog lists the commit just before you switched back: HEAD@{1}. git tag two-week-view HEAD@{1} names it."
+  solution={['git tag two-week-view HEAD@{1}']} />
+
+## When things go wrong
+
+- **`warning: There are too many unreachable loose objects; run 'git prune' to remove them.`** Older Git loosened unreachable objects during gc, and a big rewrite could leave thousands. Run `git prune` (or `git gc --prune=now` if you're sure you don't need anything unreachable). With cruft packs, newer Git rarely shows this.
+- **The repository is still huge after deleting a big file.** The file is still in old commits, so it's reachable. Deleting it from history (line 4, station 5) and then expiring reflogs and pruning is the only way to shrink it.
+- **`fatal: bad object` or `error: ... is corrupt`.** Run `git fsck --full` to see what's damaged. The easiest cure is usually a fresh clone from GitHub, then copying over any work you hadn't pushed.
+- **A shallow clone can't find a merge base**, or a rebase says it has no common history. Run `git fetch --unshallow` (or `--deepen`) and try again.
+- **A partial clone is slow offline or fails with `could not fetch ... from promisor remote`.** It needed a blob it didn't have and couldn't reach GitHub. Get back online, or for an offline trip make a full clone.
+
+## Quiz
+
+<Quiz q={[
+  {q: 'What is a loose object?', o: ['An object that no branch reaches', 'One object stored on its own as a zlib-compressed file under .git/objects', 'An object stored as a delta', 'An object that has not been pushed'], a: 1, w: 'New objects are written loose, one file each. Being loose says how it is stored, not whether anything reaches it.'},
+  {q: 'In git verify-pack -v output, a blob line ends with 4 fc9df69... What does that mean?', o: ['It is a delta at depth 4, built on top of object fc9df69...', 'It has four parents', 'It was changed in four commits', 'It is 4 bytes long'], a: 0, w: 'The last two columns of a delta are its depth in the delta chain and the id of its base object.'},
+  {q: 'You reset a commit away an hour ago. With default settings, what keeps git gc from deleting it?', o: ['Nothing: gc deletes it straight away', 'The commit-graph file', 'GitHub', 'Its reflog entry, for 30 days, and then the two-week gc.pruneExpire grace period'], a: 3, w: 'The reflog makes it reachable for gc.reflogExpireUnreachable (30 days). After that it is unreachable but kept until it is older than gc.pruneExpire (2 weeks).'},
+  {q: 'Which clone has every commit and tree, but downloads file contents only when needed?', o: ['git clone --depth 1', 'git clone --mirror', 'git clone --filter=blob:none', 'git clone --bare'], a: 2, w: 'A blobless partial clone keeps full history and fetches blobs on demand from the promisor remote. --depth cuts history off instead.'},
+  {q: 'What does git maintenance start do?', o: ['Runs git gc --aggressive once', 'Registers the repository and asks the system scheduler to run maintenance tasks in the background', 'Deletes unreachable objects now', 'Turns off gc.auto for every repository'], a: 1, w: 'It adds the repository to maintenance.repo and schedules hourly and daily tasks with launchd, Task Scheduler, systemd or cron.'},
+]} />
+
+## Exercises
+
+<details>
+<summary>1. How big is your biggest repository, really?</summary>
+
+Pick a repository on your computer that has a long history. Run `git count-objects -vH`, then `git gc`, then `git count-objects -vH` again. Compare `size` plus `size-pack` before and after.
+
+Answer: you'll usually find `count` drop to (nearly) zero and `size-pack` grow a little, while the total shrinks, often a lot if there were many loose objects. If nothing changes, Git's auto gc had already packed everything for you.
+</details>
+
+<details>
+<summary>2. Find a dangling blob</summary>
+
+In a test repository, stage a file and then throw it away without committing:
+
+```console
+$ echo "secret plan" > plan.txt
+$ git add plan.txt
+$ git reset --hard
+$ git fsck --lost-found
+```
+
+What does `fsck` print, and how do you read the file back?
+
+Answer: it prints `dangling blob <id>` and writes the id into `.git/lost-found/other/`. `git show <id>` (or `git cat-file -p <id>`) prints `secret plan`. `git add` wrote the blob at once, and `reset --hard` only removed it from the index and the folder.
+</details>
+
+<details>
+<summary>3. Choose a clone for each job</summary>
+
+Which clone fits: (a) a CI job that builds the newest commit and is then deleted; (b) a developer joining a huge project who needs `git log` and `git blame` across ten years; (c) a laptop for a week without internet?
+
+Answer: (a) `git clone --depth 1` (what `actions/checkout` does by default). (b) `git clone --filter=blob:none`: full history for log and blame, with old file versions fetched as needed (blame will fetch the versions it reads). (c) a normal full clone, because a partial clone can't fetch missing blobs offline.
+</details>
+
+## Build: a repository packed, inspected and repacked
+
+On your own computer:
+
+1. Make a test repository with a big text file (for example 200 lines) and commit ten small edits to it, one line at a time.
+2. Run `find .git/objects -type f | wc -l` and `git count-objects -vH`. Write down `count` and `size`.
+3. Run `git gc`. Run `git count-objects -vH` again and note `in-pack`, `packs` and `size-pack`.
+4. Run `git verify-pack -v .git/objects/pack/pack-*.idx | grep blob`. Find the one version of your big file stored whole and the deltas built on it. Which version is whole?
+5. Commit something, reset it away with `git reset --hard HEAD~1`, and confirm with `git fsck --unreachable --no-reflogs` that it's unreachable but still there.
+6. Run `git gc` and check `packs` again: you should see a cruft pack (a `.mtimes` file in `.git/objects/pack`) holding the abandoned commit.
+7. Push the repository to GitHub, then make a shallow clone and a blobless clone of it in two other folders. Compare their `git count-objects -vH` with the original.
+8. Optional: run `git maintenance start` in a repository you use every day, and `git maintenance stop` if you want it off again.
+
+| Command | What it does |
+| --- | --- |
+| `git count-objects -vH` | Count loose and packed objects and their sizes |
+| `git gc` | Pack objects and refs, expire old reflog entries, prune old unreachable objects |
+| `git gc --prune=now` | Same, deleting unreachable objects with no grace period |
+| `git verify-pack -v <pack>.idx` | Check a pack and list its objects, sizes and delta chains |
+| `git fsck --unreachable --no-reflogs` | List objects nothing reaches (ignoring reflogs) |
+| `git fsck --lost-found` | Save dangling commits and blobs into `.git/lost-found/` |
+| `git reflog expire --expire-unreachable=now --all` | Drop reflog entries for commits no branch reaches |
+| `git maintenance run --task=gc` | Run a maintenance task now |
+| `git maintenance start` / `stop` | Turn background maintenance on or off |
+| `git clone --depth 1 URL` | Shallow clone: only the newest commit |
+| `git fetch --deepen N` / `--unshallow` | Make a shallow clone deeper, or complete |
+| `git clone --filter=blob:none URL` | Partial (blobless) clone: file contents on demand |

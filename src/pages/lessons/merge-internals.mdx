@@ -1,0 +1,599 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "How merge and rebase really work"
+line: k
+module: k4
+meta: "about 50 minutes · real Git sessions · 1 playground · 3 challenges · 5-question quiz · 3 exercises"
+lede: "A merge is not magic: Git finds the merge base, compares it with both tips line by line, and only asks you about the lines both sides changed. Learn how that three-way merge works, what the ort strategy and its options do, why criss-cross histories need a virtual merge base, how rerere remembers your conflict fixes, and how rebase replays your commits one patch at a time."
+---
+import Fig from '../../components/Fig.astro';
+import Lab from '../../components/Lab.astro';
+import Quiz from '../../components/Quiz.astro';
+import Callout from '../../components/Callout.astro';
+
+## The picture
+
+<Fig name="k4-three-way" caption="A three-way merge, line by line. Git compares the merge base with each side. A line only one side changed takes that side's version; a line both sides changed differently is a conflict. Lines next to a conflict that one side added join the same conflict." />
+
+Three ideas carry this lesson:
+
+1. **Every merge starts from the merge base.** Git finds the best common ancestor of the two tips and asks, for each part of each file, "who changed this since then?"
+2. **Only changes that overlap conflict.** Changes on different lines combine by themselves. Strategy options like `-X ours` decide overlapping hunks for you; the `-s ours` strategy ignores the other side completely.
+3. **Rebase is a row of cherry-picks.** It replays each of your commits on the new base as a small three-way merge, skipping any whose patch is already there. `git rerere` can remember how you solved a conflict and solve it again next time.
+
+## The merge base
+
+Mitu's small game has a `hard-mode` branch where Sam made the ship faster and the enemies red. Meanwhile Mitu gave players more lives and painted the ship green, on `main`:
+
+```console run setup=k4-game
+$ git log --oneline --graph --all
+* 5623977 (HEAD -> main) Paint the ship green
+* 019d375 Give players five lives
+| * 48dccb7 (hard-mode) Add red enemies
+| * e543ee6 Make the ship faster
+|/
+* ce70e57 Start the game
+$ cat config.txt
+title = Space Rescue
+lives = 5
+sound = on
+speed = 5
+music = calm
+colour = green
+```
+
+The **merge base** is the best common ancestor of the two tips: a commit both branches contain, with no newer such commit after it. Station 2·2 used `git merge-base`; here are its relatives:
+
+```console run
+$ git merge-base main hard-mode
+ce70e570ba6a966cc917c5e77cdc376f27bc0750
+$ git merge-base --all main hard-mode
+ce70e570ba6a966cc917c5e77cdc376f27bc0750
+$ git merge-base --is-ancestor main hard-mode; echo $?
+1
+$ git merge-base --is-ancestor main~2 hard-mode; echo $?
+0
+```
+
+- `git merge-base A B` prints one best common ancestor: here `Start the game`.
+- `--all` prints *every* best common ancestor. Usually there's just one; criss-cross merges (below) give two or more.
+- `--is-ancestor A B` prints nothing and answers with its exit status: 0 if A is an ancestor of B, 1 if not. It's handy in scripts: `main` isn't in `hard-mode` (1), but `main~2`, the starting commit, is (0).
+
+<Callout kind="core" title="Why three snapshots, not two">
+With only the two tips, Git couldn't tell whether <code>main</code> added a line or <code>hard-mode</code> removed it. The base settles it: if the base had the line, someone removed it; if not, someone added it.
+</Callout>
+
+## A three-way merge, line by line
+
+Before touching any files, you can ask Git what a merge *would* do. `git merge-tree --write-tree` (Git 2.38 and later) runs the whole merge in memory and prints the result:
+
+```console run
+$ git merge-tree --write-tree main hard-mode
+d10c870d3dd17fe07ef5f50947bf6bb17565b706
+100644 c3b06d887bc839143b1b9e2e10d7df286f755ca6 1	config.txt
+100644 66e818c16fef2cbd39564d09a756010a9cec959a 2	config.txt
+100644 4567fe3f343ceb604938e969c56a6396012e425a 3	config.txt
+
+Auto-merging config.txt
+CONFLICT (content): Merge conflict in config.txt
+```
+
+It printed four things: the id of the tree the merge would produce (with conflict markers written into the conflicted file), the three versions of each conflicted file (stage 1 is the base, 2 is ours, 3 is theirs; more on stages below), a blank line, and the messages a real merge would print. Its exit status is 1 when there are conflicts and 0 for a clean merge, so a script can test whether two branches merge cleanly without touching any files. Nothing in the repository changed.
+
+Now the real merge. Mitu first sets `merge.conflictStyle` to `zdiff3` (Git 2.35 and later), so conflict markers also show what the base had:
+
+```console run
+$ git config merge.conflictStyle zdiff3
+$ git merge hard-mode
+Auto-merging config.txt
+CONFLICT (content): Merge conflict in config.txt
+Automatic merge failed; fix conflicts and then commit the result.
+$ cat config.txt
+title = Space Rescue
+lives = 5
+sound = on
+speed = 8
+music = calm
+<<<<<<< HEAD
+colour = green
+||||||| ce70e57
+colour = blue
+=======
+colour = red
+enemies = 12
+>>>>>>> hard-mode
+```
+
+Walk through it the way Git did, comparing each line with the base:
+
+| Line | Base | Ours (`main`) | Theirs (`hard-mode`) | Result |
+| --- | --- | --- | --- | --- |
+| `title` | Space Rescue | same | same | unchanged |
+| `lives` | 3 | **5** | 3 | ours: 5 |
+| `sound`, `music` | on, calm | same | same | unchanged |
+| `speed` | 5 | 5 | **8** | theirs: 8 |
+| `colour` | blue | **green** | **red** | **conflict** |
+| `enemies` | (none) | (none) | **12** | added, inside the conflict |
+
+Git merged `lives` and `speed` without a word, even though both are in the same file: only *overlapping* changes conflict. `enemies = 12` didn't conflict by itself, but Sam added it right next to the conflicting `colour` line, so Git can't tell whether it belongs with Sam's colour, and puts it in the same conflict block. Changes that touch or sit right next to each other count as overlapping.
+
+With `zdiff3`, the block has three parts: ours (`<<<<<<< HEAD` to `|||||||`), the base (`|||||||` to `=======`) and theirs (`=======` to `>>>>>>>`). Seeing that the base said `blue` tells you both sides changed it, which plain markers (the default style, `merge`) don't show.
+
+<Callout kind="tip" title="Set it once">
+<code>git config --global merge.conflictStyle zdiff3</code> is one of the most useful settings in Git. <code>diff3</code> is the older version of the same idea; <code>zdiff3</code> moves lines that both sides share out of the conflict, so blocks are smaller. Station 6·5 lists more settings worth having.
+</Callout>
+
+### The three versions in the index
+
+During a conflict the index holds all three versions of the file, in numbered **stages**:
+
+```console run
+$ git ls-files --stage
+100644 8356a72b8b337d2243fb965dd39f41547b4baa7e 0	README.md
+100644 c3b06d887bc839143b1b9e2e10d7df286f755ca6 1	config.txt
+100644 66e818c16fef2cbd39564d09a756010a9cec959a 2	config.txt
+100644 4567fe3f343ceb604938e969c56a6396012e425a 3	config.txt
+$ git show :1:config.txt
+title = Space Rescue
+lives = 3
+sound = on
+speed = 5
+music = calm
+colour = blue
+```
+
+Stage 0 is a normal, settled file. Stage 1 is the base, stage 2 is ours and stage 3 is theirs; `git show :1:config.txt` prints a stage. (Station 6·2, [refs and the index](/learn-git/lessons/refs-and-index/), shows the index file itself.) `git add config.txt` replaces the three stages with one stage-0 entry, which is how Git knows you've resolved it. `git checkout --ours` and `--theirs` (station 2·3) simply copy stage 2 or 3 into your folder.
+
+## The ort strategy
+
+The part of Git that does all this is a **merge strategy**. Since Git 2.34 the default for merging two branches is **ort** ("Ostensibly Recursive's Twin"), which replaced the older **recursive** strategy. You saw its name in `Merge made by the 'ort' strategy.`
+
+ort does the same job as recursive, but it was rewritten to be much faster in big repositories, to detect renamed files more reliably and quickly, and to work in memory without touching your files until it has a result. That's what lets `git merge-tree` merge without a working tree, and it's how GitHub tests whether a pull request can merge.
+
+| Strategy | Used for |
+| --- | --- |
+| `ort` | the default when merging one branch into another |
+| `recursive` | the default before Git 2.34; in recent Git it is simply another name for `ort` |
+| `octopus` | the default when you merge three or more branches at once; refuses if there's a conflict |
+| `resolve` | an old, simple three-way merge with no rename detection |
+| `ours` | keeps your tree exactly and ignores the other side (see below) |
+| `subtree` | merges a project that lives in a subfolder of yours |
+
+You pick a strategy with `-s`, and pass options *to* the strategy with `-X`. Mixing those two up is a classic mistake.
+
+## -X ours and -X theirs versus -s ours
+
+Mitu backs out of the conflicted merge and tries the strategy options:
+
+```console run
+$ git merge --abort
+$ git merge -X ours hard-mode -m "Merge hard-mode, keeping our colour"
+Auto-merging config.txt
+Merge made by the 'ort' strategy.
+ config.txt | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+$ cat config.txt
+title = Space Rescue
+lives = 5
+sound = on
+speed = 8
+music = calm
+colour = green
+```
+
+`-X ours` means: merge normally, but when a hunk conflicts, take our side of it. So `speed = 8` still came in from `hard-mode`, while the conflicting block was settled as ours. Look closely: `enemies = 12` was in that conflicting block, so it was dropped too. `-X ours` throws away the *whole* other side of each conflicting hunk, not just the line you were thinking of.
+
+```console run
+$ git reset -q --hard ORIG_HEAD
+$ git merge -X theirs hard-mode -m "Merge hard-mode, taking their colour"
+Auto-merging config.txt
+Merge made by the 'ort' strategy.
+ config.txt | 5 +++--
+ 1 file changed, 3 insertions(+), 2 deletions(-)
+$ cat config.txt
+title = Space Rescue
+lives = 5
+sound = on
+speed = 8
+music = calm
+colour = red
+enemies = 12
+```
+
+`-X theirs` settles conflicting hunks with their side. Our `lives = 5` survived, because it didn't conflict.
+
+`-s ours` is a different thing altogether: a *strategy* that doesn't merge at all. It makes a merge commit whose tree is exactly your current tree:
+
+```console run
+$ git reset -q --hard ORIG_HEAD
+$ git merge -s ours hard-mode -m "Record hard-mode as merged, keep ours"
+Merge made by the 'ours' strategy.
+$ git diff HEAD~1 HEAD --stat
+$ git log --oneline --graph -4
+*   13db1e0 (HEAD -> main) Record hard-mode as merged, keep ours
+|\
+| * 48dccb7 (hard-mode) Add red enemies
+| * e543ee6 Make the ship faster
+* | 5623977 Paint the ship green
+```
+
+`git diff HEAD~1 HEAD` shows nothing: not one line of `hard-mode` came in, not even `speed = 8`. But the graph says `hard-mode` *is* merged, so a later `git merge hard-mode` says "Already up to date". Use it to mark a branch as dealt with when you've decided its work should never land, for example an old release branch whose fixes you've already redone by hand.
+
+| You type | Clean changes from the other side | Conflicting hunks |
+| --- | --- | --- |
+| `git merge X` | merged | stop and ask you |
+| `git merge -X ours X` | merged | settled as yours |
+| `git merge -X theirs X` | merged | settled as theirs |
+| `git merge -s ours X` | **ignored** | **ignored**: your tree is kept exactly |
+
+There's no `-s theirs`. To make your branch exactly match another, use `git reset --hard X` on an unshared branch, or merge with `-s ours` from the other side.
+
+<Callout kind="warn" title="Strategy options hide real decisions">
+<code>-X ours</code> and <code>-X theirs</code> never show you the conflict, so they can quietly drop lines you wanted, like <code>enemies = 12</code> above. They're fine for files you truly don't care to merge (generated files, lock files you'll regenerate). For anything else, look at the conflict.
+</Callout>
+
+## Criss-cross merges and the virtual merge base
+
+Sometimes two branches merge each other *at the same time*. Mitu merges Sam's branch into `main` while Sam merges Mitu's earlier work into `sam`. Then both carry on:
+
+```console run setup=k4-crisscross
+$ git switch -q sam
+$ echo "Friday: Art" >> week.txt && git commit -qam "Sam: add Friday"
+$ git switch -q main
+$ sed -i 's/Sunday: Maths/Sunday: Maths (room 9)/' week.txt && git commit -qam "Mitu: Maths moves to room 9"
+$ git log --oneline --graph --all
+* fe64568 (HEAD -> main) Mitu: Maths moves to room 9
+*   9c8b2e0 Merge branch 'sam'
+|\
+| | * 22f08f0 (sam) Sam: add Friday
+| | * 7578a40 Merge branch 'main' (early part) into sam
+| |/|
+| |/
+|/|
+* | 7bdff73 Mitu: English is in the library
+| * 8bad007 Sam: Physics is in the lab
+|/
+* 3fbb4ce Start the week
+```
+
+<Fig name="k4-criss-cross" caption="A criss-cross: each branch merged the other's earlier commit. Now both <b>English</b> and <b>Physics</b> are best common ancestors of the two tips, and neither is better. ort first merges the two bases into a temporary virtual base, then merges the tips against that." />
+
+Now there are **two** best common ancestors:
+
+```console run
+$ git merge-base --all main sam
+7bdff73029d18dc98f1d08ca4bf2faf1910e6a3e
+8bad007aeed944cab396e71c3e30106bcc65c31d
+$ git merge-base main sam
+7bdff73029d18dc98f1d08ca4bf2faf1910e6a3e
+```
+
+Both "Mitu: English is in the library" and "Sam: Physics is in the lab" are in both branches, and neither is an ancestor of the other. `git merge-base` without `--all` just picks one, which could give a misleading base.
+
+ort (like recursive before it) handles this by first **merging the merge bases together** into a temporary commit, the **virtual merge base**, and then doing the real three-way merge against that. `GIT_MERGE_VERBOSITY=5` makes it talk about it:
+
+```console run
+$ GIT_MERGE_VERBOSITY=5 git merge sam -m "Merge sam again"
+  From inner merge:  Auto-merging week.txt
+Auto-merging week.txt
+Merge made by the 'ort' strategy.
+ week.txt | 1 +
+ 1 file changed, 1 insertion(+)
+$ cat week.txt
+Sunday: Maths (room 9)
+Monday: Physics (lab)
+Tuesday: Chemistry
+Wednesday: Biology
+Thursday: English (library)
+Friday: Art
+```
+
+`From inner merge` is the virtual base being built: it holds both the lab and the library, so neither looks like a new change from one side, and the real merge only had to add Friday and room 9. This is the "recursive" in the old strategy's name: with three or more bases, Git merges them pairwise, and the inner merges can themselves need virtual bases.
+
+Criss-crosses happen naturally when long-lived branches merge into each other back and forth (a release branch and `main`, say). They work, but if an inner merge has a conflict, ort leaves conflict markers *inside the virtual base*, and the final conflict can look strange, with nested markers. If you see that, it's a sign to merge less in both directions, or to rebase a short-lived branch instead.
+
+## rerere: reuse recorded resolution
+
+Some conflicts come back again and again: you rebase a long branch several times, or you test-merge a feature, throw the merge away, and merge for real later. **rerere** ("reuse recorded resolution") remembers how you resolved a conflict and applies the same fix the next time the same conflict appears.
+
+It's off until you turn it on:
+
+```console run setup=k4-game
+$ git config rerere.enabled true
+$ git merge hard-mode
+Auto-merging config.txt
+CONFLICT (content): Merge conflict in config.txt
+Recorded preimage for 'config.txt'
+Automatic merge failed; fix conflicts and then commit the result.
+$ git rerere status
+config.txt
+```
+
+`Recorded preimage` means rerere saved the conflict as it stands. Mitu fixes it in the editor, keeping the red ship and the enemies (shown here with `printf`, as if saved from the editor), and commits:
+
+```console run
+$ printf 'title = Space Rescue\nlives = 5\nsound = on\nspeed = 8\nmusic = calm\ncolour = red\nenemies = 12\n' > config.txt
+$ git rerere diff
+--- a/config.txt
++++ b/config.txt
+@@ -3,9 +3,5 @@
+ sound = on
+ speed = 8
+ music = calm
+-<<<<<<<
+-colour = green
+-=======
+ colour = red
+ enemies = 12
+->>>>>>>
+$ git add config.txt
+$ git commit --no-edit
+Recorded resolution for 'config.txt'.
+[main efadc4f] Merge branch 'hard-mode'
+$ ls .git/rr-cache
+de646094096668ddb144d8f3859ad43c93860461
+```
+
+`git rerere diff` shows the resolution so far, as a diff from the conflict. At commit time rerere stored the pair: conflict (the *preimage*) and fix (the *postimage*), in a folder of `.git/rr-cache` named after a hash of the conflict.
+
+Now say the team decides to hold the merge back. Mitu throws it away, and later merges again:
+
+```console run
+$ git reset -q --hard HEAD~1
+$ git merge hard-mode
+Auto-merging config.txt
+CONFLICT (content): Merge conflict in config.txt
+Resolved 'config.txt' using previous resolution.
+Automatic merge failed; fix conflicts and then commit the result.
+$ cat config.txt
+title = Space Rescue
+lives = 5
+sound = on
+speed = 8
+music = calm
+colour = red
+enemies = 12
+$ git add config.txt
+$ git commit --no-edit
+[main f262bce] Merge branch 'hard-mode'
+```
+
+`Resolved 'config.txt' using previous resolution.` The file already holds Mitu's fix, with no markers. Git still stops, so you can check rerere's work before committing; `git add` and commit and you're done. (Set `rerere.autoUpdate true` and rerere stages the file for you too.)
+
+rerere works the same during a rebase. Mitu undoes the merge and rebases `hard-mode` onto `main` instead. Replaying "Add red enemies" meets the same colour conflict:
+
+```console run
+$ git reset -q --hard HEAD~1
+$ git switch -q hard-mode
+$ git rebase -q main
+Auto-merging config.txt
+CONFLICT (content): Merge conflict in config.txt
+error: could not apply 48dccb7... Add red enemies
+hint: Resolve all conflicts manually, mark them as resolved with
+hint: "git add/rm <conflicted_files>", then run "git rebase --continue".
+hint: You can instead skip this commit: run "git rebase --skip".
+hint: To abort and get back to the state before "git rebase", run "git rebase --abort".
+Resolved 'config.txt' using previous resolution.
+Could not apply 48dccb7... Add red enemies
+$ git add config.txt
+$ git rebase --continue
+[detached HEAD a7ab68e] Add red enemies
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+$ git log --oneline --graph --all
+* a7ab68e (HEAD -> hard-mode) Add red enemies
+* a145890 Make the ship faster
+* 5623977 (main) Paint the ship green
+* 019d375 Give players five lives
+* ce70e57 Start the game
+```
+
+The conflict markers here were labelled differently (a rebase names the sides by commit, not by branch), but rerere ignores the labels and the order of the two sides, so the recorded fix still matched.
+
+| Command | What it does |
+| --- | --- |
+| `git config --global rerere.enabled true` | Turn rerere on everywhere |
+| `git rerere status` | Files with conflicts rerere is tracking |
+| `git rerere diff` | Your resolution so far, as a diff from the conflict |
+| `git rerere forget <file>` | Drop a recorded resolution that was wrong |
+| `rerere.autoUpdate true` | Also stage files rerere resolved |
+
+Records are local to your repository and are cleaned up by `git gc`: resolved ones after 60 days (`gc.rerereResolved`), unresolved ones after 15 (`gc.rerereUnresolved`).
+
+<Callout kind="warn" title="rerere repeats mistakes too">
+If you record a bad resolution, rerere will happily apply it again. Read the file before you commit, and if it's wrong, run <code>git rerere forget config.txt</code>, fix it by hand and commit, which records the new resolution.
+</Callout>
+
+## How rebase replays your commits
+
+Station 2·6 said rebase "replays" your commits onto a new base. Here's what that means exactly.
+
+Mitu's `sound` branch has three commits. One of them, "Fix typo in README", was so useful that it was cherry-picked onto `main` already:
+
+```console run setup=k4-patches
+$ git log --oneline --graph --all
+* a4f092b (HEAD -> main) Add speed setting
+* 7492816 Fix typo in README
+| * 5aa2930 (sound) Add music
+| * ca22e50 Fix typo in README
+| * f59b120 Add jump sound
+|/
+* 793d4b7 Start the game
+```
+
+Since Git 2.26, `git rebase` works like this:
+
+1. List the commits to replay: those on your branch that aren't on the new base (`main..sound`), oldest first, leaving out merge commits.
+2. **Drop any commit whose change is already on the new base**, compared by *patch id* (below).
+3. Detach HEAD at the new base.
+4. **Cherry-pick** each remaining commit in turn. Each cherry-pick is a small three-way merge: base = the commit's parent, ours = HEAD so far, theirs = the commit. That's why a rebase can stop on a conflict in any commit, and why ort and rerere help there too.
+5. Point the branch at the last new commit and reattach HEAD.
+
+(Older Git used a different backend that turned commits into patches and applied them like `git am`; you can still ask for it with `--apply`, but the merge-based one handles renames better.)
+
+### Patch ids: spotting the same change
+
+A **patch id** is a hash of a commit's *diff*, ignoring line numbers and whitespace. Two commits that make the same change have the same patch id, even with different ids, parents, dates or messages:
+
+```console run
+$ git show sound~1 > ../typo-on-sound.diff
+$ git show main~1 > ../typo-on-main.diff
+$ git patch-id < ../typo-on-sound.diff
+0761d3830ac63cf2da7670e91e1a2a990718073b ca22e50af47a6366598b15d7793fd6f81e3f8ebc
+$ git patch-id < ../typo-on-main.diff
+0761d3830ac63cf2da7670e91e1a2a990718073b 7492816af9d4689b3d17d5b83d3f197a57191ccf
+$ git cherry -v main sound
++ f59b12018132c89ec920b768af24345f65e909db Add jump sound
+- ca22e50af47a6366598b15d7793fd6f81e3f8ebc Fix typo in README
++ 5aa29304593b7ae07a499874352603c0d37700f4 Add music
+```
+
+`git patch-id` reads a diff (here saved from `git show`; usually you'd pipe it straight in, as in `git show sound~1 | git patch-id`) and prints the patch id, then the commit id: the two typo fixes share `0761d38...`. `git cherry -v main sound` uses patch ids to list `sound`'s commits with `+` (not on `main` yet) or `-` (an equal change is already on `main`). Now the rebase:
+
+```console run
+$ git switch -q sound
+$ git rebase -q main
+hint: use --reapply-cherry-picks to include skipped commits
+hint: Disable this message with "git config advice.skippedCherryPicks false"
+$ git reflog -5
+fb430d7 (HEAD -> sound) HEAD@{0}: rebase (finish): returning to refs/heads/sound
+fb430d7 (HEAD -> sound) HEAD@{1}: rebase (pick): Add music
+5bf6ba8 HEAD@{2}: rebase (pick): Add jump sound
+a4f092b (main) HEAD@{3}: rebase (start): checkout main
+5aa2930 HEAD@{4}: checkout: moving from main to sound
+```
+
+With `-q` the progress lines and the first line of the message (`warning: skipped previously applied commit ca22e50`) are hidden, but the hints still show. The reflog shows the steps from the list above, oldest at the bottom: `rebase (start)` checks out `main`, then one `rebase (pick)` per commit, then `rebase (finish)`. The typo fix was skipped, so `sound` doesn't end up with the same change twice.
+
+```console run
+$ git log --format='%h  written %ad  committed %cd  %s' --date=format:%H:%M -4
+fb430d7  written 09:09  committed 09:20  Add music
+5bf6ba8  written 09:07  committed 09:20  Add jump sound
+a4f092b  written 09:12  committed 09:12  Add speed setting
+7492816  written 09:08  committed 09:11  Fix typo in README
+```
+
+Each commit has two dates. The **author date** (`%ad`) is when the change was first written, and a rebase keeps it. The **committer date** (`%cd`) is when this commit object was made, and a rebase sets it to now. The cherry-picked typo fix on `main` shows the same thing: written at 09:08 on `sound`, committed at 09:11 on `main`.
+
+<Callout kind="core" title="Why rebased commits get new ids">
+A commit's id is a hash of its tree, its parents, its author and committer lines and its message. Rebasing changes the parent and the committer date (and often the tree), so every replayed commit is a new object with a new id. The old ones are still there, reachable from the reflog, until garbage collection (station 6·3) removes them.
+</Callout>
+
+## Try it
+
+The game repository with `main` and `hard-mode` diverged, ready to merge. The playground supports `merge-base`, `merge` with `-X ours` and `-X theirs`, `merge --abort`, `rebase` and `cherry-pick`. It doesn't model `rerere`, `merge-tree` or `-s ours`; try those in a real terminal.
+
+<Lab title="Two branches that disagree about the ship's colour"
+  setup={['git init', 'printf "title = Space Rescue\\nlives = 3\\nsound = on\\nspeed = 5\\nmusic = calm\\ncolour = blue\\n" > config.txt', 'git add config.txt', 'git commit -m "Start the game"', 'git switch -c hard-mode', 'sed -i "s/speed = 5/speed = 8/" config.txt', 'git commit -am "Make the ship faster"', 'sed -i "s/colour = blue/colour = red/" config.txt', 'git commit -am "Paint the ship red"', 'git switch main', 'sed -i "s/lives = 3/lives = 5/" config.txt', 'git commit -am "Give players five lives"', 'sed -i "s/colour = blue/colour = green/" config.txt', 'git commit -am "Paint the ship green"']}
+  intro="Try: git merge-base main hard-mode, git merge hard-mode (then cat config.txt and git merge --abort), git merge -X theirs hard-mode, git reset --hard ORIG_HEAD, git rebase main from hard-mode." />
+
+## Challenges
+
+<Lab id="k4-1" title="Let their side win the conflict"
+  ask="Merge <b>hard-mode</b> into <b>main</b> in one command so that the conflicting colour line takes hard-mode's version (<code>colour = red</code>), while every change that doesn't conflict, from both sides, is kept."
+  setup={['git init', 'printf "title = Space Rescue\\nlives = 3\\nsound = on\\nspeed = 5\\nmusic = calm\\ncolour = blue\\n" > config.txt', 'git add config.txt', 'git commit -m "Start the game"', 'git switch -c hard-mode', 'sed -i "s/speed = 5/speed = 8/" config.txt', 'git commit -am "Make the ship faster"', 'sed -i "s/colour = blue/colour = red/" config.txt', 'git commit -am "Paint the ship red"', 'git switch main', 'sed -i "s/lives = 3/lives = 5/" config.txt', 'git commit -am "Give players five lives"', 'sed -i "s/colour = blue/colour = green/" config.txt', 'git commit -am "Paint the ship green"']}
+  goal={[
+    ['main ends in a merge commit', 'g.parents("main") === 2'],
+    ['No merge is left half done', 'g.busy() === null'],
+    ['The ship is red', 'g.file("config.txt", "main").indexOf("colour = red") >= 0 && g.file("config.txt", "main").indexOf("green") < 0'],
+    ['Your five lives and their speed 8 are both kept', 'g.file("config.txt", "main").indexOf("lives = 5") >= 0 && g.file("config.txt", "main").indexOf("speed = 8") >= 0'],
+  ]}
+  hint="A strategy option settles conflicting hunks: git merge -X theirs hard-mode -m 'Merge hard-mode'"
+  solution={['git merge -X theirs hard-mode -m "Merge hard-mode"']} />
+
+<Lab id="k4-2" title="Keep your colour, take their speed"
+  ask="Same two branches. This time merge <b>hard-mode</b> into <b>main</b> so the ship stays <b>green</b>, but hard-mode's faster speed (<code>speed = 8</code>) still comes in. Don't edit any file by hand."
+  setup={['git init', 'printf "title = Space Rescue\\nlives = 3\\nsound = on\\nspeed = 5\\nmusic = calm\\ncolour = blue\\n" > config.txt', 'git add config.txt', 'git commit -m "Start the game"', 'git switch -c hard-mode', 'sed -i "s/speed = 5/speed = 8/" config.txt', 'git commit -am "Make the ship faster"', 'sed -i "s/colour = blue/colour = red/" config.txt', 'git commit -am "Paint the ship red"', 'git switch main', 'sed -i "s/lives = 3/lives = 5/" config.txt', 'git commit -am "Give players five lives"', 'sed -i "s/colour = blue/colour = green/" config.txt', 'git commit -am "Paint the ship green"']}
+  goal={[
+    ['main ends in a merge commit that includes hard-mode', 'g.parents("main") === 2 && g.ancestor("hard-mode", "main")'],
+    ['The ship is still green', 'g.file("config.txt", "main").indexOf("colour = green") >= 0 && g.file("config.txt", "main").indexOf("red") < 0'],
+    ['The speed is 8', 'g.file("config.txt", "main").indexOf("speed = 8") >= 0'],
+  ]}
+  hint="-X ours settles conflicts your way but still merges clean changes. (-s ours would throw away speed = 8 too.)"
+  solution={['git merge -X ours hard-mode -m "Merge hard-mode, keep green"']} />
+
+<Lab id="k4-3" title="Rebase and let Git skip the duplicate"
+  ask="The typo fix on <b>sound</b> was already cherry-picked onto <b>main</b>. Rebase <b>sound</b> onto <b>main</b>. Afterwards sound must be a straight line on top of main, and the typo fix must appear only once in its history."
+  setup={['git init', 'echo "A tiny game abuot astronauts" > README.md', 'echo "lives = 3" > config.txt', 'git add .', 'git commit -m "Start the game"', 'git switch -c sound', 'echo "jump = jump.wav" > sounds.txt', 'git add sounds.txt', 'git commit -m "Add jump sound"', 'sed -i "s/abuot/about/" README.md', 'git commit -am "Fix typo in README"', 'echo "music = theme.ogg" >> sounds.txt', 'git commit -am "Add music"', 'git switch main', 'git cherry-pick sound~1', 'echo "speed = 5" >> config.txt', 'git commit -am "Add speed setting"', 'git switch sound']}
+  goal={[
+    ['sound now sits on top of main', 'g.ancestor("main", "sound")'],
+    ['sound has no merge commits', 'g.linear("sound")'],
+    ['Fix typo in README appears exactly once', 'g.msgs("sound").filter(function (m) { return m === "Fix typo in README"; }).length === 1'],
+    ['Both sound commits were replayed', 'g.only("sound", "main") === 2'],
+  ]}
+  hint="You're on sound. git rebase main replays its commits, dropping the one whose patch is already on main."
+  solution={['git rebase main']} />
+
+## When things go wrong
+
+- **`-X ours` or `-X theirs` lost a line you wanted.** The whole conflicting hunk went one way. Undo with `git reset --hard ORIG_HEAD` (if you haven't pushed) and merge normally, resolving by hand.
+- **You typed `-s theirs`.** Git answers `Could not find merge strategy 'theirs'`. You meant `-X theirs` (an option to ort).
+- **A merge in a criss-cross history shows odd, nested conflict markers.** The virtual merge base itself had a conflict. Resolve the outer conflict as usual; next time, avoid merging both ways between long-lived branches.
+- **rerere applied an old, wrong fix.** `git rerere forget <file>`, then `git checkout -m <file>` to bring back the conflict markers, and resolve again.
+- **A rebase stops on a commit you thought was already upstream.** Patch ids only match when the change is *identical*. If someone tweaked it when cherry-picking, the patch differs and Git replays it; usually you resolve by taking upstream's version, or `git rebase --skip` that commit if it's truly redundant.
+
+## Quiz
+
+<Quiz q={[
+  {q: 'Base has colour = blue. main changed it to green and also changed lives on a far-away line. hard-mode changed colour to red. What does a plain git merge hard-mode do?', o: ['Takes red, because theirs wins', 'Takes green, because ours wins', 'Merges the lives change and stops with a conflict on colour', 'Stops with conflicts on both lines'], a: 2, w: 'Only overlapping changes conflict. The lives line changed on one side only, so it merges cleanly.'},
+  {q: 'What is the difference between git merge -X ours and git merge -s ours?', o: ['There is none', '-X ours merges clean changes and settles conflicts your way; -s ours ignores the other side completely', '-s ours merges clean changes; -X ours ignores the other side', '-X ours deletes the other branch'], a: 1, w: '-X passes an option to the ort strategy. -s picks a whole strategy, and the ours strategy keeps your tree exactly.'},
+  {q: 'git merge-base --all A B prints two commits. What does that mean?', o: ['The repository is corrupt', 'A and B have no common history', 'There was a criss-cross merge, so there are two equally good common ancestors', 'One of them is a merge commit'], a: 2, w: 'Neither base is an ancestor of the other. ort merges them into a virtual merge base before the real merge.'},
+  {q: 'With rerere enabled, you resolved a conflict and committed. Later the same conflict appears in a rebase. What happens?', o: ['rerere applies your recorded fix, and Git still stops so you can check and git add', 'The rebase skips that commit', 'rerere commits the fix for you without stopping', 'Nothing: rerere only works for merges'], a: 0, w: 'Resolved ... using previous resolution. You still review, git add (unless rerere.autoUpdate is on) and continue.'},
+  {q: 'Why did git rebase say: skipped previously applied commit?', o: ['That commit had a conflict', 'That commit was a merge commit', 'That commit was empty', 'A commit with the same patch id was already on the new base'], a: 3, w: 'Rebase compares patch ids and leaves out commits whose change is already upstream, for example after a cherry-pick.'},
+]} />
+
+## Exercises
+
+<details>
+<summary>1. Predict the merge</summary>
+
+Base file: `a`, `b`, `c`, `d`, `e` (one per line). Ours changes `b` to `B`. Theirs changes `d` to `D` and deletes `e`. What does a plain merge give, and does it conflict?
+
+Answer: `a`, `B`, `c`, `D`, and no `e`, with no conflict. The changes are separated by the unchanged line `c`, so they don't overlap. If theirs had changed `c` instead of `d`, the two changes would sit right next to each other and Git would report a conflict.
+</details>
+
+<details>
+<summary>2. Try every strategy option on a throwaway branch</summary>
+
+Make a test repository with one file where two branches change the same line and different lines. Merge with plain `git merge`, then `git merge --abort`. Then try `-X ours`, `-X theirs` and `-s ours`, running `git reset --hard ORIG_HEAD` between them and `cat` on the file after each. Write down which lines each one kept.
+
+Answer: plain merge stops on the shared line and merges the others; `-X ours` and `-X theirs` merge the others and settle the shared line one way; `-s ours` keeps your file exactly, so none of the other side's changes appear, yet `git log --graph` shows a merge.
+</details>
+
+<details>
+<summary>3. Find duplicate commits before a rebase</summary>
+
+How can you see, before rebasing `feature` onto `main`, which of its commits are already on `main` in some form?
+
+Answer: `git cherry -v main feature`. Lines starting with `-` have an equal patch on `main` and will be skipped; `+` lines will be replayed. `git log --oneline --cherry-pick --right-only main...feature` gives the list of commits that will be replayed, too.
+</details>
+
+## Build: one conflict, resolved once and replayed by rerere
+
+On your own computer:
+
+1. Turn on rerere and better conflict markers for every repository:
+
+   ```console
+   $ git config --global rerere.enabled true
+   $ git config --global merge.conflictStyle zdiff3
+   ```
+
+2. Make a test repository with a `config.txt` of five or six settings, one per line, and commit it.
+3. Make a branch `hard-mode` that changes one setting and the colour; on `main`, change a different setting and the colour to something else.
+4. Run `git merge-base main hard-mode` and `git merge-tree --write-tree main hard-mode` to predict the result.
+5. `git merge hard-mode`. Read the three-part conflict block, check `git ls-files --stage`, and look at `git show :1:config.txt`, `:2:` and `:3:`.
+6. Resolve it, check `git rerere diff`, then `git add` and `git commit`. Watch for `Recorded resolution`.
+7. Throw the merge away with `git reset --hard HEAD~1` and merge again. You should see `Resolved 'config.txt' using previous resolution.`
+8. Reset again, switch to `hard-mode` and `git rebase main`: rerere fixes the same conflict during the rebase. Finish with `git add` and `git rebase --continue`, then look at `git reflog` to see one `rebase (pick)` per commit.
+
+| Command | What it does |
+| --- | --- |
+| `git merge-base A B` (`--all`) | The best common ancestor (all of them) |
+| `git merge-base --is-ancestor A B` | Exit status 0 if A is in B's history |
+| `git merge-tree --write-tree A B` | Do a merge in memory and report the result |
+| `git ls-files --stage` / `git show :2:file` | See the conflict stages in the index |
+| `git merge -X ours` / `-X theirs` | Settle conflicting hunks one way, merge the rest |
+| `git merge -s ours` | Record a merge but keep your tree exactly |
+| `git config rerere.enabled true` | Remember conflict resolutions |
+| `git rerere status` / `diff` / `forget` | Inspect or drop recorded resolutions |
+| `git patch-id`, `git cherry -v A B` | Compare commits by their change, not their id |

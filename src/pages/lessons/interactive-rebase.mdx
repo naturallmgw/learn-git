@@ -1,0 +1,684 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Interactive rebase: rewrite your history"
+line: b
+module: b7
+meta: "about 55 minutes · real Git sessions · 1 playground · 4 challenges · 5-question quiz · 3 exercises"
+lede: "Real work is messy: commits called wip, typo fixes for typos you made an hour ago, a file you forgot. Interactive rebase lets you tidy all of that before anyone else sees it. You get a to-do list of your commits and decide what happens to each one: keep it, rename it, melt it into another, move it, split it or throw it away."
+---
+import Fig from '../../components/Fig.astro';
+import Lab from '../../components/Lab.astro';
+import Quiz from '../../components/Quiz.astro';
+import Callout from '../../components/Callout.astro';
+
+## The picture
+
+<Fig name="b7-cleanup" caption="Top: Mitu's <code>feature/levels</code> branch, seven commits in the order they happened. Under each one, what the to-do list tells Git to do with it. Bottom: after <code>git rebase -i main</code> the branch holds three clean commits. They are new commits with new ids; the old seven are left behind." />
+
+Three ideas carry this lesson:
+
+1. **An interactive rebase is a rebase with a to-do list you can edit.** Git lists the commits it is about to replay, oldest first, one line each. You change the word at the start of a line (`pick`, `reword`, `squash`, `fixup`, `edit`, `drop`), or move lines around, then save. Git carries out the list from top to bottom.
+2. **Every rewritten commit is a new commit.** Exactly as in station 6, changing a commit's message, contents or parent gives it a new id, and every commit after it gets a new id too. Nothing is edited in place.
+3. **Tidy only what you haven't shared**, or what only you work on. Cleaning your own branch before a pull request is the classic use. Rewriting `main`, or a branch your teammates have pulled, breaks their copies.
+
+## A messy branch
+
+Mitu is adding levels to Star Catcher, a small game. While working, Mitu committed whenever something worked, which is a good habit. But the branch now tells a confusing story:
+
+```console run setup=b7-game
+$ git log --oneline
+a76b7ef (HEAD -> feature/levels) level select
+512ea1d Add debug prints
+f59bdfb oops forgot file
+4c29632 Add level 2
+0c541a3 Fix typo in level 1
+1112d12 wip
+1001d3c Add level 1
+e459b56 (main) Add the player
+f2f61b6 Start Star Catcher
+```
+
+Seven commits on `feature/levels`, newest first. A reviewer would have to read `wip` (it adds the level 1 music), a typo fix for a mistake made two commits earlier, a forgotten file, debug output that must never ship, and a vague message. What Mitu actually did was three things: add level 1, add level 2, add a level select menu. Interactive rebase can make the history say exactly that.
+
+## Opening the to-do list
+
+Start an interactive rebase with `-i` (or `--interactive`) and name the commit to rebase onto, the same way as a plain rebase. Every commit on your branch after that point goes into the list:
+
+```console run seqedit=b7-show
+$ git rebase -i -q main
+pick 1001d3c Add level 1
+pick 1112d12 wip
+pick 0c541a3 Fix typo in level 1
+pick 4c29632 Add level 2
+pick f59bdfb oops forgot file
+pick 512ea1d Add debug prints
+pick a76b7ef level select
+
+# Rebase e459b56..a76b7ef onto e459b56 (7 commands)
+#
+# Commands:
+# p, pick <commit> = use commit
+# r, reword <commit> = use commit, but edit the commit message
+# e, edit <commit> = use commit, but stop for amending
+# s, squash <commit> = use commit, but meld into previous commit
+# f, fixup [-C | -c] <commit> = like "squash" but keep only the previous
+#                    commit's log message, unless -C is used, in which case
+#                    keep only this commit's message; -c is same as -C but
+#                    opens the editor
+# x, exec <command> = run command (the rest of the line) using shell
+# b, break = stop here (continue rebase later with 'git rebase --continue')
+# d, drop <commit> = remove commit
+# l, label <label> = label current HEAD with a name
+# t, reset <label> = reset HEAD to a label
+# m, merge [-C <commit> | -c <commit>] <label> [# <oneline>]
+#         create a merge commit using the original merge commit's
+#         message (or the oneline, if no original merge commit was
+#         specified); use -c <commit> to reword the commit message
+# u, update-ref <ref> = track a placeholder for the <ref> to be updated
+#                       to this position in the new commits. The <ref> is
+#                       updated at the end of the rebase
+#
+# These lines can be re-ordered; they are executed from top to bottom.
+#
+# If you remove a line here THAT COMMIT WILL BE LOST.
+#
+# However, if you remove everything, the rebase will be aborted.
+#
+```
+
+On your computer, `git rebase -i main` opens this **to-do list** (Git calls it the *todo* file) in your editor, the one you chose in line 1, station 2. In these sessions a small script plays the part of the editor, so you can see exactly what it was given. (`-q`, quiet, only hides Git's progress lines; you can leave it out.)
+
+Read it carefully:
+
+- **Oldest first.** The list runs the opposite way to `git log`. The top line is the first commit Git will replay.
+- **One command per line**: a word, the short id, and the subject (the subject is only there to help you; Git goes by the id).
+- **Lines starting with `#` are comments**, ignored. They're a built-in cheat sheet.
+- Left as it is, all `pick`, the list replays every commit unchanged. Git is clever enough to notice nothing changed and keeps the same ids.
+
+Edit the list, **save the file and close the editor**, and Git starts working through it. Closing the editor without saving changes keeps the list as it was. To cancel, delete every line that isn't a comment, then save: an empty list aborts the rebase.
+
+<Callout kind="tip" title="Which commits go in the list?">
+<code>git rebase -i main</code> lists your branch's commits that aren't on <code>main</code>. You can name any commit instead: <code>git rebase -i HEAD~3</code> lists the last three commits (the ones after <code>HEAD~3</code>), and <code>git rebase -i --root</code> lists every commit back to the very first. Pick the oldest commit you want to change, and rebase onto its parent.
+</Callout>
+
+## The commands
+
+| Command | Short | What happens to the commit |
+| --- | --- | --- |
+| `pick` | `p` | Kept as it is (replayed on its new parent) |
+| `reword` | `r` | Kept, but Git opens the editor so you can change its message |
+| `squash` | `s` | Melted into the commit on the line above; Git opens the editor with both messages so you can combine them |
+| `fixup` | `f` | Melted into the commit above, and its own message thrown away |
+| `edit` | `e` | Replayed, then Git stops so you can change it (amend it, split it) before going on |
+| `drop` | `d` | Left out. Deleting the line does the same |
+| `exec` | `x` | Not a commit: runs a shell command at that point (for example your tests). If the command fails, the rebase stops |
+| `break` | `b` | Not a commit: stops there, so you can look around; `git rebase --continue` goes on |
+
+`label`, `reset`, `merge` and `update-ref` are for rebasing branches that contain merges (`git rebase -i --rebase-merges`) and for moving other branches along with this one (`--update-refs`, Git 2.38 and later). You won't need them often.
+
+The sections below try each command on the same messy branch. Every session starts again from the seven commits above, so you can compare.
+
+## reword: fix a message
+
+`level select` doesn't say what the commit does. Mark it `reword` and save. Git replays the commits, and when it reaches that one it opens your editor a second time, now with the commit's message. Mitu writes a proper subject and a body, saves and closes:
+
+```console run setup=b7-game seqedit=b7-reword edit=b7-reword-msg
+$ git rebase -i -q main
+[detached HEAD 83e6a16] Add a level select menu
+ Date: Thu Jan 1 09:19:00 2026 +0600
+ 1 file changed, 1 insertion(+)
+ create mode 100644 menu.txt
+$ git log --oneline -3
+83e6a16 (HEAD -> feature/levels) Add a level select menu
+512ea1d Add debug prints
+f59bdfb oops forgot file
+$ git log -1
+commit 83e6a1604f24da7f32168da4dbe1e4ac1c5ccbbb (HEAD -> feature/levels)
+Author: Mitu Akter <mitu@example.com>
+Date:   Thu Jan 1 09:19:00 2026 +0600
+
+    Add a level select menu
+
+    Players can now pick level 1 or 2 from the start screen.
+```
+
+The to-do list was:
+
+```
+pick 1001d3c Add level 1
+pick 1112d12 wip
+pick 0c541a3 Fix typo in level 1
+pick 4c29632 Add level 2
+pick f59bdfb oops forgot file
+pick 512ea1d Add debug prints
+reword a76b7ef level select
+```
+
+Only the last commit changed, so only it has a new id; the six above it were untouched. (`[detached HEAD ...]` appears because, during any rebase, Git builds the new commits on a detached HEAD and moves the branch name at the end.)
+
+<Callout kind="note" title="Only the newest commit? Use amend">
+To change the message of the <b>last</b> commit, <code>git commit --amend</code> (line 4, station 2) is quicker. Interactive rebase is for messages further back, or for several at once.
+</Callout>
+
+## squash: melt two commits into one
+
+`oops forgot file` adds `enemies.txt`, which belongs in `Add level 2`, the commit just before it. Change its `pick` to `squash` and Git combines the two: the changes of both, in one commit. Then it opens the editor with **both** messages, so you can write the combined message. Here the editor script prints what it was given, then saves a better message:
+
+```console run setup=b7-game seqedit=b7-squash edit=b7-squash-msg
+$ git rebase -i -q main
+# This is a combination of 2 commits.
+# This is the 1st commit message:
+
+Add level 2
+
+# This is the commit message #2:
+
+oops forgot file
+
+# Please enter the commit message for your changes. Lines starting
+# with '#' will be ignored, and an empty message aborts the commit.
+#
+# Date:      Thu Jan 1 09:13:00 2026 +0600
+#
+# interactive rebase in progress; onto e459b56
+# Last commands done (5 commands done):
+#    pick 4c29632 Add level 2
+#    squash f59bdfb oops forgot file
+# Next commands to do (2 remaining commands):
+#    pick 512ea1d Add debug prints
+#    pick a76b7ef level select
+# You are currently rebasing branch 'feature/levels' on 'e459b56'.
+#
+# Changes to be committed:
+#	modified:   README.md
+#	new file:   enemies.txt
+#	modified:   levels.txt
+#
+[detached HEAD cf67d0d] Add level 2
+ Date: Thu Jan 1 09:13:00 2026 +0600
+ 3 files changed, 4 insertions(+)
+ create mode 100644 enemies.txt
+```
+
+The editor got both messages, with plenty of help in `#` comment lines (Git ignores those). Mitu replaced it all with one message and saved:
+
+```
+Add level 2
+
+Level 2 has five stars, wind and two comets.
+```
+
+The rebase carried on with the rest of the list:
+
+```console run
+$ git log --oneline main..
+75ff24f (HEAD -> feature/levels) level select
+4605b8d Add debug prints
+cf67d0d Add level 2
+0c541a3 Fix typo in level 1
+1112d12 wip
+1001d3c Add level 1
+```
+
+Six commits now, and `Add level 2` holds `enemies.txt` (3 files changed). `git log main..` lists only the commits on this branch that aren't on `main` (line 5, station 1 explains ranges). The squashed commit keeps the author and date of the first commit.
+
+A `squash` line always melts into the line **above** it, after any reordering. A `squash` on the very first line has nothing above it, and Git refuses to start.
+
+## fixup and drop: melt quietly, throw away
+
+Most of the time you don't want the second message at all: "oops forgot file" adds nothing. That's `fixup`: the same melting as `squash`, but Git keeps only the first commit's message and doesn't open the editor. And the debug prints must go: that's `drop`. Here the editor script prints the list after changing it:
+
+```console run setup=b7-game seqedit=b7-fixup-drop
+$ git rebase -i -q main
+pick 1001d3c Add level 1
+pick 1112d12 wip
+pick 0c541a3 Fix typo in level 1
+pick 4c29632 Add level 2
+fixup f59bdfb oops forgot file
+drop 512ea1d Add debug prints
+pick a76b7ef level select
+$ git log --oneline main..
+ad7b4d0 (HEAD -> feature/levels) level select
+bf150f8 Add level 2
+0c541a3 Fix typo in level 1
+1112d12 wip
+1001d3c Add level 1
+$ ls
+README.md
+enemies.txt
+levels.txt
+menu.txt
+music.txt
+player.txt
+```
+
+No editor opened, `debug.txt` is gone from the folder and from history, and `enemies.txt` is now part of `Add level 2`.
+
+Dropping a commit removes **its changes**, not just its message. If a later commit depends on a dropped one (say it edits a line the dropped commit added), the later commit can't be replayed cleanly and Git stops with a conflict. Then fix it as in station 6, or `git rebase --abort` and keep the commit.
+
+<Callout kind="tip" title="fixup -C and fixup -c">
+Sometimes the <i>second</i> commit has the better message. <code>fixup -C abc1234</code> melts the commit in but keeps <b>its</b> message instead of the one above; <code>fixup -c</code> does the same and opens the editor so you can adjust it. These need Git 2.32 or later.
+</Callout>
+
+### Undoing a whole interactive rebase
+
+Didn't like the result? An interactive rebase is undone the same way as any rebase (station 6): `ORIG_HEAD` remembers where the branch was before, and the reflog lists every step.
+
+```console run
+$ git reflog -3
+ad7b4d0 (HEAD -> feature/levels) HEAD@{0}: rebase (finish): returning to refs/heads/feature/levels
+ad7b4d0 (HEAD -> feature/levels) HEAD@{1}: rebase (pick): level select
+bf150f8 HEAD@{2}: rebase (fixup): Add level 2
+$ git reset --hard ORIG_HEAD
+HEAD is now at a76b7ef level select
+```
+
+Back to `a76b7ef`, the original seven commits, debug prints and all. This is why you can experiment with interactive rebase without fear: the old commits are still there for weeks (line 4, station 4).
+
+## Reordering commits
+
+Lines run top to bottom, so **moving a line moves the commit**. `Fix typo in level 1` fixes a mistake made in `Add level 1`, but `wip` sits between them, so a `fixup` on the typo line would melt it into `wip`. Move the line up first, so it sits right under `Add level 1`, then make it a fixup:
+
+```console run setup=b7-game seqedit=b7-reorder
+$ git rebase -i -q main
+pick 1001d3c Add level 1
+fixup 0c541a3 Fix typo in level 1
+pick 1112d12 wip
+pick 4c29632 Add level 2
+pick f59bdfb oops forgot file
+pick 512ea1d Add debug prints
+pick a76b7ef level select
+$ git log --oneline main..
+f48e0d2 (HEAD -> feature/levels) level select
+e974cf9 Add debug prints
+cb2288f oops forgot file
+2a10226 Add level 2
+d36130c wip
+f6dff35 Add level 1
+$ git show HEAD~4 --stat
+commit d36130cb6bb20fb49c89bb385dffa328ee999a76
+Author: Mitu Akter <mitu@example.com>
+Date:   Thu Jan 1 09:11:00 2026 +0600
+
+    wip
+
+ music.txt | 1 +
+ 1 file changed, 1 insertion(+)
+```
+
+`Add level 1` now arrives without the typo, and every commit after it got a new id, even `wip`, whose change didn't move: its parent did.
+
+### When reordering conflicts
+
+Commits can only be moved past commits they don't depend on. Move the typo fix to the very top, **above** `Add level 1`, and Git tries to fix a typo in a file that doesn't exist yet:
+
+```console run setup=b7-game seqedit=b7-bad-order
+$ git rebase -i -q main
+CONFLICT (modify/delete): levels.txt deleted in HEAD and modified in 0c541a3 (Fix typo in level 1).  Version 0c541a3 (Fix typo in level 1) of levels.txt left in tree.
+error: could not apply 0c541a3... Fix typo in level 1
+hint: Resolve all conflicts manually, mark them as resolved with
+hint: "git add/rm <conflicted_files>", then run "git rebase --continue".
+hint: You can instead skip this commit: run "git rebase --skip".
+hint: To abort and get back to the state before "git rebase", run "git rebase --abort".
+Could not apply 0c541a3... Fix typo in level 1
+$ git rebase --abort
+$ git status
+On branch feature/levels
+nothing to commit, working tree clean
+```
+
+The same three choices as in station 6: resolve and `--continue`, `--skip`, or `--abort`. Here the order was simply wrong, so `--abort` puts everything back. The lesson: move a fix **down** to sit just after the commit it fixes, never above it.
+
+## edit: stop and change a commit
+
+`edit` replays a commit and then **stops**, with that commit checked out, so you can change it. Mitu marks `Add level 2` as `edit`:
+
+```console
+$ git rebase -i main
+Stopped at 4c29632...  Add level 2
+You can amend the commit now, with
+
+  git commit --amend
+
+Once you are satisfied with your changes, run
+
+  git rebase --continue
+```
+
+While Git is stopped you can do anything: look at files, run the game, make changes. Then:
+
+- **To change the commit**: edit files, `git add` them, `git commit --amend` (add `--no-edit` to keep the message), then `git rebase --continue`.
+- **To add a commit after it**: make an ordinary new commit, then `git rebase --continue`.
+- **To give up**: `git rebase --abort`, as always.
+
+### Splitting a commit in two
+
+`Add level 2` does two unrelated things: it adds the level, and it changes the README. To split it, stop at it with `edit`, then **undo the commit but keep its changes** with `git reset HEAD~` (a mixed reset, line 4, station 2). The changes come back as unstaged edits, and you commit them again in as many pieces as you like:
+
+```console run setup=b7-game before=b7-start-edit
+$ git status
+interactive rebase in progress; onto e459b56
+Last commands done (4 commands done):
+   pick 0c541a3 Fix typo in level 1
+   edit 4c29632 Add level 2
+  (see more in file /home/mitu/game/.git/rebase-merge/done)
+Next commands to do (3 remaining commands):
+   pick f59bdfb oops forgot file
+   pick 512ea1d Add debug prints
+  (use "git rebase --edit-todo" to view and edit)
+You are currently editing a commit while rebasing branch 'feature/levels' on 'e459b56'.
+  (use "git commit --amend" to amend the current commit)
+  (use "git rebase --continue" once you are satisfied with your changes)
+
+nothing to commit, working tree clean
+$ git show --stat
+commit 4c29632c84feaab05c0f44b583b013e0b754aece (HEAD)
+Author: Mitu Akter <mitu@example.com>
+Date:   Thu Jan 1 09:13:00 2026 +0600
+
+    Add level 2
+
+ README.md  | 2 ++
+ levels.txt | 1 +
+ 2 files changed, 3 insertions(+)
+$ git reset HEAD~
+Unstaged changes after reset:
+M	README.md
+M	levels.txt
+$ git status -s
+ M README.md
+ M levels.txt
+$ git add levels.txt
+$ git commit -m "Add level 2"
+[detached HEAD e9e8da0] Add level 2
+ 1 file changed, 1 insertion(+)
+$ git add README.md
+$ git commit -m "Say in the README that there are two levels"
+[detached HEAD 87ed0a4] Say in the README that there are two levels
+ 1 file changed, 2 insertions(+)
+$ git rebase --continue
+$ git log --oneline main..
+e1a55c7 (HEAD -> feature/levels) level select
+1a44c96 Add debug prints
+54cda35 oops forgot file
+87ed0a4 Say in the README that there are two levels
+e9e8da0 Add level 2
+0c541a3 Fix typo in level 1
+1112d12 wip
+1001d3c Add level 1
+```
+
+One commit became two, and the rest of the list was replayed on top. If both changes were in the **same** file, `git add -p` (line 1, station 5) lets you stage part of the file for the first commit. The playground can't do `add -p`, but your real Git can.
+
+<Callout kind="warn" title="Don't forget the second half">
+After <code>git reset HEAD~</code>, commit everything you want to keep before <code>git rebase --continue</code>. If changes are left over, Git refuses to go on. Unstaged leftovers give a confusing message, <code>You must edit all merge conflicts and then mark them as resolved using git add</code>, even though there's no conflict; staged ones give <code>You have uncommitted changes in your working tree</code>. Check that <code>git status</code> shows nothing to commit before you continue.
+</Callout>
+
+`git rebase --edit-todo` (mentioned in the status above) opens the rest of the to-do list while you're stopped, so you can change your mind about the commits still to come.
+
+## Fixup commits and --autosquash
+
+Often you notice a mistake in an older commit while you're working on something else. Mitu decides level 2 should have six stars, not five. That change belongs in `Add level 2`, three commits back. Instead of rebasing right away, commit the fix with `--fixup` and the id of the commit it belongs to:
+
+```console run setup=b7-game
+$ sed -i 's/five stars/six stars/' levels.txt
+$ git commit -a --fixup 4c29632
+[feature/levels d741279] fixup! Add level 2
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+$ git log --oneline -3
+d741279 (HEAD -> feature/levels) fixup! Add level 2
+a76b7ef level select
+512ea1d Add debug prints
+```
+
+Git wrote the message for you: `fixup! ` plus the target's subject. Later, `git rebase -i --autosquash` reads those messages and builds the to-do list with each fixup commit already moved under its target and marked `fixup`. You only have to save:
+
+```console run seqedit=b7-show show=8
+$ git rebase -i -q --autosquash main
+pick 1001d3c Add level 1
+pick 1112d12 wip
+pick 0c541a3 Fix typo in level 1
+pick 4c29632 Add level 2
+fixup d741279 fixup! Add level 2
+pick f59bdfb oops forgot file
+pick 512ea1d Add debug prints
+pick a76b7ef level select
+...
+```
+
+(The `#` help lines are the same as before.) Saved unchanged, Git runs the list:
+
+```console run
+$ git log --oneline main..
+3094b13 (HEAD -> feature/levels) level select
+3e0f193 Add debug prints
+d55704b oops forgot file
+e5eb73f Add level 2
+0c541a3 Fix typo in level 1
+1112d12 wip
+1001d3c Add level 1
+```
+
+The `fixup!` commit vanished into `Add level 2`. Related tools:
+
+| Command | What it makes |
+| --- | --- |
+| `git commit --fixup <commit>` | `fixup! subject`: melted in quietly by `--autosquash` |
+| `git commit --squash <commit>` | `squash! subject`: melted in, and the editor opens to combine the messages |
+| `git commit --fixup=amend:<commit>` | Replaces the target's message too (Git 2.32 and later) |
+| `git commit --fixup=reword:<commit>` | Only changes the target's message (Git 2.32 and later) |
+| `git config --global rebase.autoSquash true` | Makes every `git rebase -i` autosquash, so you can forget the flag |
+
+You can name the target any way from line 5, station 1: an id, `HEAD~3`, or `:/Add level 2` (the newest commit whose message matches).
+
+<Callout kind="gh">
+On a pull request, fixup commits are a polite way to answer review comments: push <code>fixup! ...</code> commits so the reviewer sees just what changed since the last review, and run <code>git rebase -i --autosquash</code> once the review is approved, just before merging.
+</Callout>
+
+## Cleaning up before a pull request
+
+Now the real thing. Mitu has already pushed `feature/levels` to GitHub (nobody else works on it) and wants to tidy it before opening a pull request. One to-do list does it all:
+
+```console run setup=b7-game-pr seqedit=b7-cleanup edit=b7-reword-msg
+$ git rebase -i -q main
+pick 5ddcdea Add level 1
+fixup 17c8f37 wip
+fixup 56ad677 Fix typo in level 1
+pick b5b1f48 Add level 2
+fixup 7f83e18 oops forgot file
+drop 5dbca8f Add debug prints
+reword 542e88c level select
+[detached HEAD d3df9d7] Add a level select menu
+ Date: Thu Jan 1 09:21:00 2026 +0600
+ 1 file changed, 1 insertion(+)
+ create mode 100644 menu.txt
+$ git log --oneline main..
+d3df9d7 (HEAD -> feature/levels) Add a level select menu
+b9a5459 Add level 2
+a1f75a5 Add level 1
+$ git diff origin/feature/levels --stat
+ debug.txt | 1 -
+ 1 file changed, 1 deletion(-)
+```
+
+(The ids differ from earlier sessions only because this repository was set up at a different time on the clock.) Two `fixup` lines in a row both melt into the `pick` above them, so `wip` and the typo fix both went into `Add level 1`. Seven commits became three, exactly as in the picture.
+
+`git diff origin/feature/levels` compares GitHub's old version of the branch with the new one: the only difference in the **files** is the dropped `debug.txt`. That's a good check after any clean-up: the history changed, the code didn't (except for what you meant to drop).
+
+Because the branch was already on GitHub, a plain push is rejected (station 6), so push the rewritten branch the careful way:
+
+```console run
+$ git push --force-with-lease
+To https://github.com/mitu/star-catcher.git
+ + 542e88c...d3df9d7 feature/levels -> feature/levels (forced update)
+```
+
+A good clean-up usually means:
+
+- **Each commit does one thing** and the project works after each one (line 1, station 8).
+- **No `wip`, `oops`, `fix typo` or `address review` commits**: fold them into the commit they belong to.
+- **Nothing that shouldn't ship**: debug output, commented-out experiments, secrets (a secret needs more than a drop if it was ever pushed: see line 4, station 5).
+- **Messages that explain why**, so `git log` and blame (line 5, station 3) are useful later.
+
+<Callout kind="gh">
+If a pull request is already open, GitHub shows a force-push in the conversation as an event saying you force-pushed the branch from one commit to another, with a <b>Compare</b> link to see the difference. Review comments on lines that changed are marked <b>Outdated</b>. Many teams instead use the <b>Squash and merge</b> button, which melts the whole pull request into one commit on <code>main</code>; cleaning up yourself lets you keep several meaningful commits instead of one.
+</Callout>
+
+<Callout kind="core">
+Under the hood, <code>git rebase -i</code> writes the list to <code>.git/rebase-merge/git-rebase-todo</code> and opens it with your <b>sequence editor</b> (the <code>sequence.editor</code> setting, or your normal editor if that isn't set). As each line is done it moves to <code>.git/rebase-merge/done</code>; that's what <code>git status</code> reads to show "Last commands done" and "Next commands to do". The course's sessions set a script as the sequence editor, which is also how tools and editors like VS Code show a friendlier to-do list.
+</Callout>
+
+## When things go wrong
+
+- **"I deleted a line by mistake and the commit is gone."** `git reset --hard ORIG_HEAD` straight after the rebase, or find the old tip in `git reflog` (just before `rebase (start)`). `git config --global rebase.missingCommitsCheck warn` (or `error`) makes Git warn you when a line disappears from the list; use `drop` when you mean it.
+- **`error: cannot 'squash' without a previous commit`.** A `squash` or `fixup` was on the first line. Run `git rebase --edit-todo`, fix the list, and `git rebase --continue`; or `git rebase --abort`.
+- **A conflict while reordering or dropping.** A commit depends on one you moved or dropped. Resolve, `git add`, `git rebase --continue`, or `--abort` and choose a different order.
+- **Stuck in the editor in Vim.** Save and close with <kbd>Esc</kbd> then `:wq`. To cancel the whole rebase from Vim, delete all lines, then `:wq`, or quit with `:cq` (Git sees the editor fail and stops).
+- **`Successfully rebased` but nothing changed.** You saved an all-`pick` list, or your editor didn't save. Check `git log`.
+- **Your branch is shared.** Don't rewrite it. Add new commits instead, or agree with your teammates first and tell them to reset to the new version.
+
+## Try it
+
+Mitu's messy branch, seven commits on `feature/levels`. Start a rebase with `git rebase -i main`: the page opens a to-do editor where you can change the words and move lines, then press Save. Watch the old stations fade and the new ones appear. `git reset --hard ORIG_HEAD` takes you back to try again.
+
+<Lab title="The messy feature/levels branch"
+  setup={['git init', 'echo "# Star Catcher" > README.md', 'git add README.md', 'git commit -m "Start Star Catcher"', 'echo "speed = 3" > player.txt', 'git add player.txt', 'git commit -m "Add the player"', 'git switch -c feature/levels', 'echo "Level 1: three strs, no wind" > levels.txt', 'git add levels.txt', 'git commit -m "Add level 1"', 'echo "level1 = calm.ogg" > music.txt', 'git add music.txt', 'git commit -m "wip"', 'sed -i "s/strs/stars/" levels.txt', 'git commit -am "Fix typo in level 1"', 'echo "Level 2: five stars, wind" >> levels.txt', 'echo "Two levels so far." >> README.md', 'git commit -am "Add level 2"', 'echo "Level 2: two comets" > enemies.txt', 'git add enemies.txt', 'git commit -m "oops forgot file"', 'echo "print(score)" > debug.txt', 'git add debug.txt', 'git commit -m "Add debug prints"', 'echo "Choose a level: 1 2" > menu.txt', 'git add menu.txt', 'git commit -m "level select"']}
+  intro="You are on feature/levels with seven messy commits. Try: git log --oneline, git rebase -i main (edit the list and Save), git log --oneline, git reset --hard ORIG_HEAD." />
+
+## Challenges
+
+<Lab id="b7-1" title="Melt one, drop one"
+  ask="Fold <b>oops forgot file</b> into <b>Add level 2</b> without keeping its message, and remove <b>Add debug prints</b> completely. Leave the other commits as they are."
+  setup={['git init', 'echo "# Star Catcher" > README.md', 'git add README.md', 'git commit -m "Start Star Catcher"', 'echo "speed = 3" > player.txt', 'git add player.txt', 'git commit -m "Add the player"', 'git switch -c feature/levels', 'echo "Level 1: three strs, no wind" > levels.txt', 'git add levels.txt', 'git commit -m "Add level 1"', 'echo "level1 = calm.ogg" > music.txt', 'git add music.txt', 'git commit -m "wip"', 'sed -i "s/strs/stars/" levels.txt', 'git commit -am "Fix typo in level 1"', 'echo "Level 2: five stars, wind" >> levels.txt', 'echo "Two levels so far." >> README.md', 'git commit -am "Add level 2"', 'echo "Level 2: two comets" > enemies.txt', 'git add enemies.txt', 'git commit -m "oops forgot file"', 'echo "print(score)" > debug.txt', 'git add debug.txt', 'git commit -m "Add debug prints"', 'echo "Choose a level: 1 2" > menu.txt', 'git add menu.txt', 'git commit -m "level select"']}
+  goal={[
+    ['The rebase is finished and you are on feature/levels', 'g.busy() === null && g.head() === "feature/levels"'],
+    ['The branch is these five commits, in order', 'JSON.stringify(g.msgs("feature/levels").slice(0, 5)) === JSON.stringify(["level select", "Add level 2", "Fix typo in level 1", "wip", "Add level 1"])'],
+    ['Add level 2 now holds enemies.txt', 'g.file("enemies.txt", "HEAD~1") === "Level 2: two comets" && g.msg("HEAD~1") === "Add level 2"'],
+    ['debug.txt is gone from the branch', 'g.file("debug.txt", "feature/levels") === null'],
+  ]}
+  hint="git rebase -i main. In the list, change pick to fixup on the oops forgot file line, and pick to drop on the Add debug prints line. Save."
+  solution={['git rebase -i main', 'todo: pick Add level 1 | pick wip | pick Fix typo in level 1 | pick Add level 2 | fixup oops forgot file | drop Add debug prints | pick level select']} />
+
+<Lab id="b7-2" title="Move the typo fix where it belongs"
+  ask="<b>Fix typo in level 1</b> fixes a mistake made in <b>Add level 1</b>, but <b>wip</b> sits between them. Fold the typo fix into Add level 1, so Add level 1 arrives with no typo, and keep every other commit."
+  setup={['git init', 'echo "# Star Catcher" > README.md', 'git add README.md', 'git commit -m "Start Star Catcher"', 'echo "speed = 3" > player.txt', 'git add player.txt', 'git commit -m "Add the player"', 'git switch -c feature/levels', 'echo "Level 1: three strs, no wind" > levels.txt', 'git add levels.txt', 'git commit -m "Add level 1"', 'echo "level1 = calm.ogg" > music.txt', 'git add music.txt', 'git commit -m "wip"', 'sed -i "s/strs/stars/" levels.txt', 'git commit -am "Fix typo in level 1"', 'echo "Level 2: five stars, wind" >> levels.txt', 'echo "Two levels so far." >> README.md', 'git commit -am "Add level 2"', 'echo "Level 2: two comets" > enemies.txt', 'git add enemies.txt', 'git commit -m "oops forgot file"', 'echo "print(score)" > debug.txt', 'git add debug.txt', 'git commit -m "Add debug prints"', 'echo "Choose a level: 1 2" > menu.txt', 'git add menu.txt', 'git commit -m "level select"']}
+  goal={[
+    ['The rebase is finished and you are on feature/levels', 'g.busy() === null && g.head() === "feature/levels"'],
+    ['The typo fix commit is gone; the others remain, in order', 'JSON.stringify(g.msgs("feature/levels").slice(0, 6)) === JSON.stringify(["level select", "Add debug prints", "oops forgot file", "Add level 2", "wip", "Add level 1"])'],
+    ['Add level 1 has no typo', 'g.file("levels.txt", "HEAD~5") === "Level 1: three stars, no wind"'],
+  ]}
+  hint="git rebase -i main. Move the Fix typo in level 1 line up so it sits directly under Add level 1, and change its pick to fixup. Save."
+  solution={['git rebase -i main', 'todo: pick Add level 1 | fixup Fix typo in level 1 | pick wip | pick Add level 2 | pick oops forgot file | pick Add debug prints | pick level select']} />
+
+<Lab id="b7-3" title="A fixup commit, autosquashed"
+  ask="Level 2 should have <b>six</b> stars. Change <code>five stars</code> to <code>six stars</code> in <code>levels.txt</code>, commit it with <code>git commit --fixup</code> aimed at <b>Add level 2</b>, then use <code>--autosquash</code> so the fix ends up inside Add level 2. The branch should still be three commits."
+  setup={['git init', 'echo "# Star Catcher" > README.md', 'git add README.md', 'git commit -m "Start Star Catcher"', 'echo "speed = 3" > player.txt', 'git add player.txt', 'git commit -m "Add the player"', 'git switch -c feature/levels', 'echo "Level 1: three stars, no wind" > levels.txt', 'git add levels.txt', 'git commit -m "Add level 1"', 'echo "Level 2: five stars, wind" >> levels.txt', 'git commit -am "Add level 2"', 'echo "Choose a level: 1 2" > menu.txt', 'git add menu.txt', 'git commit -m "Add a level select menu"']}
+  goal={[
+    ['The rebase is finished and you are on feature/levels', 'g.busy() === null && g.head() === "feature/levels"'],
+    ['Still three commits on the branch, same messages, no fixup! left', 'JSON.stringify(g.msgs("feature/levels")) === JSON.stringify(["Add a level select menu", "Add level 2", "Add level 1", "Add the player", "Start Star Catcher"])'],
+    ['Add level 2 itself says six stars', 'g.file("levels.txt", "HEAD~1") === "Level 1: three stars, no wind\\nLevel 2: six stars, wind"'],
+    ['Nothing is left uncommitted', 'g.clean()'],
+  ]}
+  hint="sed -i 's/five stars/six stars/' levels.txt, then git commit -a --fixup HEAD~1 (HEAD~1 is Add level 2). Then git rebase -i --autosquash main: the list arrives already arranged, so just Save."
+  solution={['sed -i "s/five stars/six stars/" levels.txt', 'git commit -a --fixup HEAD~1', 'git rebase -i --autosquash main', 'todo: pick Add level 1 | pick Add level 2 | fixup fixup! Add level 2 | pick Add a level select menu']} />
+
+<Lab id="b7-4" title="Seven become three"
+  ask="Clean up the whole branch so it is exactly three commits on top of main: <b>Add level 1</b> (with the music and no typo), <b>Add level 2</b> (with enemies.txt), and <b>Add a level select menu</b>. No debug.txt anywhere."
+  setup={['git init', 'echo "# Star Catcher" > README.md', 'git add README.md', 'git commit -m "Start Star Catcher"', 'echo "speed = 3" > player.txt', 'git add player.txt', 'git commit -m "Add the player"', 'git switch -c feature/levels', 'echo "Level 1: three strs, no wind" > levels.txt', 'git add levels.txt', 'git commit -m "Add level 1"', 'echo "level1 = calm.ogg" > music.txt', 'git add music.txt', 'git commit -m "wip"', 'sed -i "s/strs/stars/" levels.txt', 'git commit -am "Fix typo in level 1"', 'echo "Level 2: five stars, wind" >> levels.txt', 'echo "Two levels so far." >> README.md', 'git commit -am "Add level 2"', 'echo "Level 2: two comets" > enemies.txt', 'git add enemies.txt', 'git commit -m "oops forgot file"', 'echo "print(score)" > debug.txt', 'git add debug.txt', 'git commit -m "Add debug prints"', 'echo "Choose a level: 1 2" > menu.txt', 'git add menu.txt', 'git commit -m "level select"']}
+  goal={[
+    ['The rebase is finished and you are on feature/levels', 'g.busy() === null && g.head() === "feature/levels"'],
+    ['Exactly three commits on top of main, with these messages', 'g.only("feature/levels", "main") === 3 && JSON.stringify(g.msgs("feature/levels").slice(0, 3)) === JSON.stringify(["Add a level select menu", "Add level 2", "Add level 1"])'],
+    ['Add level 1 has the music and no typo', 'g.file("music.txt", "HEAD~2") === "level1 = calm.ogg" && g.file("levels.txt", "HEAD~2") === "Level 1: three stars, no wind"'],
+    ['Add level 2 has enemies.txt', 'g.file("enemies.txt", "HEAD~1") === "Level 2: two comets"'],
+    ['No debug.txt', 'g.file("debug.txt", "HEAD") === null && g.file("debug.txt", "HEAD~1") === null'],
+  ]}
+  hint="git rebase -i main. Mark wip and Fix typo in level 1 as fixup (both melt into Add level 1), oops forgot file as fixup, Add debug prints as drop. The playground keeps the subject when you reword, so leave level select as pick and rename it afterwards with git commit --amend -m 'Add a level select menu' (it's the newest commit)."
+  solution={['git rebase -i main', 'todo: pick Add level 1 | fixup wip | fixup Fix typo in level 1 | pick Add level 2 | fixup oops forgot file | drop Add debug prints | pick level select', 'git commit --amend -m "Add a level select menu"']} />
+
+## Quiz
+
+<Quiz q={[
+  {q: 'In the to-do list of git rebase -i, which line is the oldest commit?', o: ['The bottom line', 'The top line', 'The line marked HEAD', 'It depends on your editor'], a: 1, w: 'The list runs oldest first, the opposite of git log, because Git replays commits from the top down.'},
+  {q: 'What is the difference between squash and fixup?', o: ['squash keeps the commit separate; fixup melts it in', 'fixup can only be used on the last commit', 'Both melt the commit into the one above; squash lets you combine the messages, fixup throws the second message away', 'squash deletes the changes, fixup keeps them'], a: 2, w: 'Both combine the changes. squash opens the editor with both messages; fixup keeps only the first one, with no editor.'},
+  {q: 'You marked a commit edit and Git stopped there. How do you split it into two commits?', o: ['git reset HEAD~, then add and commit the changes in two parts, then git rebase --continue', 'git commit --amend twice', 'git rebase --skip', 'git revert HEAD'], a: 0, w: 'git reset HEAD~ undoes the commit but keeps its changes in the working tree, so you can commit them again in pieces before continuing.'},
+  {q: 'What does git commit --fixup abc1234 followed later by git rebase -i --autosquash main do?', o: ['Reverts abc1234', 'Makes a commit called fixup! plus abc1234\'s subject, which the rebase moves under abc1234 and marks fixup, melting it in', 'Amends abc1234 at once', 'Pushes the fix to GitHub'], a: 1, w: 'The fixup! message is a label that --autosquash reads to arrange the to-do list for you.'},
+  {q: 'You cleaned up feature/levels, which was already on GitHub and which only you push to. What next?', o: ['git pull, then git push', 'Nothing: GitHub updates itself', 'Delete the branch on GitHub', 'git push --force-with-lease'], a: 3, w: 'The rewritten commits replace the old ones, so a plain push is rejected. Pulling would merge the old commits back in. Force with lease replaces them safely.'},
+]} />
+
+## Exercises
+
+<details>
+<summary>1. Write the to-do list</summary>
+
+A branch has these commits, oldest first: `Add menu` (abc1111), `Fix menu colour` (abc2222), `Add sound` (abc3333), `oops: sound file` (abc4444), `console.log everywhere` (abc5555). You want three commits: `Add menu` (with its colour fix), `Add sound` (with the file), and nothing from the logging commit. Write the edited list.
+
+Answer:
+
+```
+pick abc1111 Add menu
+fixup abc2222 Fix menu colour
+pick abc3333 Add sound
+fixup abc4444 oops: sound file
+drop abc5555 console.log everywhere
+```
+
+Deleting the last line would also drop it, but `drop` says what you meant, and `rebase.missingCommitsCheck` won't complain about it.
+</details>
+
+<details>
+<summary>2. Fix a commit in the middle with edit</summary>
+
+`Add level 1` is the third-newest commit on your branch (`HEAD~2`), and it should also set `speed = 4` in `player.txt`. Do it with `edit`, keeping the message.
+
+Answer:
+
+```console
+$ git rebase -i HEAD~3
+# change "pick" to "edit" on the Add level 1 line, save and close
+$ sed -i 's/speed = 3/speed = 4/' player.txt
+$ git add player.txt
+$ git commit --amend --no-edit
+$ git rebase --continue
+```
+
+If a later commit also changed `player.txt` on the same line, `--continue` may stop with a conflict: resolve it, `git add`, `--continue`. A quicker way for the same result: make the change now, `git commit -a --fixup HEAD~2`, then `git rebase -i --autosquash HEAD~4` (one more, because the fixup commit is now on the branch too).
+</details>
+
+<details>
+<summary>3. Run the tests after every commit</summary>
+
+You want to be sure the project builds after each commit of your cleaned-up branch, not just at the end. Which option does that?
+
+Answer: `git rebase -i --exec "npm test" main` (or `-x`). Git adds an `exec npm test` line after every `pick` in the to-do list. If the tests fail after a commit, the rebase stops there so you can fix that commit (`git commit --amend`) and `git rebase --continue`. The same works without `-i`: `git rebase --exec "npm test" main`.
+</details>
+
+## Build: a messy branch of seven commits turned into three
+
+On your own computer:
+
+1. Make a repository with a first commit on `main`, then `git switch -c feature/levels`.
+2. Make seven commits, messily on purpose: a feature, a `wip` commit for that feature, a typo fix for the first commit, a second feature, an `oops forgot file` commit, a debug commit, and a third feature with a vague message.
+3. Push the branch: create an empty repository on GitHub, `git remote add origin ...`, `git push -u origin feature/levels`.
+4. `git log --oneline main..`: seven commits. Write down which ones belong together.
+5. `git rebase -i main`. Mark the `wip` and typo lines `fixup` (move the typo fix under the commit it fixes if something sits between), the forgotten file `fixup`, the debug commit `drop`, and the vague one `reword`. Save and close; write the new message when the editor opens.
+6. `git log --oneline main..`: three commits. `git diff origin/feature/levels` shows only the debug change gone.
+7. `git push --force-with-lease`, then open a pull request on GitHub. Its Commits tab shows three tidy commits.
+8. Bonus: change something that belongs in the first commit, `git commit -a --fixup HEAD~2`, `git rebase -i --autosquash main`, and force-push again. Then try splitting a commit with `edit` and `git reset HEAD~`.
+9. If anything goes wrong: `git rebase --abort` during the rebase, `git reset --hard ORIG_HEAD` after it.
+
+| Command | What it does |
+| --- | --- |
+| `git rebase -i main` | Edit the list of this branch's commits that aren't on main, then replay it |
+| `git rebase -i HEAD~3` | The same for the last three commits |
+| `pick` / `reword` / `edit` | Keep / keep and change the message / keep and stop there |
+| `squash` / `fixup` | Melt into the commit above, combining messages / keeping only the first |
+| `drop` | Leave the commit out |
+| `git rebase --continue` | Go on after an `edit` stop or a resolved conflict |
+| `git rebase --edit-todo` | Change the rest of the list while stopped |
+| `git rebase --abort` | Cancel; everything goes back as before |
+| `git reset HEAD~` (while stopped at `edit`) | Undo that commit but keep its changes, to split it |
+| `git commit --fixup <commit>` | Make a `fixup!` commit for an older commit |
+| `git rebase -i --autosquash main` | Arrange the list so `fixup!` and `squash!` commits melt into their targets |
+| `git rebase -i --exec "cmd" main` | Run a command after each commit |
+| `git reset --hard ORIG_HEAD` | Undo the whole rebase just after it |
+| `git push --force-with-lease` | Push the rewritten branch, unless someone else pushed to it |

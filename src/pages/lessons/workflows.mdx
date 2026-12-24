@@ -1,0 +1,610 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Branching workflows"
+line: w
+module: w1
+meta: "about 50 minutes · real Git sessions · 1 playground · 4 challenges · 5-question quiz · 3 exercises"
+lede: "Git lets you branch any way you like, so every team needs to agree on how. Learn the workflows teams really use: GitHub flow, Git flow, trunk-based development with feature flags, and release branches, then pick one for your project and decide how pull requests get merged."
+---
+import Fig from '../../components/Fig.astro';
+import Lab from '../../components/Lab.astro';
+import Quiz from '../../components/Quiz.astro';
+import Callout from '../../components/Callout.astro';
+
+## The picture
+
+<Fig name="w1-workflows" caption="Three common workflows drawn as railway maps. GitHub flow: one main line, with a short branch for each change, merged by pull request. Git flow: a <code>develop</code> line for the next version and <code>main</code> for releases, with feature, release and hotfix branches between them. Trunk-based: everyone joins <code>main</code> at least once a day, with branches so short they are barely there." />
+
+Three ideas carry this lesson:
+
+1. **A workflow is a team agreement, not a Git feature.** Git doesn't care where you branch or how you merge. A workflow answers the questions a team would otherwise argue about: where new work starts, how it gets into `main`, what `main` promises, and how a release is made.
+2. **Shorter branches mean fewer surprises.** The longer a branch lives apart from `main`, the more both drift, and the harder the merge. Most modern workflows exist to keep branches short.
+3. **Pick the simplest workflow that fits how you ship.** A website that deploys many times a day needs less ceremony than an app with numbered versions that you support for years. Start simple, write it down, and change it when it hurts.
+
+## What a workflow decides
+
+When two or more people share a repository, these questions come up within a week. A **branching workflow** is a set of answers to them:
+
+| Question | Example answers |
+| --- | --- |
+| Where does new work start? | "Branch from `main`" or "branch from `develop`" |
+| How long do branches live? | "A day or two" or "until the feature is done" |
+| How does work get into the main line? | "Only by pull request, after one review" |
+| What does `main` promise? | "It always works and could be deployed now" |
+| How is a release made? | "Every merge deploys" or "cut a release branch, tag it" |
+| How are pull requests merged? | "Squash and merge" or "merge commits" (see below) |
+
+Nothing in Git enforces the answers. People do, helped by GitHub settings such as branch protection (station 7·4). So the most important step is the last one in this lesson: **write the workflow down** where everyone can read it.
+
+## GitHub flow
+
+**GitHub flow** is the simplest workflow most teams use, and the one GitHub's own guides describe. It has one long-lived branch, `main`, and one rule: **`main` always works.** Every change happens on its own short branch and arrives by pull request.
+
+1. Make a branch from the latest `main`, named for the change: `add-dal-recipe`, `fix-login-typo`.
+2. Commit on it. Push it to GitHub early, so it's backed up and visible.
+3. Open a pull request (station 7·2). Teammates review it (station 7·3); automatic checks run (line 8).
+4. When it's approved and the checks pass, merge it into `main`. Many teams deploy straight after.
+5. Delete the branch. Its work is in `main` now.
+
+Here is Mitu doing one lap of it on the team's recipe site. The repository is `mitu/recipes`, and Sam has already pushed the first commits:
+
+```console run setup=w1-recipes
+$ git clone https://github.com/mitu/recipes.git
+Cloning into 'recipes'...
+done.
+$ cd recipes
+$ git switch -c add-dal-recipe
+Switched to a new branch 'add-dal-recipe'
+$ echo "Dal: red lentils, turmeric, salt" > dal.md
+$ git add dal.md
+$ git commit -m "Add dal recipe"
+[add-dal-recipe 37232d2] Add dal recipe
+ 1 file changed, 1 insertion(+)
+ create mode 100644 dal.md
+$ git push -u origin add-dal-recipe
+To https://github.com/mitu/recipes.git
+ * [new branch]      add-dal-recipe -> add-dal-recipe
+branch 'add-dal-recipe' set up to track 'origin/add-dal-recipe'.
+```
+
+On GitHub, Mitu opens a pull request from `add-dal-recipe` into `main`. Sam reviews it and presses the merge button, and GitHub deletes the branch on its side. Mitu's computer doesn't know any of that until it asks:
+
+```console run before=w1-merge-pr
+$ git switch main
+Switched to branch 'main'
+Your branch is up to date with 'origin/main'.
+$ git pull
+From https://github.com/mitu/recipes
+   5e479c0..63b29c8  main       -> origin/main
+Updating 5e479c0..63b29c8
+Fast-forward
+ dal.md | 1 +
+ 1 file changed, 1 insertion(+)
+ create mode 100644 dal.md
+$ git branch -d add-dal-recipe
+Deleted branch add-dal-recipe (was 37232d2).
+$ git fetch --prune
+From https://github.com/mitu/recipes
+ - [deleted]         (none)     -> origin/add-dal-recipe
+$ git log --oneline --graph -4
+*   63b29c8 (HEAD -> main, origin/main, origin/HEAD) Merge pull request #1 from mitu/add-dal-recipe
+|\
+| * 37232d2 Add dal recipe
+|/
+* 5e479c0 Add recipe index
+* 261b1c7 Start recipe site
+```
+
+That's the whole cycle: **branch, commit, push, pull request, merge, pull, delete.** The `git pull` brought down Sam's merge commit; `git branch -d` agreed to delete the branch because its commit is now in `main`; and `git fetch --prune` removed the bookmark `origin/add-dal-recipe`, which was left over after GitHub deleted the branch.
+
+<Callout kind="gh" title="Let GitHub delete merged branches">
+In a repository's <b>Settings</b>, on the <b>General</b> page under <b>Pull Requests</b>, tick <b>Automatically delete head branches</b>. Then GitHub deletes a pull request's branch as soon as it's merged, and you only need <code>git fetch --prune</code> (or <code>git config --global fetch.prune true</code>, once) to tidy your bookmarks.
+</Callout>
+
+**Good for:** websites and services that deploy continuously, small teams, open source projects, and almost any project that ships one current version. **Weak spot:** it has no built-in place for preparing a numbered release or fixing an old version. Teams that need that add release branches (below).
+
+## Git flow
+
+**Git flow** was described by Vincent Driessen in 2010, for software released in numbered versions. It uses **two long-lived branches** and three kinds of short ones:
+
+| Branch | Lives | Starts from | Merges into | Holds |
+| --- | --- | --- | --- | --- |
+| `main` | Forever | | | Released versions only, each one tagged |
+| `develop` | Forever | `main` | | Finished features waiting for the next release |
+| `feature/...` | Until the feature is done | `develop` | `develop` | One feature |
+| `release/...` | Days, while a release is prepared | `develop` | `main` and `develop` | Version bump, last fixes |
+| `hotfix/...` | Hours | `main` | `main` and `develop` | An urgent fix to the released version |
+
+<Fig name="w1-gitflow" caption="Git flow in full. Features join <code>develop</code>. A release branch is cut from <code>develop</code>, polished, merged into <code>main</code> and tagged, then merged back into <code>develop</code>. A hotfix starts from the released <code>main</code> and goes into both." />
+
+You can act it out with plain Git. Mitu's space game has one commit on `main`. First the `develop` line and a feature:
+
+```console run setup=w1-game
+$ git switch -c develop
+Switched to a new branch 'develop'
+$ git switch -c feature/scores develop
+Switched to a new branch 'feature/scores'
+$ echo "score = 0" > scores.txt
+$ git add scores.txt
+$ git commit -m "Add score counter"
+[feature/scores b6d115a] Add score counter
+ 1 file changed, 1 insertion(+)
+ create mode 100644 scores.txt
+$ git switch develop
+Switched to branch 'develop'
+$ git merge --no-ff --no-edit feature/scores
+Merge made by the 'ort' strategy.
+ scores.txt | 1 +
+ 1 file changed, 1 insertion(+)
+ create mode 100644 scores.txt
+$ git branch -d feature/scores
+Deleted branch feature/scores (was b6d115a).
+```
+
+Git flow merges with `--no-ff` (station 2·2), so every feature shows up in the history as a bump on the line, even when a fast-forward was possible. `--no-edit` takes Git's suggested message, `Merge branch 'feature/scores' into develop`, instead of opening your editor.
+
+Now a release. The release branch freezes what's going into version 1.0.0, so work on `develop` can carry on:
+
+```console run
+$ git switch -c release/1.0 develop
+Switched to a new branch 'release/1.0'
+$ echo "1.0.0" > VERSION
+$ git add VERSION
+$ git commit -m "Bump version to 1.0.0"
+[release/1.0 d454156] Bump version to 1.0.0
+ 1 file changed, 1 insertion(+)
+ create mode 100644 VERSION
+$ git switch main
+Switched to branch 'main'
+$ git merge --no-ff --no-edit release/1.0
+Merge made by the 'ort' strategy.
+ VERSION    | 1 +
+ scores.txt | 1 +
+ 2 files changed, 2 insertions(+)
+ create mode 100644 VERSION
+ create mode 100644 scores.txt
+$ git tag -a v1.0.0 -m "Version 1.0.0"
+$ git switch develop
+Switched to branch 'develop'
+$ git merge --no-ff --no-edit release/1.0
+Merge made by the 'ort' strategy.
+ VERSION | 1 +
+ 1 file changed, 1 insertion(+)
+ create mode 100644 VERSION
+$ git branch -d release/1.0
+Deleted branch release/1.0 (was d454156).
+```
+
+The release went into `main`, which was tagged `v1.0.0` (station 3·6), and back into `develop`, so the version bump isn't lost there. Then players find a crash. A **hotfix** starts from `main`, because `main` is exactly what they're running:
+
+```console run
+$ git switch -c hotfix/1.0.1 main
+Switched to a new branch 'hotfix/1.0.1'
+$ echo "player = ship (lives: 3)" > game.txt
+$ git commit -am "Fix crash when lives run out"
+[hotfix/1.0.1 34fa7b3] Fix crash when lives run out
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+$ git switch main
+Switched to branch 'main'
+$ git merge --no-ff --no-edit hotfix/1.0.1
+Merge made by the 'ort' strategy.
+ game.txt | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+$ git tag -a v1.0.1 -m "Version 1.0.1"
+$ git switch develop
+Switched to branch 'develop'
+$ git merge --no-ff --no-edit hotfix/1.0.1
+Merge made by the 'ort' strategy.
+ game.txt | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+$ git branch -d hotfix/1.0.1
+Deleted branch hotfix/1.0.1 (was 34fa7b3).
+$ git log --oneline --first-parent main
+49b3b87 (tag: v1.0.1, main) Merge branch 'hotfix/1.0.1'
+d18a03b (tag: v1.0.0) Merge branch 'release/1.0'
+b9c14b7 Start space game
+$ git log --oneline --first-parent develop
+f877dcd (HEAD -> develop) Merge branch 'hotfix/1.0.1' into develop
+4fd0744 Merge branch 'release/1.0' into develop
+eb45eb2 Merge branch 'feature/scores' into develop
+b9c14b7 Start space game
+```
+
+`--first-parent` follows each line's own track and skips the commits that came in from side branches, so it reads like that line's diary. `main` has only the start and two merges, one per released version, each tagged. `develop` has the feature, the release and the hotfix merged in. (`git log --oneline --graph --all` shows the whole tangle at once; the figure above is easier to read.)
+
+<Callout kind="note" title="The git-flow tool">
+Because Git flow has so many steps, people wrote helper tools that add commands such as <code>git flow feature start scores</code> and <code>git flow release finish 1.0</code>. They're separate programs you install, not part of Git, and they run the same plain Git commands you just saw. Some Git apps, such as Sourcetree and GitKraken, have Git flow buttons too.
+</Callout>
+
+**Good for:** software shipped as versions on a schedule, such as desktop apps, firmware or games on consoles, where a release needs a few days of testing and old versions get patches. **Weak spots:** lots of merging, two lines to keep in step, and `develop` can drift far from what users run. In 2020 Driessen added a note to the original article saying that for software delivered continuously, like most web apps, a simpler workflow such as GitHub flow is a better fit. Take that advice: don't pick Git flow for a website.
+
+## Trunk-based development
+
+In **trunk-based development**, everyone integrates into one branch, the **trunk** (here `main`), at least once a day. There are no long-lived feature branches at all. Either people commit straight to `main` in small steps (small teams with strong tests), or they use **short-lived branches** that last hours or a day or two and are merged by a quick pull request.
+
+The idea is that merging is painful in proportion to how long you wait. Merge every day and each merge is tiny. Large companies such as Google famously work this way, with very strong automatic testing to keep the trunk healthy.
+
+Here are Mitu and Sam committing straight to `main` on the timetable app. Mitu makes a small commit, and meanwhile Sam pushes one too:
+
+```console run setup=w1-trunk
+$ git clone https://github.com/mitu/timetable.git
+Cloning into 'timetable'...
+done.
+$ cd timetable
+$ echo "search box (hidden behind newSearch)" > search.txt
+$ git add search.txt
+$ git commit -m "Add search box behind the newSearch flag"
+[main bc258b6] Add search box behind the newSearch flag
+ 1 file changed, 1 insertion(+)
+ create mode 100644 search.txt
+```
+
+```console run before=w1-sam-push
+$ git push
+To https://github.com/mitu/timetable.git
+ ! [rejected]        main -> main (fetch first)
+error: failed to push some refs to 'https://github.com/mitu/timetable.git'
+hint: Updates were rejected because the remote contains work that you do not
+hint: have locally. This is usually caused by another repository pushing to
+hint: the same ref. If you want to integrate the remote changes, use
+hint: 'git pull' before pushing again.
+hint: See the 'Note about fast-forwards' in 'git push --help' for details.
+```
+
+```console
+$ git pull --rebase
+Successfully rebased and updated refs/heads/main.
+```
+
+```console run before=w1-pull-rebase
+$ git push
+To https://github.com/mitu/timetable.git
+   9e2b2cf..9040629  main -> main
+$ git log --oneline --graph -3
+* 9040629 (HEAD -> main, origin/main, origin/HEAD) Add search box behind the newSearch flag
+* 9e2b2cf Add Monday
+* cab1e28 Start timetable app
+```
+
+The first push is rejected because Sam got there first (station 3·4). `git pull --rebase` replays Mitu's one commit on top of Sam's, and the second push goes through. The history stays a straight line. In trunk-based teams this happens many times a day, and it's painless because each commit is small. Many trunk-based teams set `git config --global pull.rebase true` so plain `git pull` does this.
+
+### Feature flags: merging work that isn't finished
+
+How do you merge a search box every day when it will take two weeks to build? You hide it. A **feature flag** (also called a feature toggle) is a setting that switches a piece of code on or off without changing the code. The unfinished search box is merged into `main`, deployed even, but switched off:
+
+```json
+{
+  "newSearch": false
+}
+```
+
+```js
+import flags from './flags.json';
+
+if (flags.newSearch) {
+  showSearchBox();   // the new, unfinished code
+} else {
+  showOldSearch();   // what users see today
+}
+```
+
+Developers turn the flag on in their own copy to work on it. When it's ready, someone flips it to `true`, often first for a few users, and later deletes the flag and the old code. Feature flags can live in a file like this, in environment variables, or in a flag service that lets you change them without deploying.
+
+| | Long-lived feature branch | Feature flag on `main` |
+| --- | --- | --- |
+| Where the unfinished code lives | On its own branch for weeks | In `main`, switched off |
+| Merge at the end | Large, often with conflicts | None: it's been merged all along |
+| Others see your changes to shared code | At the end | Every day |
+| Turning it off after launch | Revert a big merge | Flip the flag back |
+| The cost | Painful merges | `if` statements and old code to clean up later |
+
+<Callout kind="warn" title="Clean up old flags">
+Every flag doubles the ways the program can run. Delete a flag, and the code path you're not using, soon after a feature is fully launched. A codebase with hundreds of forgotten flags is hard to test.
+</Callout>
+
+**Good for:** teams with good automatic tests and continuous deployment, from two people to thousands. **Weak spot:** it demands discipline: small commits, fast tests, and flags for anything big. GitHub flow with branches that last a day or two is very close to trunk-based development; the difference is mostly how short the branches are.
+
+## Release branches
+
+Sometimes you must keep an old version alive: a mobile app that takes days to pass the app store's review, a library people depend on, or a product a customer has installed. A **release branch** is a branch cut from `main` when a version ships, kept for fixes to that version only. New work carries on in `main`.
+
+The common rule is **fix on `main` first, then copy the fix to the release branch** with cherry-pick (station 2·8). That way no fix is ever forgotten in the next version.
+
+<Fig name="w1-release" caption="A release branch. <code>release/1.4</code> starts at the commit tagged <code>v1.4.0</code>. New features carry on in <code>main</code>. A bug fix is made on <code>main</code> first, then cherry-picked onto <code>release/1.4</code> and tagged <code>v1.4.1</code>." />
+
+Mitu's app shipped version 1.4.0 (a tag), and two new features have been added on `main` since. A user reports that totals come out wrong:
+
+```console run setup=w1-release
+$ git log --oneline
+fbe12cb (HEAD -> main) Add week view
+fbe00e5 Add dark mode
+adf65a6 (tag: v1.4.0) Release 1.4.0
+1224948 Start timetable app
+$ git switch -c release/1.4 v1.4.0
+Switched to a new branch 'release/1.4'
+$ git switch main
+Switched to branch 'main'
+$ sed -i 's/a - b/a + b/' sums.py
+$ git commit -am "Fix total: add, don't subtract"
+[main d860847] Fix total: add, don't subtract
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+$ git switch release/1.4
+Switched to branch 'release/1.4'
+$ git cherry-pick -x main
+[release/1.4 1ad4850] Fix total: add, don't subtract
+ Date: Thu Jan 1 09:15:00 2026 +0600
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+$ git tag -a v1.4.1 -m "Version 1.4.1"
+$ git log --oneline --graph --all
+* 1ad4850 (HEAD -> release/1.4, tag: v1.4.1) Fix total: add, don't subtract
+| * d860847 (main) Fix total: add, don't subtract
+| * fbe12cb Add week view
+| * fbe00e5 Add dark mode
+|/
+* adf65a6 (tag: v1.4.0) Release 1.4.0
+* 1224948 Start timetable app
+```
+
+Version 1.4.1 has the fix but not the half-tested dark mode and week view; `main` has everything. The `-x` adds a line "(cherry picked from commit ...)" to the copied commit's message, so anyone can trace it back. Many teams make release branches only when they need them: the tag `v1.4.0` is enough until the first fix for that version comes along.
+
+## Choosing a workflow
+
+| | GitHub flow | Git flow | Trunk-based |
+| --- | --- | --- | --- |
+| Long-lived branches | `main` | `main`, `develop` | `main` |
+| Feature branches last | Days | Days to weeks | Hours to a day or two (or none) |
+| Releases | Every merge, or tag when you like | Release branches, tags on `main` | Continuous; release branches if needed |
+| Unfinished work | Stays on its branch | Stays on its branch | Merged behind feature flags |
+| Best for | Web apps, small teams, open source | Versioned, scheduled releases | Teams with strong tests, frequent deploys |
+| Main cost | Little | Many merges, two lines in step | Discipline, flags |
+
+A few questions settle it for most teams:
+
+- **Do you ship continuously, or in numbered versions?** Continuously: GitHub flow or trunk-based. Versions with old ones supported: add release branches, or use Git flow if releases need a long testing period.
+- **How good are your automatic tests?** Weak tests make trunk-based risky; strengthen them first, and use pull requests with review meanwhile.
+- **How experienced is the team?** A class project or a team new to Git should start with GitHub flow. It's easy to explain in one minute.
+
+When in doubt, **start with GitHub flow**, keep branches short, and add release branches if you ever need to patch an old version.
+
+## Merge, squash or rebase: a team policy
+
+A workflow also says **how** a pull request's branch joins `main`. GitHub's merge button offers three ways (station 7·2 shows the buttons themselves), and they leave different histories:
+
+<Fig name="w1-policies" caption="The same three-commit branch merged three ways. A merge commit keeps the branch's commits and joins them with a two-parent commit. Squash and merge makes one new commit with all the changes. Rebase and merge copies each commit onto the tip of <code>main</code>, giving a straight line." />
+
+You can see all three with plain Git. Mitu's `add-search` branch has three commits, and `main` has moved on by one. Try each way on a throwaway branch made from `main`:
+
+```console run setup=w1-policies
+$ git switch -c try-merge main
+Switched to a new branch 'try-merge'
+$ git merge --no-ff --no-edit add-search
+Merge made by the 'ort' strategy.
+ search.html | 2 ++
+ 1 file changed, 2 insertions(+)
+ create mode 100644 search.html
+$ git log --oneline --graph -6
+*   a63dc7a (HEAD -> try-merge) Merge branch 'add-search' into try-merge
+|\
+| * 2b9bafc (add-search) Fix button label
+| * e52be1e Add search button
+| * 9b8fe47 Add search box
+* | 1a09f0d (main) Add recipe index
+|/
+* 1086ba1 Start recipe site
+```
+
+That's what **Create a merge commit** does: every commit of the branch survives, plus a merge commit with two parents.
+
+```console run
+$ git switch -c try-squash main
+Switched to a new branch 'try-squash'
+$ git merge --squash add-search
+Automatic merge went well; stopped before committing as requested
+Squash commit -- not updating HEAD
+$ git commit -m "Add search (#7)"
+[try-squash ff443ad] Add search (#7)
+ 1 file changed, 2 insertions(+)
+ create mode 100644 search.html
+$ git log --oneline --graph -3
+* ff443ad (HEAD -> try-squash) Add search (#7)
+* 1a09f0d (main) Add recipe index
+* 1086ba1 Start recipe site
+```
+
+That's **Squash and merge**: the three commits become one new commit on `main`, with one parent. GitHub adds the pull request's number to the subject, as here. The branch's own commits are not part of `main`'s history.
+
+```console run
+$ git switch -c try-rebase add-search
+Switched to a new branch 'try-rebase'
+```
+
+```console
+$ git rebase main
+Successfully rebased and updated refs/heads/try-rebase.
+```
+
+```console run before=w1-rebase
+$ git log --oneline --graph -5
+* 63c192b (HEAD -> try-rebase) Fix button label
+* d53fd33 Add search button
+* 53522b9 Add search box
+* 1a09f0d (main) Add recipe index
+* 1086ba1 Start recipe site
+```
+
+That's **Rebase and merge**: each commit is copied on top of `main` (new ids, same changes), and `main` moves to the last copy. A straight line, with every commit kept.
+
+| Policy | `main`'s history | Good | Watch out |
+| --- | --- | --- | --- |
+| Merge commits | Every commit, plus a merge commit per pull request | Nothing rewritten; you can see where each PR came in; `git revert -m 1` undoes a whole PR | Busy graph; messy "fix typo" commits end up in `main` |
+| Squash and merge | One commit per pull request, straight line | Tidy, one commit to read or revert per PR; messy branch commits don't matter | Branch commits not in `main`; the branch looks unmerged to Git, so `git branch -d` may refuse and you use `-D` |
+| Rebase and merge | Every commit, straight line | Linear and detailed | Every commit must be good on its own; new ids, so local branches look unmerged too |
+
+What teams usually choose:
+
+- **Squash and merge** is the most popular default, especially when pull requests are small and branch commits are messy. Pair it with good pull request titles, because the title becomes the commit subject.
+- **Merge commits** suit teams that write clean commits and want to see exactly when each pull request arrived, and workflows like Git flow that depend on merge commits.
+- **Rebase and merge** suits teams that care about every commit and want a straight line.
+
+<Callout kind="gh" title="Setting the policy on GitHub">
+In <b>Settings</b>, <b>General</b>, under <b>Pull Requests</b>, there are three tick boxes: <b>Allow merge commits</b>, <b>Allow squash merging</b> and <b>Allow rebase merging</b>. Untick the ones your team doesn't use, and the merge button only offers the rest. The squash and merge-commit options also let you choose the default commit message, such as the pull request's title. To insist on a straight line, a branch rule can also <b>require linear history</b> (station 7·4), which leaves only squash and rebase.
+</Callout>
+
+## Write it down
+
+A workflow only works if everyone knows it. Put it in a `CONTRIBUTING.md` file at the top of the repository (station 7·6), where GitHub links to it when people open issues and pull requests. Keep it short:
+
+```markdown
+## How we work
+
+We use GitHub flow.
+
+- `main` always works. Nobody pushes to it directly.
+- Start each change on a branch from the latest `main`, named like `fix-login-typo` or `add-dal-recipe`.
+- Keep branches short: open a pull request within two days, even as a draft.
+- Every pull request needs one approving review and passing checks.
+- We merge with **Squash and merge**. Make the pull request title a good commit subject.
+- GitHub deletes the branch after the merge. Run `git fetch --prune` now and then.
+- Releases: we tag `main` (v1.2.0 and so on). If an old version needs a fix,
+  we fix `main` first, then cherry-pick to a `release/x.y` branch.
+```
+
+## Try it
+
+A pretend GitHub repository, `you/recipes`, is ready. Clone it and act out GitHub flow: branch, commit, push, merge the pull request on "GitHub" with `github merge`, then sync. Try the other merge styles too: `github merge BRANCH --squash` or `--rebase`, and add `--delete` to delete the branch on GitHub as part of the merge. Watch the GitHub graph under yours.
+
+<Lab title="A team repository to try workflows in"
+  setup={['github create recipes --readme', 'github commit main "Add recipe index" index.md="Recipes: rice"']}
+  intro="Start with: git clone https://github.com/you/recipes.git, cd recipes, git switch -c add-dal, echo 'Dal' > dal.md, git add dal.md, git commit -m 'Add dal', git push -u origin add-dal, github merge add-dal --delete, git switch main, git pull, git branch -d add-dal, git fetch --prune." />
+
+## Challenges
+
+<Lab id="w1-1" title="One lap of GitHub flow"
+  ask="You've cloned the team's <code>recipes</code> repository. Do one full lap of GitHub flow: on a branch called <b>add-dal</b>, commit a file <code>dal.md</code> (any text), push the branch, merge its pull request on GitHub <b>with a merge commit</b> and delete the branch there (<code>github merge add-dal --delete</code>), then bring your <code>main</code> up to date and delete your local <b>add-dal</b>."
+  setup={['github create recipes --readme', 'git clone https://github.com/you/recipes.git', 'cd recipes']}
+  goal={[
+    ['GitHub\'s main has a merge commit', 'g.ghMerges("main") === 1'],
+    ['GitHub\'s main has dal.md', 'g.ghFile("dal.md", "main") !== null'],
+    ['The branch is gone on GitHub', '!g.ghHas("add-dal")'],
+    ['Your main matches GitHub\'s main', 'g.pushed("main")'],
+    ['Your local add-dal is deleted', '!g.has("add-dal")'],
+  ]}
+  hint="git switch -c add-dal, make and commit dal.md, git push -u origin add-dal, github merge add-dal --delete, then git switch main, git pull and git branch -d add-dal."
+  solution={['git switch -c add-dal', 'echo "Dal: red lentils" > dal.md', 'git add dal.md', 'git commit -m "Add dal recipe"', 'git push -u origin add-dal', 'github merge add-dal --delete', 'git switch main', 'git pull', 'git branch -d add-dal']} />
+
+<Lab id="w1-2" title="The team squashes"
+  ask="Your team's policy is <b>Squash and merge</b>. Your branch <b>fix-typos</b> has three small commits and is already pushed. Merge its pull request on GitHub as a squash and delete the branch there, then sync your <code>main</code>, delete your local branch, and prune the leftover bookmark <code>origin/fix-typos</code>."
+  setup={['github create recipes --readme', 'git clone https://github.com/you/recipes.git', 'cd recipes', 'git switch -c fix-typos', 'echo "Recipies" > index.md', 'git add index.md', 'git commit -m "Add index"', 'echo "Recipes" > index.md', 'git commit -am "Fix typo"', 'echo "Recipes: rice" > index.md', 'git commit -am "Fix another typo"', 'git push -u origin fix-typos']}
+  goal={[
+    ['GitHub\'s main gained exactly one commit', 'g.ghCount("main") === 2'],
+    ['No merge commit on GitHub', 'g.ghMerges("main") === 0'],
+    ['The squashed commit has the final text', 'g.ghFile("index.md", "main") === "Recipes: rice"'],
+    ['Your main matches GitHub\'s', 'g.pushed("main")'],
+    ['Local fix-typos is deleted', '!g.has("fix-typos")'],
+    ['origin/fix-typos is pruned', 'g.rb("origin/fix-typos") === null'],
+  ]}
+  hint="github merge fix-typos --squash --delete. Then git switch main, git pull, delete the branch (git branch -D if -d refuses, since a squash makes new commits), and git fetch --prune."
+  solution={['github merge fix-typos --squash --delete', 'git switch main', 'git pull', 'git branch -D fix-typos', 'git fetch --prune']} />
+
+<Lab id="w1-3" title="A Git flow hotfix"
+  ask="This game uses Git flow. Version 1.0.0 is on <code>main</code> (tagged <b>v1.0.0</b>), and <code>develop</code> has a new feature since. Make a branch <b>hotfix/1.0.1</b> from <code>main</code>, commit a fix (change <code>game.txt</code>), merge it into <code>main</code> with a merge commit, tag that <b>v1.0.1</b>, merge the hotfix into <code>develop</code> too, and delete the hotfix branch."
+  setup={['git init', 'echo "player = ship" > game.txt', 'git add game.txt', 'git commit -m "Start space game"', 'git tag v1.0.0', 'git switch -c develop', 'echo "score = 0" > scores.txt', 'git add scores.txt', 'git commit -m "Add score counter"', 'git switch main']}
+  goal={[
+    ['v1.0.1 is a merge commit on main', 'g.tag("v1.0.1") !== null && g.tag("v1.0.1") === g.id("main") && g.parents("main") === 2'],
+    ['main has the fix', 'g.file("game.txt", "main") !== "player = ship"'],
+    ['main does not have develop\'s new feature', 'g.file("scores.txt", "main") === null'],
+    ['develop has the fix and its feature', 'g.file("game.txt", "develop") !== "player = ship" && g.file("game.txt", "develop") === g.file("game.txt", "main") && g.file("scores.txt", "develop") !== null'],
+    ['The hotfix branch is deleted', '!g.has("hotfix/1.0.1")'],
+  ]}
+  hint="git switch -c hotfix/1.0.1 main, fix and commit, git switch main, git merge --no-ff hotfix/1.0.1, git tag v1.0.1, git switch develop, git merge hotfix/1.0.1, git branch -d hotfix/1.0.1."
+  solution={['git switch -c hotfix/1.0.1 main', 'echo "player = ship (lives: 3)" > game.txt', 'git commit -am "Fix crash when lives run out"', 'git switch main', 'git merge --no-ff hotfix/1.0.1 -m "Merge branch hotfix/1.0.1"', 'git tag v1.0.1', 'git switch develop', 'git merge hotfix/1.0.1 -m "Merge branch hotfix/1.0.1 into develop"', 'git branch -d hotfix/1.0.1']} />
+
+<Lab id="w1-4" title="Trunk-based: keep main straight"
+  ask="Your team works trunk-based and keeps <code>main</code> a straight line. You've committed <b>Add search box behind a flag</b> on <code>main</code>, but Sam pushed a commit to GitHub's <code>main</code> meanwhile. Get your commit onto GitHub's <code>main</code> <b>on top of</b> Sam's, with no merge commit."
+  setup={['github create timetable --readme', 'git clone https://github.com/you/timetable.git', 'cd timetable', 'echo "newSearch = false" > flags.txt', 'git add flags.txt', 'git commit -m "Add search box behind a flag"', 'github commit main "Add Monday" week.txt=Monday']}
+  goal={[
+    ['GitHub\'s main ends with your commit', 'g.ghMsgs("main")[0] === "Add search box behind a flag"'],
+    ['Sam\'s commit comes just before it', 'g.ghMsgs("main")[1] === "Add Monday"'],
+    ['GitHub\'s main has no merge commit', 'g.ghMerges("main") === 0'],
+    ['Your main matches GitHub\'s', 'g.pushed("main")'],
+  ]}
+  hint="A plain git push is rejected. git pull --rebase replays your commit on top of Sam's; then git push."
+  solution={['git pull --rebase', 'git push']} />
+
+## Mistakes teams make
+
+- **Branches that live for weeks.** The merge at the end is huge and full of conflicts, and nobody wants to review it. Merge `main` into your branch (or rebase) often, split the work, or hide it behind a flag and merge early.
+- **Everyone doing it differently.** One person squashes, another merges, a third pushes straight to `main`. Write the workflow down, and turn on the matching GitHub settings so the easy way is the right way.
+- **Git flow for a website.** If every merge to `main` deploys anyway, `develop` and release branches are just extra merging. Use GitHub flow.
+- **Forgetting the other half of a Git flow hotfix.** A hotfix merged into `main` but not `develop` comes back as a bug in the next release. Merge it into both, every time.
+- **Fixing only the release branch.** Fix `main` first, then cherry-pick to `release/...`. A fix made only on the release branch disappears from the next version.
+- **Deleting squashed branches with `-d`.** After a squash or rebase merge, the branch's own commits aren't in `main`, so `git branch -d` may refuse. Once you've checked the pull request was merged, `git branch -D` is fine.
+
+## Quiz
+
+<Quiz q={[
+  {q: 'What does GitHub flow promise about main?', o: ['It holds only tagged releases', 'It always works and could be deployed', 'Only the team leader commits to it', 'It is rebuilt from develop every week'], a: 1, w: 'GitHub flow has one long-lived branch, main, which always works. Every change arrives on a short branch through a reviewed pull request.'},
+  {q: 'In Git flow, where does a hotfix branch start, and where is it merged?', o: ['From develop; into develop', 'From main; into main only', 'From a feature branch; into develop', 'From main; into main and develop'], a: 3, w: 'A hotfix fixes the released version, so it starts from main. It is merged into main (and tagged) and into develop, so the fix is in the next release too.'},
+  {q: 'What lets trunk-based teams merge a feature that will take two weeks to build?', o: ['A feature flag that keeps the unfinished code switched off', 'A long-lived feature branch', 'A develop branch', 'Force-pushing to main'], a: 0, w: 'The code is merged into main every day but stays switched off until it is ready. Flipping the flag turns it on.'},
+  {q: 'Version 2.3 is on a release branch. A bug affects both 2.3 and main. What do most teams do?', o: ['Fix it only on the release branch', 'Merge the release branch into main', 'Fix it on main first, then cherry-pick the fix to the release branch', 'Start a new release branch from main'], a: 2, w: 'Fixing main first means the next version can never miss the fix. Cherry-pick -x copies it to the release branch and records where it came from.'},
+  {q: 'Your team wants one commit per pull request on main and a straight history. Which merge policy fits?', o: ['Create a merge commit', 'Squash and merge', 'Rebase and merge', 'Fast-forward only'], a: 1, w: 'Squash and merge turns each pull request into one commit with one parent. Rebase and merge also gives a straight line, but keeps every commit of the branch.'},
+]} />
+
+## Exercises
+
+<details>
+<summary>1. Pick a workflow</summary>
+
+Which workflow would you suggest for each, and why? (a) Three students building a website for a class, deployed with GitHub Pages. (b) A team making a phone app released every month, which must keep fixing the previous version while the app store reviews the next one. (c) A team of twelve deploying a web service twenty times a day, with thorough automatic tests.
+
+Answer: (a) GitHub flow: one rule (`main` works), branches and pull requests, nothing else to learn. (b) GitHub flow or trunk-based with **release branches**: tag each release, cut `release/x.y` when a fix is needed, fix `main` first and cherry-pick. Git flow also fits if each release needs a long testing period. (c) Trunk-based development with feature flags: tiny branches or direct commits, merged many times a day, with tests guarding `main`.
+</details>
+
+<details>
+<summary>2. Squash or not?</summary>
+
+Rafi's pull request has five commits: "Add login form", "wip", "fix", "fix again", "Add tests for login". The team allows all three merge buttons. Which would you press, and what should the commit subject be?
+
+Answer: **Squash and merge**, because the "wip" and "fix" commits tell future readers nothing. Edit the subject to describe the whole change, such as "Add login form with tests (#14)". If Rafi had cleaned the branch up first with an interactive rebase (station 2·7) into two good commits, rebase and merge or a merge commit would keep them, which is fine too.
+</details>
+
+<details>
+<summary>3. Undo a Git flow mistake</summary>
+
+Nadia finished `hotfix/2.1.1`: Nadia merged it into `main`, tagged `v2.1.1` and deleted the branch. A week later the bug is back in the `develop` builds. What happened, and how can Nadia fix it without the branch?
+
+Answer: the hotfix was never merged into `develop`. The fix is still in `main` (and at the tag), so merge from there:
+
+```console
+$ git switch develop
+$ git merge --no-ff v2.1.1
+```
+
+Merging the tag brings in the hotfix (and the release merge commit before it, which `develop` mostly has already). If `main` had other commits `develop` mustn't get, Nadia could instead cherry-pick just the fix commit.
+</details>
+
+## Build: a team workflow, chosen and written down
+
+Do this for a small project of yours, alone or with a friend. You need a GitHub account (station 3·1).
+
+1. **Answer the questions.** Copy the table from "What a workflow decides" and fill in your answers. Use "Choosing a workflow" to pick GitHub flow, trunk-based or Git flow; for a small project, GitHub flow is almost always right.
+2. **Set the merge policy on GitHub.** In the repository's **Settings**, **General**, **Pull Requests**, leave only the merge methods you chose ticked, and tick **Automatically delete head branches**.
+3. **Write `CONTRIBUTING.md`.** Start from the example in "Write it down". Commit it on a branch, push it, and open a pull request for it, so the workflow's first use is adding itself.
+4. **Merge it with your chosen button**, then `git switch main`, `git pull`, delete the branch (`git branch -d`, or `-D` after a squash) and `git fetch --prune`.
+5. **Do one more lap** with a real change: a branch, two commits, a push, a pull request, a merge. Check `git log --oneline --graph` afterwards: does the history look the way your policy says it should?
+6. **Optional:** tag the result `v0.1.0` and push the tag (station 3·6). If you ever need to fix that version while `main` moves on, you know what to do: `git switch -c release/0.1 v0.1.0`, fix `main` first, cherry-pick with `-x`.
+
+Station 7·4 shows how to make GitHub enforce the rules you just wrote, so nobody can push straight to `main` by accident.
+
+| Command | What it does |
+| --- | --- |
+| `git switch -c NAME main` | Start a short branch from `main` (GitHub flow, trunk-based) |
+| `git push -u origin NAME` | Publish the branch so you can open a pull request |
+| `git switch main` then `git pull` | Bring down merged pull requests |
+| `git branch -d NAME` (`-D` after squash) | Delete a finished branch |
+| `git fetch --prune` | Remove bookmarks of branches deleted on GitHub |
+| `git pull --rebase` | Replay your commits on top of others' (keeps a straight line) |
+| `git merge --no-ff --no-edit BRANCH` | Merge with a merge commit, as Git flow does |
+| `git tag -a v1.0.0 -m "..."` | Mark a release |
+| `git switch -c release/1.4 v1.4.0` | Start a release branch at a released version |
+| `git cherry-pick -x COMMIT` | Copy a fix onto a release branch, noting where it came from |

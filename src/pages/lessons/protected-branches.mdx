@@ -1,0 +1,447 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Protecting main: rules, checks and merge queues"
+line: w
+module: w4
+meta: "about 50 minutes · real Git sessions · 1 playground · 3 challenges · 5-question quiz · 3 exercises"
+lede: "A team's workflow is only a promise until GitHub enforces it. Learn to protect main with rulesets and classic branch protection: require pull requests, approvals and passing checks, a straight history or signed commits, block force pushes and deletions, and let a merge queue and auto-merge do the waiting for you. Then see what a refused push looks like and how to recover."
+---
+import Fig from '../../components/Fig.astro';
+import Lab from '../../components/Lab.astro';
+import Quiz from '../../components/Quiz.astro';
+import Callout from '../../components/Callout.astro';
+
+## The picture
+
+<Fig name="w4-guard" caption="With <code>main</code> protected, the only way in is a pull request that meets the rules: enough approvals, passing checks, resolved conversations. Direct pushes, force pushes and deleting the branch are refused by GitHub, whoever tries, unless they're on the bypass list." />
+
+Three ideas carry this lesson:
+
+1. **Rules turn a workflow into something GitHub enforces.** "Nobody pushes to `main`" (station 7·1) stops being a hope: GitHub refuses the push.
+2. **The rules live on GitHub, not in Git.** Your Git sends a push as usual; GitHub checks it against the rules and accepts or rejects it. Git just reports what GitHub said.
+3. **Most rules are about the pull request, not the push.** Approvals, status checks, conversation resolution and merge queues all decide when the merge button works. The push rules (no direct pushes, no force pushes, no deletions) close the side doors.
+
+## Why protect main
+
+Without protection, anyone who can push to a repository can:
+
+- push an untested commit straight to `main` and break it for everyone,
+- `git push --force` and throw away other people's commits (station 3·4),
+- delete `main` by accident (`git push origin --delete main`),
+- merge their own pull request without anyone looking, or while the tests are failing.
+
+Each of these happens in real teams, usually by accident, usually on a Friday. Protection rules make them impossible, or at least make them need an admin's deliberate decision.
+
+<Callout kind="note" title="Which plans can use rules">
+Rulesets and branch protection rules are available in public repositories on GitHub's free plans, and in private repositories on paid plans (GitHub Pro, Team and Enterprise). On a free plan with a private repository, the settings pages exist but say you need to upgrade or make the repository public. Some advanced features, such as organization-wide rulesets and merge queues, need particular plans; GitHub's settings pages tell you when that applies.
+</Callout>
+
+## Two systems: rulesets and classic branch protection
+
+GitHub has two ways to protect branches. They do much the same job, and can be used together.
+
+| | **Rulesets** (newer) | **Classic branch protection rules** |
+| --- | --- | --- |
+| Where | **Settings**, then **Rules**, then **Rulesets** | **Settings**, then **Branches** |
+| Targets | Branches (by default branch, name pattern or all) and, separately, tags | One branch name pattern per rule |
+| Several at once | Yes: all matching rulesets apply, and the strictest wins | Only one rule applies to a branch |
+| On or off | **Enforcement status**: Active, Disabled, or (on some plans) Evaluate, which only reports what it would block | Exists or doesn't |
+| Who can see them | Anyone who can read the repository | Only admins |
+| Exceptions | A **bypass list** of roles, teams and apps | Admins bypass unless you forbid it; a few lists for specific rules |
+| Organization-wide | Yes, on some plans | No |
+
+**Use rulesets for anything new.** GitHub keeps both, and classic rules still work, but rulesets are more flexible, easier to see, and where new features arrive. You'll still meet classic rules in older repositories, so this lesson names both.
+
+### Making a ruleset
+
+1. In the repository, open **Settings**. In the sidebar under **Code and automation**, open **Rules**, then **Rulesets**.
+2. Press **New ruleset**, then **New branch ruleset**.
+3. **Ruleset name**: something clear, like `Protect main`.
+4. **Enforcement status**: **Active**.
+5. **Bypass list**: leave it empty for now (see "Who can bypass" below).
+6. **Target branches**: **Add target**, then **Include default branch**. (You can also include branches by name pattern, such as `release/*`.)
+7. Tick the rules you want (next section). **Restrict deletions** and **Block force pushes** are ticked already.
+8. Press **Create**.
+
+For a classic rule instead: **Settings**, **Branches**, then the button to add a (classic) branch protection rule; type `main` as the **Branch name pattern**, tick the rules, and save.
+
+## The rules, one by one
+
+Here are the rules you'll use most, by their ruleset names, with the classic name where it differs.
+
+### Require a pull request before merging
+
+The heart of it: commits can only reach `main` through a pull request (station 7·2), so direct pushes are refused. Its options:
+
+| Option | What it does |
+| --- | --- |
+| **Required approvals** | How many approving reviews (station 7·3) a pull request needs, from people with write access. 1 is typical for a small team. |
+| **Dismiss stale pull request approvals when new commits are pushed** | An approval is withdrawn when the branch changes afterwards, so nobody can sneak in changes after the review. |
+| **Require review from Code Owners** | If the pull request changes files listed in CODEOWNERS, one of their owners must approve. |
+| **Require approval of the most recent reviewable push** | Someone other than the person who pushed last must approve, so you can't push a change to a branch someone approved and merge it yourself. |
+| **Require conversation resolution before merging** | Every review comment thread must be marked resolved before merging. (In classic rules this is a separate rule.) |
+| **Allowed merge methods** | In rulesets, which of merge, squash and rebase (station 7·2) are allowed for this branch. |
+
+<Callout kind="warn" title="Solo projects and required approvals">
+You can't approve your own pull request. If you're the only person with write access and you require one approval, nothing can be merged except by bypassing. For a solo project, require a pull request with <b>0</b> approvals (which still blocks direct pushes and lets checks run), or put yourself on the bypass list.
+</Callout>
+
+### Require status checks to pass
+
+A **status check** is a result reported on a commit, usually from a GitHub Actions job such as `test` or `build` (line 8). With this rule, the merge button stays disabled until the checks you list have passed on the pull request's latest commit.
+
+- You choose the checks by name. GitHub suggests checks that have run in the repository recently, so run your workflow once before setting the rule.
+- **Require branches to be up to date before merging** (classic name; in rulesets the option is worded about requiring the branch to be up to date) also insists the pull request contains the latest `main`. That guarantees the checks ran on exactly what will be merged, but it means pressing **Update branch** and waiting for checks again each time someone else merges first. A merge queue (below) solves that.
+
+### Require linear history
+
+Refuses merge commits on the branch, so its history is a straight line. Pull requests can then only be merged with **Squash and merge** or **Rebase and merge** (station 7·1 compares them). Teams that like `git log` to read as a simple list use it.
+
+### Require signed commits
+
+Every commit pushed to the branch must carry a verified signature (made with an SSH or GPG key, station 9·1), shown as **Verified** on GitHub. Unsigned commits are refused. Commits that GitHub itself makes when you press a merge button are signed by GitHub, so pull requests can still be merged from the website.
+
+### Restrict deletions and block force pushes
+
+**Restrict deletions** stops anyone deleting the branch. **Block force pushes** refuses any push that isn't a fast-forward, so history on `main` can never be rewritten or thrown away. New rulesets tick both by default; in classic rules they're refused unless you tick **Allow force pushes** or **Allow deletions**. Leave them on for `main`.
+
+### Other rules you'll see
+
+| Rule | Use |
+| --- | --- |
+| **Require merge queue** | Pull requests are merged one at a time through a queue (below). |
+| **Require deployments to succeed** | Changes must have deployed successfully to an environment, such as `staging`, first. |
+| **Restrict creations**, **Restrict updates** | Only people on the bypass list may create or push to matching branches. Useful for `release/*` branches. (Classic: **Restrict who can push to matching branches**, and **Lock branch** to make a branch read-only.) |
+| **Require code scanning results** | Code scanning (station 9·3) must have checked the change. |
+
+## What a refused push looks like
+
+Mitu clones the protected recipe repository, spots a typo in `about.md`, fixes it on `main` out of habit, and pushes. (This pretend GitHub has a server-side hook that plays GitHub's part, so the refusal below is real Git output; its message is written to resemble GitHub's.)
+
+```console run setup=w4-recipes
+$ git clone https://github.com/mitu/recipes.git
+Cloning into 'recipes'...
+done.
+$ cd recipes
+$ sed -i 's/familly/family/' about.md
+$ git commit -am "Fix typo in about page"
+[main e3c8483] Fix typo in about page
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+$ git push
+remote: error: Protected branch update failed for refs/heads/main.
+remote: error: Changes must be made through a pull request.
+To https://github.com/mitu/recipes.git
+ ! [remote rejected] main -> main (pre-receive hook declined)
+error: failed to push some refs to 'https://github.com/mitu/recipes.git'
+```
+
+Look at the second-to-last line: `! [remote rejected] main -> main`. That is different from the `! [rejected] ... (fetch first)` of station 3·4. *Rejected* means your Git refused before sending because the branch had moved; *remote rejected* means GitHub received the push and refused it. Pulling won't help: the rule will refuse it again.
+
+On real GitHub, the `remote:` lines name the rule. With classic branch protection they look something like this:
+
+```console
+remote: error: GH006: Protected branch update failed for refs/heads/main.
+remote: error: Changes must be made through a pull request.
+ ! [remote rejected] main -> main (protected branch hook declined)
+```
+
+and with rulesets, something like this, with a link to the repository's rules page:
+
+```console
+remote: error: GH013: Repository rule violations found for refs/heads/main.
+remote: - Changes must be made through a pull request.
+ ! [remote rejected] main -> main (push declined due to repository rule violations)
+```
+
+The exact wording changes over time; the pattern (`remote rejected`, plus the rule that refused it) doesn't.
+
+### Recovering: move the commit to a branch
+
+Nothing is lost. The commit is on Mitu's local `main`, one ahead of `origin/main`. Put a branch on it, put `main` back where GitHub has it, and push the branch instead:
+
+```console run
+$ git branch fix-typo
+$ git reset --hard origin/main
+HEAD is now at 89499ea Add home page
+$ git switch fix-typo
+Switched to branch 'fix-typo'
+$ git push -u origin fix-typo
+To https://github.com/mitu/recipes.git
+ * [new branch]      fix-typo -> fix-typo
+branch 'fix-typo' set up to track 'origin/fix-typo'.
+$ git log --oneline --graph --all -3
+* e3c8483 (HEAD -> fix-typo, origin/fix-typo) Fix typo in about page
+* 89499ea (origin/main, origin/HEAD, main) Add home page
+* c16a0a1 Start recipe site
+```
+
+`git branch fix-typo` makes a new branch at the current commit; `git reset --hard origin/main` moves `main` back one commit (station 4·2), safe here because the commit is kept by `fix-typo`. Now Mitu opens a pull request from `fix-typo` (station 7·2), and it goes through review and checks like any other change.
+
+### Force pushes and deletions are refused too
+
+Suppose someone tries to rewrite `main`, say by resetting it and force-pushing, or deletes it:
+
+```console run
+$ git switch main
+Switched to branch 'main'
+Your branch is up to date with 'origin/main'.
+$ git reset --hard HEAD~1
+HEAD is now at c16a0a1 Start recipe site
+$ git push --force
+remote: error: Protected branch update failed for refs/heads/main.
+remote: error: Cannot force-push to this branch
+To https://github.com/mitu/recipes.git
+ ! [remote rejected] main -> main (pre-receive hook declined)
+error: failed to push some refs to 'https://github.com/mitu/recipes.git'
+$ git push origin --delete main
+remote: error: Protected branch update failed for refs/heads/main.
+remote: error: Cannot delete this branch
+To https://github.com/mitu/recipes.git
+ ! [remote rejected] main (pre-receive hook declined)
+error: failed to push some refs to 'https://github.com/mitu/recipes.git'
+$ git reset --hard origin/main
+HEAD is now at 89499ea Add home page
+```
+
+Both are refused, and the last command puts Mitu's local `main` back to match GitHub's. Without **Block force pushes**, that `git push --force` would have deleted "Add home page" from GitHub's `main` for everyone. (GitHub also never lets anyone delete a repository's default branch by pushing, rule or no rule.)
+
+### After the pull request is merged
+
+Sam approves, the checks pass, and the pull request is squash-merged. The rest is the usual tidy-up:
+
+```console run before=w4-merge-pr
+$ git pull
+From https://github.com/mitu/recipes
+   89499ea..53ad99f  main       -> origin/main
+Updating 89499ea..53ad99f
+Fast-forward
+ about.md | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+$ git branch -D fix-typo
+Deleted branch fix-typo (was e3c8483).
+$ git fetch --prune
+From https://github.com/mitu/recipes
+ - [deleted]         (none)     -> origin/fix-typo
+$ git log --oneline -3
+53ad99f (HEAD -> main, origin/main, origin/HEAD) Fix typo in about page (#4)
+89499ea Add home page
+c16a0a1 Start recipe site
+```
+
+<Callout kind="tip" title="Make the mistake harder locally">
+If you keep committing on <code>main</code> out of habit, a local safety net helps: a pre-commit hook that refuses commits on <code>main</code>, or simply always starting with <code>git switch -c</code>. GitHub's rule is the real protection; the habit just saves you the recovery steps.
+</Callout>
+
+## Merge queues
+
+Picture a busy repository with **Require branches to be up to date** on. Three pull requests are approved and green. You merge the first; now the other two are out of date, so their authors press **Update branch** and wait for the checks again. Merge the second, and the third must update again. People spend their day pressing buttons and waiting.
+
+Without that option, it's worse in a different way: each pull request passed its checks on its own, but nobody tested them *together*. Two pull requests that each work can break `main` when combined.
+
+A **merge queue** fixes both. Instead of merging, you add a ready pull request to the queue. GitHub then, for each queued pull request in order, makes a temporary branch containing the latest `main` **plus every pull request ahead of it in the queue plus this one**, and runs the required checks on that. If they pass, it merges the pull request into `main`. If they fail, it removes that pull request from the queue and carries on with the others.
+
+<Fig name="w4-queue" caption="A merge queue. Each queued pull request is tested together with the latest <code>main</code> and every pull request ahead of it, on temporary branches. Those that pass are merged in order; one that fails (#13 here) is taken out of the queue, and the ones behind it are tested again without it." />
+
+- Turn it on with the **Require merge queue** rule (rulesets) or **Require merge queue** in classic rules, and choose options such as how many pull requests to build and merge at once.
+- On a pull request, the merge button becomes **Merge when ready** (or **Add to merge queue**, depending on the page), and the pull request shows its place in the queue.
+- Your GitHub Actions workflows must also run for the queue's temporary branches, by adding the `merge_group` event to the workflow's `on:` list next to `pull_request` (line 8 covers events). Otherwise the required checks never report and the queue waits forever.
+- The temporary branches have names starting with `gh-readonly-queue/`. You may see them appear and disappear in `git fetch` output; ignore them.
+
+Merge queues are available for repositories owned by organizations, on some plans. Small teams rarely need one; they start to pay off when several pull requests are merged into the same branch every hour.
+
+## Auto-merge
+
+**Auto-merge** is the small cousin of the merge queue: "merge this pull request by itself as soon as it's allowed". You approve, press **Enable auto-merge**, pick a merge method, and walk away. When the last required approval and check arrive, GitHub merges it. If someone pushes new commits, the pull request still merges only once the rules are met again.
+
+- A repository admin turns it on first: **Settings**, **General**, under **Pull Requests**, tick **Allow auto-merge**.
+- The button only appears on pull requests that can't be merged yet because of rules (pending checks or reviews).
+- From the terminal: `gh pr merge 4 --auto --squash`. In a repository with a merge queue, the same command adds the pull request to the queue.
+
+```console
+$ gh pr merge 4 --auto --squash
+$ gh pr merge 4 --disable-auto
+```
+
+## Who can bypass
+
+Sometimes a rule must be broken: an emergency fix at 3 a.m., or a release bot that must push a version bump. Each system handles it differently.
+
+- **Rulesets** have a **bypass list**. Add roles (such as **Repository admin**, **Maintain** or **Write**), specific teams, GitHub Apps, or deploy keys. For each, choose whether they may bypass **always** or **only through pull requests** (so they can merge a pull request that breaks a rule, but still can't push directly). Everyone not on the list, admins included, follows the rules.
+- **Classic rules** let admins bypass by default. Tick **Do not allow bypassing the above settings** to make the rules apply to admins too. Some rules also have their own allow lists, such as who may bypass required pull requests or who may push.
+
+When someone bypasses, GitHub records it, and pull requests merged by bypassing say so. Keep the bypass list as short as possible: a rule that everyone can bypass isn't a rule.
+
+<Callout kind="gh" title="Insights for rulesets">
+A ruleset's page on GitHub has a <b>Rule insights</b> view that lists recent pushes and merges it checked, which rules they met or broke, and who bypassed. It's the place to look when a teammate asks why their push was refused.
+</Callout>
+
+## A sensible starting set
+
+For a small team's `main`, this covers most needs without getting in the way:
+
+| Rule | Setting |
+| --- | --- |
+| Target | Default branch |
+| Restrict deletions | On |
+| Block force pushes | On |
+| Require a pull request before merging | On, 1 approval, dismiss stale approvals |
+| Require conversation resolution | On |
+| Require status checks to pass | On, with your `test` job (once you have one, line 8) |
+| Require linear history | On if your team squashes or rebases |
+| Bypass list | Empty, or repository admins only "for pull requests only" |
+
+Add signed commits, code owner reviews, a merge queue or deployment rules when the team needs them, not before.
+
+## Try it
+
+The playground can't enforce GitHub's rules, but it can practise what you do around them. A pretend GitHub repository, `you/recipes`, is ready. Clone it, commit on `main` by mistake, then move that commit to a branch with `git branch NAME` and `git reset --hard origin/main`, push the branch, and merge it with `github merge NAME --squash --delete` as a protected `main` would require.
+
+<Lab title="A repository whose main you shouldn't push to"
+  setup={['github create recipes --readme', 'github commit main "Add about page" about.md="Our familly recipes."']}
+  intro="Start with: git clone https://github.com/you/recipes.git, cd recipes, sed -i 's/familly/family/' about.md, git commit -am 'Fix typo', then pretend the push was refused: git branch fix-typo, git reset --hard origin/main, git switch fix-typo, git push -u origin fix-typo, github merge fix-typo --squash --delete, git switch main, git pull." />
+
+## Challenges
+
+<Lab id="w4-1" title="Rescue a commit from a protected main"
+  ask="You committed <b>Fix typo in about page</b> on <code>main</code>, and GitHub refused the push because <code>main</code> is protected. Move the commit to a new branch <b>fix-typo</b>, put your <code>main</code> back to match <code>origin/main</code>, and push <b>fix-typo</b> to GitHub so you can open a pull request. Don't change GitHub's <code>main</code>."
+  setup={['github create recipes --readme', 'github commit main "Add about page" about.md="Our familly recipes."', 'git clone https://github.com/you/recipes.git', 'cd recipes', 'sed -i "s/familly/family/" about.md', 'git commit -am "Fix typo in about page"']}
+  goal={[
+    ['fix-typo has your commit', 'g.msg("fix-typo") === "Fix typo in about page"'],
+    ['Your main matches origin/main again', 'g.same("main", "origin/main")'],
+    ['fix-typo is on GitHub', 'g.pushed("fix-typo")'],
+    ['GitHub\'s main is unchanged', 'g.ghCount("main") === 2'],
+  ]}
+  hint="git branch fix-typo keeps the commit. Then git reset --hard origin/main on main, and git push -u origin fix-typo."
+  solution={['git branch fix-typo', 'git reset --hard origin/main', 'git switch fix-typo', 'git push -u origin fix-typo']} />
+
+<Lab id="w4-2" title="Up to date and linear"
+  ask="<code>main</code> on GitHub requires <b>linear history</b> and branches to be <b>up to date</b>. Your pushed branch <b>add-dal</b> was started before Sam's commit <b>Add rice</b> reached <code>main</code>. Bring <b>add-dal</b> up to date without a merge commit, update it on GitHub, then merge it with <b>Rebase and merge</b> and delete it there (<code>github merge add-dal --rebase --delete</code>)."
+  setup={['github create recipes --readme', 'git clone https://github.com/you/recipes.git', 'cd recipes', 'git switch -c add-dal', 'echo "Dal" > dal.md', 'git add dal.md', 'git commit -m "Add dal"', 'git push -u origin add-dal', 'github commit main "Add rice" rice.md=Rice']}
+  goal={[
+    ['add-dal is built on GitHub\'s newest main', 'g.ancestor("origin/main", "add-dal") && g.msgs("add-dal")[1] === "Add rice"'],
+    ['GitHub\'s main is a straight line', 'g.ghMerges("main") === 0'],
+    ['GitHub\'s main ends with Add dal after Add rice', 'g.ghMsgs("main")[0] === "Add dal" && g.ghMsgs("main")[1] === "Add rice"'],
+    ['The branch is gone on GitHub', '!g.ghHas("add-dal")'],
+  ]}
+  hint="git fetch, git rebase origin/main, then git push --force-with-lease (your own branch, so that's fine). Then github merge add-dal --rebase --delete."
+  solution={['git fetch', 'git rebase origin/main', 'git push --force-with-lease', 'github merge add-dal --rebase --delete']} />
+
+### Challenge 3: protect a real repository (on github.com)
+
+This one happens on GitHub, so it checks itself only when you try to break the rules. Use a public repository of yours (or a private one on a paid plan).
+
+1. Create a ruleset called `Protect main` that targets the default branch, keeps deletions and force pushes blocked, and requires a pull request with conversation resolution. If you work alone, use 0 required approvals.
+2. Prove it works: on your computer, commit on `main` and `git push`. You should see `remote rejected`.
+3. Rescue the commit as in challenge 1, open a pull request, leave yourself a review comment, and try to merge before resolving it.
+4. Resolve the conversation and merge.
+
+<details>
+<summary>Solution</summary>
+
+1. **Settings**, **Rules**, **Rulesets**, **New ruleset**, **New branch ruleset**. Name `Protect main`, **Enforcement status** Active, **Add target**, **Include default branch**. Leave **Restrict deletions** and **Block force pushes** ticked. Tick **Require a pull request before merging**, set **Required approvals** to 0 (solo) or 1 (team), and tick **Require conversation resolution before merging**. **Create**.
+2. The push ends with a line like `! [remote rejected] main -> main` and `remote:` lines saying changes must be made through a pull request.
+3. `git branch my-fix`, `git reset --hard origin/main`, `git switch my-fix`, `git push -u origin my-fix`, then **Compare &amp; pull request**. Add a comment on a line in **Files changed**. The merge box says a conversation must be resolved and the merge button is disabled.
+4. Press **Resolve conversation** on the thread; the merge button turns green. Merge, then `git switch main`, `git pull`, and delete the branch.
+</details>
+
+## When things go wrong
+
+- **`! [remote rejected] main -> main`.** The branch is protected. Don't try to force it. Move your commits to a branch (`git branch NAME`, `git reset --hard origin/main`) and open a pull request.
+- **"Merging is blocked" with green checks.** Look at the merge box: it lists what's missing, such as an approval, a code owner's review, unresolved conversations, or a check that hasn't reported. A required check that never runs (a typo in its name, or a workflow that doesn't trigger) blocks forever; fix the rule or the workflow.
+- **"This branch is out-of-date with the base branch".** The rule requires up-to-date branches. Press **Update branch**, or `git fetch` and `git rebase origin/main` then `git push --force-with-lease` (or merge `origin/main` if linear history isn't required).
+- **Your approval vanished.** New commits were pushed and stale approvals are dismissed. Ask for another review: that's the rule doing its job.
+- **A merge commit is refused.** **Require linear history** is on. Use **Squash and merge** or **Rebase and merge**, and update your branch by rebasing, not merging.
+- **"Commits must have verified signatures".** **Require signed commits** is on and one of your commits isn't signed. Set up signing (station 9·1), then re-sign your branch's commits, for example with `git rebase --exec 'git commit --amend --no-edit -S' origin/main`, and force-push your branch with `--force-with-lease`.
+- **The merge queue never merges.** Your workflow doesn't run on `merge_group` events, so the required check never reports for the queue's temporary branch.
+- **Even admins are blocked in an emergency.** That's what the bypass list is for. Decide in advance who's on it, rather than switching rules off in a hurry and forgetting to switch them back on.
+
+## Quiz
+
+<Quiz q={[
+  {q: 'Your push ends with "! [remote rejected] main -> main". What does that tell you?', o: ['Someone pushed first; pull and push again', 'GitHub received the push and refused it, probably because of a rule on main', 'Your network failed', 'Your local main has no commits'], a: 1, w: 'remote rejected means the server refused it. A plain [rejected] (fetch first or non-fast-forward) is the one that pulling fixes.'},
+  {q: 'Where do you create a ruleset for a repository?', o: ['Settings, then Rules, then Rulesets', 'The Pull requests tab', 'In a .gitrules file in the repository', 'Settings, then Collaborators'], a: 0, w: 'Rulesets live under Settings, Rules, Rulesets. Classic branch protection rules are under Settings, Branches.'},
+  {q: 'What does "Dismiss stale pull request approvals when new commits are pushed" prevent?', o: ['Reviews taking too long', 'Merging without checks', 'Changing a pull request after it was approved and merging it on the old approval', 'Force pushes to main'], a: 2, w: 'When the branch changes, earlier approvals are withdrawn, so what gets merged is what was approved.'},
+  {q: 'Which rule allows only Squash and merge or Rebase and merge?', o: ['Require signed commits', 'Block force pushes', 'Require conversation resolution', 'Require linear history'], a: 3, w: 'Linear history forbids merge commits on the branch, so the Create a merge commit button can no longer be used.'},
+  {q: 'What does a merge queue test before merging a pull request?', o: ['Only the pull request\'s own branch', 'The latest main plus all queued pull requests ahead of it plus this one', 'Nothing: it just merges in order', 'Only the files in CODEOWNERS'], a: 1, w: 'Each pull request is tested on a temporary branch that combines main with everything ahead of it in the queue, so pull requests that pass alone but break together are caught.'},
+]} />
+
+## Exercises
+
+<details>
+<summary>1. Choose the rules</summary>
+
+For each team, which rules would you turn on for `main`? (a) Mitu alone, on a public portfolio site with a test workflow. (b) Four students on a class project, no automated tests yet. (c) A ten-person company team that squashes pull requests and deploys on every merge.
+
+Answer: (a) Restrict deletions, block force pushes, require a pull request with **0** approvals (blocks direct pushes, gives a place for checks), require the `test` status check. (b) Restrict deletions, block force pushes, require a pull request with **1** approval and conversation resolution; add status checks once tests exist. (c) Everything in (b) plus required status checks, dismiss stale approvals, require linear history, CODEOWNERS reviews for sensitive folders, and perhaps a merge queue if many pull requests merge each day. Bypass list: admins "for pull requests only", for emergencies.
+</details>
+
+<details>
+<summary>2. Read the refusal</summary>
+
+Sam pushes and sees:
+
+```console
+ ! [rejected]        main -> main (fetch first)
+```
+
+Rafi pushes and sees:
+
+```console
+ ! [remote rejected] main -> main (protected branch hook declined)
+```
+
+What should each do?
+
+Answer: Sam's push was refused by Git because GitHub's `main` has commits Sam doesn't have: `git pull --rebase` (or `git pull`) and push again (station 3·4). Rafi's push reached GitHub and was refused by branch protection: pulling won't help. Rafi should move the commits to a branch (`git branch rafi-fix`, `git reset --hard origin/main`), push that branch, and open a pull request.
+</details>
+
+<details>
+<summary>3. Fix a stuck merge queue</summary>
+
+Nadia turned on **Require merge queue** and a required check named `test`. Pull requests join the queue but never merge, and the queue entry says it's waiting for `test`. The workflow file starts like this:
+
+```yaml
+on:
+  pull_request:
+  push:
+    branches: [main]
+```
+
+What's wrong?
+
+Answer: the workflow doesn't run for the queue's temporary branches. Add the `merge_group` event:
+
+```yaml
+on:
+  pull_request:
+  merge_group:
+  push:
+    branches: [main]
+```
+
+Now the `test` job runs on each queued group and reports its status, and the queue can merge.
+</details>
+
+## Build: a repository where nobody can push straight to main
+
+Use a public repository of yours (station 3·2), ideally with a friend as a collaborator so approvals can work.
+
+1. **Turn on auto-merge**: **Settings**, **General**, **Pull Requests**, tick **Allow auto-merge** (and **Automatically delete head branches** while you're there).
+2. **Create the ruleset**: **Settings**, **Rules**, **Rulesets**, **New branch ruleset**. Name `Protect main`, Active, target the default branch. Keep **Restrict deletions** and **Block force pushes**. Tick **Require a pull request before merging** (1 approval with a friend, 0 alone; tick **Dismiss stale pull request approvals when new commits are pushed**), **Require conversation resolution before merging**, and **Require linear history** if you squash. Leave the bypass list empty. **Create**.
+3. **Try to break it** from your computer: commit on `main`, `git push` (refused, `remote rejected`); `git push --force` after a reset (refused); `git push origin --delete main` (refused).
+4. **Rescue and do it properly**: `git branch fix`, `git reset --hard origin/main`, `git switch fix`, `git push -u origin fix`, open a pull request.
+5. **Use auto-merge**: on the pull request, press **Enable auto-merge** (it appears while an approval or check is still missing), choose **Squash and merge**, then have your friend approve. Watch it merge by itself. (`gh pr merge --auto --squash` does the same.)
+6. **Optional, once you have a workflow** (line 8): edit the ruleset, tick **Require status checks to pass**, and add your `test` job.
+7. **Look at Rule insights** on the ruleset's page to see your refused pushes listed.
+8. **Tidy up locally**: `git switch main`, `git pull`, `git branch -D fix`, `git fetch --prune`.
+
+| Command | What it does |
+| --- | --- |
+| `git push` → `! [remote rejected]` | GitHub refused the push because of a rule |
+| `git branch NAME` | Keep your commits on a new branch |
+| `git reset --hard origin/main` | Put `main` back to match GitHub's |
+| `git push -u origin NAME` | Push the branch for a pull request instead |
+| `git fetch`, `git rebase origin/main` | Bring a branch up to date with a straight history |
+| `git push --force-with-lease` | Update your own branch after rebasing (never `main`) |
+| `gh pr merge N --auto --squash` | Merge automatically when the rules are met (or join the merge queue) |
+| `gh pr merge N --disable-auto` | Cancel auto-merge |

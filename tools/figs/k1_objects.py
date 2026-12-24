@@ -1,0 +1,42 @@
+from lib import *
+c = Canvas(900, 500)
+K = LINE['k']
+c.text(20, 30, 'Four kinds of object, linked by their ids', size=17, font='hd')
+def obj(x, y, w, kind, oid, lines, colour):
+    h = 30 + 18 * len(lines)
+    c.rect(x, y, w, h, rx=9, cls='f-paper', stroke=colour, sw=2.5)
+    c.rect(x, y, w, 24, rx=9, fill=colour, stroke=colour, sw=2.5)
+    c.rect(x, y + 14, w, 10, rx=0, fill=colour, stroke=colour, sw=0.1)
+    c.text(x + 10, y + 17, kind, size=12.5, fill='#ffffff', weight=700)
+    c.text(x + w - 10, y + 17, oid, size=12, fill='#ffffff', font='mono', anchor='end')
+    for i, l in enumerate(lines):
+        c.text(x + 10, y + 42 + i * 18, l, size=12, cls='f-ink', font='mono')
+    return (x, y, w, h)
+def bottom(b): return (b[0] + b[2] / 2, b[1] + b[3])
+def top(b): return (b[0] + b[2] / 2, b[1])
+tag = obj(650, 52, 190, 'tag', 'v1.0', ['object 1692007', 'tagger Mitu Akter'], GOLD)
+c1 = obj(60, 120, 230, 'commit', '131df17', ['tree 3d048dc', 'author Mitu Akter', 'Add first recipes'], K)
+c2 = obj(390, 120, 230, 'commit', '1692007', ['tree 4453779', 'parent 131df17', 'Add lassi'], K)
+t1 = obj(30, 260, 260, 'tree', '3d048dc', ['blob ae5e354 README.md', 'blob cff9420 dal.md', 'tree e09c778 desserts'], TEAL)
+t2 = obj(390, 260, 260, 'tree', '4453779', ['blob ae5e354 README.md', 'blob cff9420 dal.md', 'tree e09c778 desserts', 'blob c47e90b lassi.md'], TEAL)
+b1 = obj(20, 410, 160, 'blob', 'ae5e354', ['# Recipes'], BLUE)
+b2 = obj(200, 410, 180, 'blob', 'cff9420', ['Dal: lentils, ...'], BLUE)
+t3 = obj(400, 410, 220, 'tree', 'e09c778', ['blob e571b1b kheer.md'], TEAL)
+b4 = obj(660, 410, 190, 'blob', 'c47e90b', ['Lassi: yoghurt, ...'], BLUE)
+def link(a, b, colour=None, label=None, dash=None):
+    c.arrow(a[0], a[1], b[0], b[1], stroke=colour, cls='s-mute', sw=2, head=8, dash=dash, label=label)
+link((tag[0], tag[1] + 40), (c2[0] + c2[2], c2[1] + 30), GOLD)
+link((c2[0], c2[1] + 62), (c1[0] + c1[2] + 4, c1[1] + 62), K, label='parent')
+link(bottom(c1), top(t1), K)
+link(bottom(c2), top(t2), K)
+for t in (t1, t2):
+    sx = t[0] + t[2] / 2
+    link((sx - 40, t[1] + t[3]), (b1[0] + b1[2] / 2, b1[1] - 2), TEAL)
+    link((sx, t[1] + t[3]), (b2[0] + b2[2] / 2, b2[1] - 2), TEAL)
+    link((sx + 40, t[1] + t[3]), (t3[0] + t3[2] / 2, t3[1] - 2), TEAL)
+link((t2[0] + t2[2] - 30, t2[1] + t2[3]), (b4[0] + b4[2] / 2, b4[1] - 2), TEAL)
+c.text(670, 290, 'The second tree reuses', size=12.5, cls='f-mute')
+c.text(670, 307, 'three entries unchanged:', size=12.5, cls='f-mute')
+c.text(670, 324, 'same content, same id,', size=12.5, cls='f-mute')
+c.text(670, 341, 'stored once.', size=12.5, cls='f-mute')
+c.save('k1-objects')

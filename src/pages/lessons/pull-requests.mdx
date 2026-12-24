@@ -1,0 +1,513 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Pull requests"
+line: w
+module: w2
+meta: "about 50 minutes · real Git sessions · 1 playground · 3 challenges · 5-question quiz · 3 exercises"
+lede: "A pull request is how a branch asks to join main on GitHub: a page where teammates see your changes, talk about them, and press the merge button. Learn to open one with a good title and description, keep it up to date, link it to issues, choose between the three merge buttons, and fix conflicts, on the website and with gh."
+---
+import Fig from '../../components/Fig.astro';
+import Lab from '../../components/Lab.astro';
+import Quiz from '../../components/Quiz.astro';
+import Callout from '../../components/Callout.astro';
+
+## The picture
+
+<Fig name="w2-anatomy" caption="A pull request asks to merge one branch (the <b>compare</b> or head branch, here <code>add-search</code>) into another (the <b>base</b>, here <code>main</code>). GitHub gives it a number and a page with the description, the commits, the automatic checks, the changed files, the review and, at the bottom, the merge button." />
+
+Three ideas carry this lesson:
+
+1. **A pull request is a branch plus a conversation.** The branch holds the commits; the pull request page holds the title, description, comments, reviews and checks. Git itself knows nothing about pull requests: they're a GitHub feature built around branches.
+2. **A pull request follows its branch.** Push more commits to the branch and the pull request shows them. You never open a second pull request to fix the first.
+3. **Merging is a choice of how, not just whether.** The merge button can make a merge commit, squash everything into one commit, or rebase the commits onto `main`. Each leaves a different history, and each needs a slightly different clean-up on your computer.
+
+## What a pull request is
+
+You've finished some work on a branch and want it in `main`. In a team you don't just merge it yourself: you **ask**. A **pull request** (often "PR"; GitLab calls the same thing a *merge request*) is that request, made on GitHub:
+
+> Please merge the commits on `add-search` into `main`.
+
+Every pull request has:
+
+| Part | What it is |
+| --- | --- |
+| **Base** branch | Where the changes should go, usually `main` |
+| **Compare** (head) branch | Where the changes are now, such as `add-search` |
+| Number | `#3`: shared with issues, so numbers count up across both |
+| Title and description | What the change is and why, in your words |
+| **Conversation** tab | The description, comments, reviews, and a timeline of everything that happened |
+| **Commits** tab | The commits on the branch that aren't in the base yet |
+| **Checks** tab | Automatic tests and builds (line 8) |
+| **Files changed** tab | The combined diff, where reviewers comment line by line (station 7·3) |
+| Merge box | At the bottom of the Conversation tab: whether it can merge, and the merge button |
+
+The name is historical: you're asking the maintainers to *pull* your branch into theirs. A pull request works the same whether the branch is in the same repository (when you can push there, as in a team) or in your fork (station 3·5).
+
+<Callout kind="core">
+A pull request doesn't copy your commits anywhere. It points at two branch names. GitHub works out the commits and the diff from the branches every time they change, and also keeps a read-only reference for each pull request, <code>refs/pull/NUMBER/head</code>, that you can fetch: <code>git fetch origin pull/3/head</code>.
+</Callout>
+
+## Step 1: push a branch
+
+Every pull request starts with a branch on GitHub. Mitu is adding a search box to the team's recipe site, `mitu/recipes`:
+
+```console run setup=w2-recipes
+$ git clone https://github.com/mitu/recipes.git
+Cloning into 'recipes'...
+done.
+$ cd recipes
+$ git switch -c add-search
+Switched to a new branch 'add-search'
+$ echo '<input type="search" placeholder="Find a recipe">' > search.html
+$ git add search.html
+$ git commit -m "Add search box"
+[add-search 0418b73] Add search box
+ 1 file changed, 1 insertion(+)
+ create mode 100644 search.html
+$ echo '<script src="search.js"></script>' >> search.html
+$ git commit -am "Search as you type"
+[add-search 6d03113] Search as you type
+ 1 file changed, 1 insertion(+)
+$ git push -u origin add-search
+To https://github.com/mitu/recipes.git
+ * [new branch]      add-search -> add-search
+branch 'add-search' set up to track 'origin/add-search'.
+```
+
+On real GitHub, the push also prints a hint with a link, because GitHub notices a new branch and offers to start a pull request for it:
+
+```console
+remote:
+remote: Create a pull request for 'add-search' on GitHub by visiting:
+remote:      https://github.com/mitu/recipes/pull/new/add-search
+remote:
+```
+
+Open that link, or carry on as below.
+
+## Step 2: open the pull request on github.com
+
+1. Go to the repository's page. For a while after a push, GitHub shows a banner, something like "add-search had recent pushes", with a green **Compare &amp; pull request** button. Press it. (Without the banner: open the **Pull requests** tab, press **New pull request**, and pick the branches.)
+2. At the top, check the two branch boxes. They read like a sentence: **base:** `main` ← **compare:** `add-search`. Below them GitHub says whether the branches can be merged automatically ("Able to merge") or have conflicts. You can open the pull request either way.
+3. Write a **title** and a **description** (next section). If the branch has one commit, GitHub fills the title from its message.
+4. On the right you can request **Reviewers**, set **Assignees** (who's responsible), and add **Labels**, a **Milestone** or a **Project** (station 7·5). You can also do all that later.
+5. Press **Create pull request**. Or open the menu on the button's arrow and choose **Create draft pull request** if it isn't ready yet (see "Draft pull requests" below).
+
+Scroll down before you press it: the page lists the commits and the changed files, so you can catch a stray file before anyone else sees it.
+
+<Callout kind="gh" title="Pull request templates">
+If a repository has a file <code>.github/pull_request_template.md</code>, GitHub puts its text into the description box of every new pull request, for example a checklist ("I ran the tests", "I updated the docs"). It's a good way for a team to make sure every description answers the same questions.
+</Callout>
+
+## A good title and description
+
+Reviewers read the title in lists and notifications, and with **Squash and merge** the title becomes the commit subject in `main`. Write it like a good commit subject (station 1·8): what the change does, in the imperative.
+
+| Weak title | Better title |
+| --- | --- |
+| `Update` | `Add search box to the recipe list` |
+| `Fixes` | `Fix crash when a recipe has no photo` |
+| `add-search` | `Search recipes as you type` |
+| `WIP please look` | Open it as a draft with a real title instead |
+
+The description tells the reviewer what they need to know before reading code. A short, useful one answers four questions: **what** changed, **why**, **how to check it**, and anything **to look at closely**. Descriptions use GitHub-flavoured Markdown (station 7·6):
+
+```markdown
+Adds a search box above the recipe list that filters recipes as you type.
+
+Closes #12
+
+## Why
+The list has over 80 recipes now, and people asked for a way to find one quickly.
+
+## How to test
+1. Open index.html in a browser.
+2. Type "dal" in the search box: only the dal recipes stay visible.
+
+## Notes for the reviewer
+The filtering is in search.js. I matched on title only, not ingredients; happy to change that.
+```
+
+Screenshots help a lot for anything visual: drag an image into the description box and GitHub uploads it.
+
+## Draft pull requests
+
+A **draft pull request** says "I'm working on this, look if you like, but don't merge it yet". Open one early to show your direction, run the automatic checks, or ask a question about the code.
+
+- It's marked **Draft** in lists, and the merge button is replaced by **Ready for review**.
+- Code owners (station 7·3) aren't asked to review it until it's ready.
+- When it's done, press **Ready for review**. To go the other way, the right-hand sidebar has a **Convert to draft** link under **Reviewers**.
+
+Drafts are available in public repositories on every plan; for private repositories GitHub has offered them only on some plans, so if you don't see the option, that's why.
+
+## Updating a pull request
+
+Sam reads the pull request and comments: "Screen readers won't know what this box is for. Can you add a label?" Mitu doesn't open a new pull request. They fix it on the same branch and push:
+
+```console run
+$ echo '<label for="q">Search recipes</label>' >> search.html
+$ git commit -am "Label the search box for screen readers"
+[add-search b76db5f] Label the search box for screen readers
+ 1 file changed, 1 insertion(+)
+$ git push
+To https://github.com/mitu/recipes.git
+   6d03113..b76db5f  add-search -> add-search
+```
+
+That's all. The new commit appears in the pull request's **Commits** tab and its timeline, the checks run again, and Sam gets a notification. If the branch is updated in a way that rewrites it (an interactive rebase to tidy up, station 2·7), push with `git push --force-with-lease` (station 3·4); the timeline then says the branch was force-pushed, and reviewers can still compare the old and new versions.
+
+<Callout kind="tip" title="Push often">
+Push small fixes as you make them, rather than one big push at the end of the review. Each push is a clear answer to a comment, and reviewers can see exactly what changed since they last looked.
+</Callout>
+
+## Linking issues: Closes #12
+
+Most work starts as an issue (station 7·5), such as "#12 Add a way to search recipes". Link the pull request to it with a **closing keyword** in the description, like `Closes #12` above. When the pull request is merged into the repository's **default branch** (usually `main`), GitHub closes issue #12 automatically and links the two.
+
+The keywords GitHub understands are:
+
+| Keyword | Also works |
+| --- | --- |
+| `close` | `closes`, `closed` |
+| `fix` | `fixes`, `fixed` |
+| `resolve` | `resolves`, `resolved` |
+
+- Case doesn't matter, and a colon is fine: `Fixes: #12`.
+- Each issue needs its own keyword: `Closes #12, closes #15`.
+- An issue in another repository: `Closes nadia/timetable#7`.
+- A pull request merged into any branch other than the default branch doesn't close anything.
+- Writing just `#12` (without a keyword) links the issue in the timeline but doesn't close it.
+
+The **Development** section in the pull request's sidebar shows linked issues, and you can link one there by hand too. The same keywords work in commit messages: a commit saying "Fix crash on empty list, fixes #9" closes #9 when it reaches the default branch.
+
+## The three merge buttons
+
+When the pull request is approved and the checks pass, someone presses the merge button at the bottom of the Conversation tab. Its arrow opens a menu with up to three choices (a repository's owners can switch any of them off, station 7·1):
+
+<Fig name="w2-merge-buttons" caption="What GitHub's <code>main</code> looks like after each merge button, for a pull request #3 with three commits. <b>Create a merge commit</b> adds the three commits and a merge commit. <b>Squash and merge</b> adds one new commit. <b>Rebase and merge</b> adds copies of the three commits, with new ids." />
+
+| Button | What lands on `main` | Default commit message |
+| --- | --- | --- |
+| **Create a merge commit** | All the branch's commits, plus a merge commit with two parents | `Merge pull request #3 from mitu/add-search`, then the PR title |
+| **Squash and merge** | One new commit with all the changes, one parent | The PR title and number, `Add search box (#3)`, with the commit subjects listed in the body |
+| **Rebase and merge** | A copy of each commit, replayed on top of `main`; no merge commit | Each commit keeps its own message |
+
+After you choose, GitHub shows the commit message so you can edit it, then a **Confirm merge** (or **Confirm squash and merge**, **Confirm rebase and merge**) button. Then the pull request says it was merged and closed, and offers **Delete branch** (unless the repository deletes branches automatically).
+
+A few things worth knowing:
+
+- **Squash and merge** makes the pull request's author the author of the new commit, and lists anyone else who had commits on the branch in `Co-authored-by:` lines in its message.
+- **Rebase and merge** always makes new commits on GitHub, even if the branch was already up to date, because the copies get a new committer and time. So your local branch's commits never match `main`'s exactly.
+- **Create a merge commit** is the only one that keeps your branch's exact commits, so `git branch -d` recognises the branch as merged.
+
+### After the merge, on your computer
+
+Sam approves and presses **Squash and merge**, and GitHub deletes the branch. Mitu's `main` is behind, and their `add-search` branch is now finished. Bring `main` up to date first:
+
+```console run before=w2-squash-merge
+$ git switch main
+Switched to branch 'main'
+Your branch is up to date with 'origin/main'.
+$ git pull
+From https://github.com/mitu/recipes
+   7438ded..f24abc4  main       -> origin/main
+Updating 7438ded..f24abc4
+Fast-forward
+ search.html | 3 +++
+ 1 file changed, 3 insertions(+)
+ create mode 100644 search.html
+$ git log --format="%h %an: %s" -3
+f24abc4 Mitu Akter: Add search box (#3)
+7438ded Sam: Add recipe list
+261b1c7 Sam: Start recipe site
+```
+
+There's the squash commit, with Mitu as its author. Now tidy up. `git fetch --prune` removes the stale bookmark `origin/add-search`:
+
+```console run
+$ git fetch --prune
+From https://github.com/mitu/recipes
+ - [deleted]         (none)     -> origin/add-search
+$ git branch -d add-search
+error: the branch 'add-search' is not fully merged.
+If you are sure you want to delete it, run 'git branch -D add-search'
+```
+
+`git branch -d` refuses. Its safety check asks whether the branch's commits are in `main`, and they aren't: the squash made a *new* commit with the same changes. Check that the contents really are the same, and then delete it with `-D`:
+
+```console run
+$ git diff add-search main --stat
+$ git branch -D add-search
+Deleted branch add-search (was b76db5f).
+```
+
+The diff printed nothing: `add-search` and `main` hold exactly the same files, so nothing is lost. (The bookmark mattered: while `origin/add-search` still existed, `git branch -d` would have accepted it as merged "to its upstream", with a warning. After **Create a merge commit**, plain `-d` always works.)
+
+| You pressed | Then on your computer |
+| --- | --- |
+| Create a merge commit | `git switch main`, `git pull`, `git branch -d BRANCH`, `git fetch --prune` |
+| Squash and merge | Same, but delete with `git branch -D BRANCH` once you're sure it merged |
+| Rebase and merge | Same as squash: `-D` |
+
+## Resolving conflicts
+
+Sometimes the merge box says **This branch has conflicts that must be resolved**, and the merge button is greyed out. Someone changed the same lines in `main` after you started your branch (station 2·3 explains conflicts). You fix it by bringing `main`'s changes into your branch, resolving the conflict, and pushing. There are two ways.
+
+<Fig name="w2-conflict" caption="Fixing a conflicted pull request: merge <code>main</code> into your branch, resolve the conflict in that merge commit, and push. The pull request then merges cleanly, because your branch already contains <code>main</code>'s change." />
+
+### On your computer (works for every conflict)
+
+Mitu opens a second pull request that renames the site in `README.md`. Meanwhile, another pull request that changed the same line was merged into `main`:
+
+```console run before=w2-sam-title
+$ git switch -c rename-site main
+Switched to a new branch 'rename-site'
+$ echo "# Mitu's recipe book" > README.md
+$ git commit -am "Rename the site"
+[rename-site 42261c1] Rename the site
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+$ git push -u origin rename-site
+To https://github.com/mitu/recipes.git
+ * [new branch]      rename-site -> rename-site
+branch 'rename-site' set up to track 'origin/rename-site'.
+```
+
+The pull request for `rename-site` shows a conflict. Fetch, merge the latest `main` into the branch, and resolve:
+
+```console run
+$ git fetch
+From https://github.com/mitu/recipes
+   f24abc4..0b05b25  main       -> origin/main
+$ git merge origin/main
+Auto-merging README.md
+CONFLICT (content): Merge conflict in README.md
+Automatic merge failed; fix conflicts and then commit the result.
+$ cat README.md
+<<<<<<< HEAD
+# Mitu's recipe book
+=======
+# Family recipes
+>>>>>>> origin/main
+```
+
+Both changes were renames, so Mitu talks to the team and they settle on a title that keeps both ideas. Write it, stage it, and finish the merge:
+
+```console run
+$ echo "# Family recipes, collected by Mitu" > README.md
+$ git add README.md
+$ git commit --no-edit
+[rename-site 991c52e] Merge remote-tracking branch 'origin/main' into rename-site
+$ git push
+To https://github.com/mitu/recipes.git
+   42261c1..991c52e  rename-site -> rename-site
+$ git log --oneline --graph -5
+*   991c52e (HEAD -> rename-site, origin/rename-site) Merge remote-tracking branch 'origin/main' into rename-site
+|\
+| * 0b05b25 (origin/main, origin/HEAD) Rename the site to Family recipes
+* | 42261c1 Rename the site
+|/
+* f24abc4 (main) Add search box (#3)
+* 7438ded Add recipe list
+```
+
+`git commit --no-edit` finishes the merge with Git's suggested message (in your own terminal, plain `git commit` opens your editor with that message ready). The push adds the merge commit to the pull request, the conflict warning disappears, and the merge button turns green.
+
+Some teams prefer rebasing the branch instead: `git fetch`, `git rebase origin/main`, fix each conflict and `git rebase --continue` (station 2·6), then `git push --force-with-lease`. The result has no extra merge commit, but it rewrites the branch, so only do it on a branch nobody else is working on.
+
+### On GitHub: the Resolve conflicts button
+
+For simple conflicts, the merge box has a **Resolve conflicts** button. It opens a web editor showing each conflicted file with the usual `<<<<<<<`, `=======` and `>>>>>>>` markers. Edit the file so it reads the way it should, delete the markers, press **Mark as resolved** for each file, then **Commit merge**. GitHub makes the same kind of commit you just made locally: a merge of `main` into your branch.
+
+The button only appears, or only works, for conflicts that are plain competing line changes. If one side deleted or renamed a file, or the conflict is too big for the editor, GitHub tells you to resolve it on the command line.
+
+<Callout kind="gh" title="Update branch">
+A pull request can be <i>behind</i> without conflicting: <code>main</code> moved on, but the changes don't overlap. GitHub can still merge it. If the repository requires branches to be up to date (station 7·4), or the setting <b>Always suggest updating pull request branches</b> is on, the merge box shows an <b>Update branch</b> button that merges <code>main</code> into your branch for you; its arrow may also offer <b>Update with rebase</b>. Either way, run <code>git pull</code> on your branch afterwards (with <code>--rebase</code> or a force-with-lease push in mind if GitHub rebased it).
+</Callout>
+
+## Closing, reopening and reverting
+
+Not every pull request should be merged. The **Close pull request** button at the bottom of the Conversation tab closes it without merging; the branch stays until someone deletes it, and **Reopen pull request** brings it back. Leave a comment saying why.
+
+If a merged pull request turns out to break something, the merged pull request's page has a **Revert** button. It creates a new branch with a commit that undoes the merge and opens a pull request for it, so the undo is reviewed like any other change (station 4·3 explains revert).
+
+## Pull requests from the terminal: gh pr
+
+The GitHub CLI, `gh` (station 3·1 shows how to sign in), does everything above from the terminal. These talk to the real GitHub, so they're shown here without output.
+
+```console
+$ gh pr create --title "Add search box" --body "Adds a search box. Closes #12"
+$ gh pr create --fill
+$ gh pr create --draft
+$ gh pr create --base main --head add-search --web
+```
+
+`gh pr create` on its own asks for the title, body and base branch interactively. `--fill` takes the title and body from your commits, `--draft` opens a draft, and `--web` opens the filled-in form in your browser instead. If the branch isn't pushed yet, `gh` offers to push it.
+
+```console
+$ gh pr list
+$ gh pr status
+$ gh pr view 3
+$ gh pr view 3 --web
+$ gh pr diff 3
+```
+
+`list` shows open pull requests, `status` shows the ones that involve you, and `view` shows one pull request's title, description, state and checks (`--web` opens its page).
+
+```console
+$ gh pr checkout 3
+$ gh pr ready 3
+$ gh pr merge 3 --squash --delete-branch
+```
+
+`gh pr checkout 3` fetches pull request #3's branch and switches to it, even when it comes from a fork (station 7·3 uses it for reviewing). `gh pr ready` marks a draft ready for review. `gh pr merge` merges with `--merge`, `--squash` or `--rebase`, and `--delete-branch` deletes the branch on GitHub and locally, then switches you back to `main`.
+
+## Try it
+
+A pretend GitHub repository, `you/recipes`, is ready. Clone it, push a branch, and "open and merge a pull request" with the playground's `github merge` command: `github merge BRANCH` makes a merge commit, `--squash` squashes, `--rebase` rebases, and `--delete` deletes the branch on GitHub. Make a teammate change `main` with `github commit main "Message" file=text` to see conflicts.
+
+<Lab title="A team repository to open pull requests in"
+  setup={['github create recipes --readme', 'github commit main "Add recipe list" index.html="Dal, Rice"']}
+  intro="Start with: git clone https://github.com/you/recipes.git, cd recipes, git switch -c add-search, echo 'search box' > search.html, git add search.html, git commit -m 'Add search box', git push -u origin add-search, github merge add-search --squash --delete, git switch main, git pull, git branch -D add-search, git fetch --prune." />
+
+## Challenges
+
+<Lab id="w2-1" title="From branch to squashed pull request"
+  ask="Your branch <b>add-search</b> has two commits that aren't on GitHub yet. Push it, merge its pull request on GitHub with <b>Squash and merge</b> and delete the branch there (<code>github merge add-search --squash --delete</code>), then update your <code>main</code>, delete your local branch, and prune <code>origin/add-search</code>."
+  setup={['github create recipes --readme', 'git clone https://github.com/you/recipes.git', 'cd recipes', 'git switch -c add-search', 'echo "search box" > search.html', 'git add search.html', 'git commit -m "Add search box"', 'echo "search as you type" >> search.html', 'git commit -am "Search as you type"']}
+  goal={[
+    ['GitHub\'s main gained one squashed commit', 'g.ghCount("main") === 2 && g.ghMerges("main") === 0'],
+    ['The squash has both changes', 'g.ghFile("search.html", "main") === "search box\\nsearch as you type"'],
+    ['The branch is gone on GitHub', '!g.ghHas("add-search")'],
+    ['Your main matches GitHub\'s', 'g.pushed("main")'],
+    ['Local add-search is deleted', '!g.has("add-search")'],
+    ['origin/add-search is pruned', 'g.rb("origin/add-search") === null'],
+  ]}
+  hint="git push -u origin add-search, github merge add-search --squash --delete, git switch main, git pull, git branch -D add-search, git fetch --prune."
+  solution={['git push -u origin add-search', 'github merge add-search --squash --delete', 'git switch main', 'git pull', 'git branch -D add-search', 'git fetch --prune']} />
+
+<Lab id="w2-2" title="Answer review with a push"
+  ask="Your pull request for <b>add-label</b> is open (the branch is on GitHub). Sam asks you to add a line <code>for screen readers</code> to <code>label.html</code>. Commit that on the same branch and push, so the pull request shows it. Then merge it with <b>Rebase and merge</b> (<code>github merge add-label --rebase --delete</code>) and bring your <code>main</code> up to date."
+  setup={['github create recipes --readme', 'git clone https://github.com/you/recipes.git', 'cd recipes', 'git switch -c add-label', 'echo "Search recipes" > label.html', 'git add label.html', 'git commit -m "Add a label"', 'git push -u origin add-label']}
+  goal={[
+    ['GitHub\'s main has your fix commit on top', 'g.ghMsgs("main").length === 3 && g.ghMsgs("main")[1] === "Add a label"'],
+    ['label.html on GitHub\'s main has the new line', 'g.ghFile("label.html", "main") === "Search recipes\\nfor screen readers"'],
+    ['No merge commit on GitHub', 'g.ghMerges("main") === 0'],
+    ['Your main matches GitHub\'s', 'g.pushed("main")'],
+  ]}
+  hint="echo 'for screen readers' >> label.html, git commit -am with a message, git push. Then github merge add-label --rebase --delete, git switch main, git pull."
+  solution={['echo "for screen readers" >> label.html', 'git commit -am "Label it for screen readers"', 'git push', 'github merge add-label --rebase --delete', 'git switch main', 'git pull']} />
+
+<Lab id="w2-3" title="Fix a conflicted pull request"
+  ask="Your pull request for <b>new-title</b> changes the first line of <code>README.md</code>, but a teammate's change to the same line has been merged into GitHub's <code>main</code>, so <code>github merge new-title</code> fails with a conflict. Bring GitHub's <code>main</code> into your branch, resolve <code>README.md</code> so it reads exactly <b># Family recipes, by Mitu</b>, push, and then merge the pull request with a merge commit."
+  setup={['github create recipes --readme', 'git clone https://github.com/you/recipes.git', 'cd recipes', 'git switch -c new-title', 'echo "# Recipes by Mitu" > README.md', 'git commit -am "Change title"', 'git push -u origin new-title', 'github commit main "Rename site" README.md="# Family recipes"']}
+  goal={[
+    ['Your branch ends with a merge that has the agreed title', 'g.parents("new-title") === 2 && g.file("README.md", "new-title") === "# Family recipes, by Mitu"'],
+    ['The pull request is merged into GitHub\'s main', 'g.ghMerges("main") >= 1 && g.ghMsgs("main")[0].indexOf("Merge pull request") === 0'],
+    ['GitHub\'s README.md is the agreed title', 'g.ghFile("README.md", "main") === "# Family recipes, by Mitu"'],
+    ['No conflict left behind', 'g.conflicts().length === 0 && g.busy() === null'],
+  ]}
+  hint="git fetch, git merge origin/main (it stops with a conflict), then write the agreed line with echo '# Family recipes, by Mitu' > README.md, git add README.md, git commit -m 'Merge main into new-title', git push, github merge new-title."
+  solution={['git fetch', 'git merge -X ours origin/main -m "Merge main into new-title"', 'echo "# Family recipes, by Mitu" > README.md', 'git commit -a --amend --no-edit', 'git push', 'github merge new-title']} />
+
+## When things go wrong
+
+- **"There isn't anything to compare."** The compare branch has no commits that the base lacks. You may have picked the wrong branches, or forgotten to push your commits (`git status` says "ahead of 'origin/...'").
+- **The pull request shows commits that aren't yours.** You started your branch from another unfinished branch, or from an old `main`. Rebase it onto the latest `main` (`git rebase --onto origin/main OLD-BASE`, station 2·6), or change the base branch with **Edit** next to the title.
+- **You opened a second pull request to fix the first.** Close the second, and push the fix to the first pull request's branch instead.
+- **The issue didn't close.** Check the keyword spelling, that each issue has its own keyword, and that the pull request was merged into the default branch.
+- **`git branch -d` refuses after the merge.** The pull request was squashed or rebased, so your local commits aren't in `main`. Check on GitHub that it merged, then use `git branch -D`.
+- **Your next pull request repeats old commits.** You started it from your old local branch, or from a `main` you never pulled after a squash merge. Always `git switch main` and `git pull` before `git switch -c` for new work.
+- **The merge button is grey with no conflict.** The repository may require approvals or passing checks (station 7·4), or the pull request is still a draft.
+
+## Quiz
+
+<Quiz q={[
+  {q: 'You push two more commits to the branch of an open pull request. What happens?', o: ['Nothing until you open a new pull request', 'The pull request shows the new commits', 'GitHub rejects the push because the branch is under review', 'The pull request is closed and reopened'], a: 1, w: 'A pull request follows its branch. Every push updates it, the checks run again, and reviewers are notified.'},
+  {q: 'In a pull request, what are the base and compare branches?', o: ['Base: where changes come from; compare: where they go', 'Base: always your fork; compare: the original', 'Base: where the changes should go; compare: the branch that has them', 'Both must be main'], a: 2, w: 'The boxes read base: main ← compare: add-search. The compare (head) branch is merged into the base.'},
+  {q: 'Which description closes issue #12 when the pull request is merged into main, the default branch?', o: ['See #12', 'Related to issue 12', 'Closes #12', 'Issue #12 is done'], a: 2, w: 'A closing keyword (close, fix, resolve and their forms) before the issue reference closes it on merge into the default branch. A bare #12 only links it.'},
+  {q: 'After your pull request was merged with Squash and merge, git branch -d add-search refuses. Why?', o: ['The squash made a new commit, so the branch\'s own commits are not in main', 'The branch was not pushed', 'You are on the add-search branch', 'Squash and merge deletes the commits from GitHub'], a: 0, w: 'The changes are in main, but as one new commit. Git\'s safety check looks for the branch\'s commits, so after checking it merged, delete it with -D.'},
+  {q: 'Your pull request has a conflict that the Resolve conflicts button cannot handle (a file was deleted on one side). What do you do?', o: ['Close the pull request and start again', 'Ask GitHub support', 'Force-push main', 'Merge (or rebase onto) the latest main locally, resolve it, and push'], a: 3, w: 'Fetch, merge origin/main into your branch (or rebase), resolve the conflict, commit and push. The pull request updates and becomes mergeable.'},
+]} />
+
+## Exercises
+
+<details>
+<summary>1. Rewrite a weak pull request</summary>
+
+Rafi opened a pull request titled "changes" with an empty description. It adds a dark mode toggle to the timetable app and is meant to close issue #31. Write a better title and description.
+
+Answer (one good version):
+
+```markdown
+Title: Add a dark mode toggle to the settings page
+
+Adds a "Dark mode" switch to Settings. The choice is saved, so the app opens
+in the same mode next time.
+
+Closes #31
+
+## How to test
+1. Open Settings and turn on Dark mode: the whole app turns dark.
+2. Reload the page: it stays dark.
+
+## Notes
+Colours come from the existing theme variables. Screenshots of both modes below.
+```
+</details>
+
+<details>
+<summary>2. Which button, and then what?</summary>
+
+For each team, which merge button fits, and what does the author run afterwards? (a) The team wants one commit per pull request in `main`. (b) The team writes careful commits and wants to see exactly where each pull request was merged. (c) The team wants a straight history but keeps every commit.
+
+Answer: (a) **Squash and merge**; afterwards `git switch main`, `git pull`, `git branch -D BRANCH`, `git fetch --prune`. (b) **Create a merge commit**; afterwards the same but `git branch -d` works. (c) **Rebase and merge**; afterwards like (a), with `-D`, because the commits on `main` are copies.
+</details>
+
+<details>
+<summary>3. A pull request from start to finish with gh</summary>
+
+Write the commands to: start a branch `fix-typo` from an up-to-date `main`, commit a fix to `README.md`, open a pull request with the title "Fix typo in README" that closes #4, then later merge it with a squash and delete the branch.
+
+Answer:
+
+```console
+$ git switch main
+$ git pull
+$ git switch -c fix-typo
+$ git commit -am "Fix typo in README"
+$ git push -u origin fix-typo
+$ gh pr create --title "Fix typo in README" --body "Closes #4"
+$ gh pr merge --squash --delete-branch
+```
+
+`gh pr merge` without a number merges the pull request for the current branch. With `--delete-branch` it deletes the branch on GitHub and locally and switches you to `main`; run `git pull` there to get the squashed commit.
+</details>
+
+## Build: a feature taken from branch to merged pull request
+
+Use a repository of yours on GitHub (station 3·2), alone or with a friend as reviewer.
+
+1. **Make an issue** first: on the repository's **Issues** tab, **New issue**, titled for example "Add a contact section". Note its number, say #1.
+2. **Branch and commit:** `git switch main`, `git pull`, `git switch -c add-contact`. Make the change in two commits.
+3. **Push:** `git push -u origin add-contact`. Notice the `remote:` hint with the pull request link.
+4. **Open the pull request as a draft:** press **Compare &amp; pull request**, write a good title and a description with `Closes #1` and "How to test" steps, and choose **Create draft pull request**.
+5. **Update it:** make one more commit (say, a fix you noticed) and `git push`. Watch it appear in the **Commits** tab.
+6. **Mark it ready:** press **Ready for review**. If you have a friend, request them as a reviewer.
+7. **Make a conflict on purpose (optional):** on GitHub, edit the same line of a file directly on `main` (the pencil icon, then commit to `main`). Back on your computer: `git fetch`, `git merge origin/main`, resolve, `git commit`, `git push`. Watch the conflict warning go away.
+8. **Merge it** with the button your team chose (for practice, try **Squash and merge**), and delete the branch.
+9. **Check the issue:** #1 is closed and links to the pull request.
+10. **Tidy up locally:** `git switch main`, `git pull`, `git branch -D add-contact`, `git fetch --prune`, and `git log --oneline -3` to see your squashed commit.
+
+| Command | What it does |
+| --- | --- |
+| `git push -u origin BRANCH` | Put the branch on GitHub so a pull request can use it |
+| `git push` | Update an open pull request with new commits |
+| `git push --force-with-lease` | Update it after a rebase |
+| `git fetch` then `git merge origin/main` | Bring the latest `main` into your branch to fix conflicts |
+| `git switch main`, `git pull` | Get the merged result |
+| `git branch -d BRANCH` / `-D` | Delete the finished branch (`-D` after squash or rebase merges) |
+| `git fetch --prune` | Remove bookmarks of branches deleted on GitHub |
+| `gh pr create` (`--fill`, `--draft`, `--web`) | Open a pull request from the terminal |
+| `gh pr view`, `gh pr list`, `gh pr status` | Look at pull requests |
+| `gh pr checkout N` | Check out pull request N's branch |
+| `gh pr merge N --squash --delete-branch` | Merge it and delete its branch |

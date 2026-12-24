@@ -1,0 +1,596 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Searching history"
+line: h
+module: h2
+meta: "about 45 minutes · real Git sessions · 1 playground · 4 challenges · 5-question quiz · 3 exercises"
+lede: "A project's history holds the answer to most questions about its code, if you can find it. Learn to filter git log by author, date, message and file, to find the commits that added or removed a piece of text with the pickaxe, to follow one function through time with git log -L, to search files now and in the past with git grep, and to find files that were deleted."
+---
+import Fig from '../../components/Fig.astro';
+import Lab from '../../components/Lab.astro';
+import Quiz from '../../components/Quiz.astro';
+import Callout from '../../components/Callout.astro';
+
+## The picture
+
+<Fig name="h2-toolbox" caption="Searching history starts with knowing which question you're asking. Filters pick commits by their details; the pickaxe looks inside every change; <code>-L</code> follows a few lines through time; <code>git grep</code> searches the files themselves." />
+
+Three ideas carry this lesson:
+
+1. **`git log` takes filters.** Instead of scrolling through hundreds of commits, ask for the ones by one person, in one month, mentioning one issue, or touching one file. Filters of different kinds combine: all must match.
+2. **The pickaxe searches changes, not messages.** `git log -S text` finds the commits where `text` appeared or disappeared, even when the message says nothing useful. It's how you find the commit that removed a feature.
+3. **`git grep` searches files, in any commit.** It's fast, it only looks at tracked files, and you can point it at an old commit or tag to search the project as it was then.
+
+## A history worth searching
+
+The family recipe site has six months of history by four people. Nobody remembers everything that happened:
+
+```console run setup=h2-recipes
+$ git rev-list --count HEAD
+29
+$ git log --oneline -8
+5b98b41 (HEAD -> main) Show how many recipes there are
+b39fef3 Search ingredients as well as titles
+7c91bc9 Make toGrams reject unknown units
+64d444d Add a contact page
+0b3efe5 Add a Bangla line to the README
+6e42e9e Add a TODO for converting back
+82d9c4c Tidy up the header
+8e45086 Add rice pudding
+```
+
+Twenty-nine commits is small; real projects have thousands. And a user has just asked: "What happened to the print button? It used to be on the home page." Nobody's message says "remove print button". By the end of this lesson you'll find that commit in seconds. First, the filters.
+
+## Filter by author
+
+`--author` keeps only commits whose author name or email contains the text you give (it's a pattern, and the match is case-sensitive unless you add `-i`):
+
+```console run
+$ git log --oneline --author=Nadia
+64d444d Add a contact page
+8e45086 Add rice pudding
+70437a6 Tidy the recipes folder
+31bbff1 Add a photo to the dal recipe
+bbc11ff Add mango lassi
+2ca023f Add fish curry
+```
+
+Give `--author` more than once to match **any** of them. Here it's combined with a date filter, and different kinds of filter must **all** match: Sam's or Rafi's commits, since 1 May:
+
+```console run
+$ git log --oneline --author=Sam --author=Rafi --since=2025-05-01
+b39fef3 Search ingredients as well as titles
+7c91bc9 Make toGrams reject unknown units
+6e42e9e Add a TODO for converting back
+```
+
+`--author=@example.com` would match everyone with an email at that domain. `--committer` does the same for the committer (who made the commit, which differs from the author after a cherry-pick or rebase of someone else's work, line 2, station 8).
+
+## Filter by date
+
+`--since` (or `--after`) and `--until` (or `--before`) keep commits from a time window. Here with a custom format (line 1, station 6) that shows each commit's date and author, so you can check:
+
+```console run
+$ git log --format="%h %ad %an: %s" --date=short --since=2025-03-01 --until=2025-03-31
+70437a6 2025-03-27 Nadia: Tidy the recipes folder
+1f44994 2025-03-20 Mitu Akter: Add chicken biryani
+56b24ac 2025-03-14 Sam: Move scripts into js/
+31bbff1 2025-03-10 Nadia: Add a photo to the dal recipe
+36d9739 2025-03-05 Rafi: Fix search for empty queries
+d33c924 2025-03-03 Mitu Akter: Add a footer
+```
+
+Git understands many date forms: `2025-03-01`, `"2025-03-01 14:00"`, and relative ones such as `"2 weeks ago"`, `"3 days ago"` and `yesterday`. Two details:
+
+- These filters look at the **committer date**, the time the commit was made in this history. For most commits that's the same as the author date; after a rebase it's the time of the rebase.
+- A date without a time may be taken as that day at the current time of day. For exact edges, give a time: `--since="2025-03-01 00:00"`.
+
+## Filter by message: --grep
+
+`--grep` searches commit messages, the subject and the body:
+
+```console run
+$ git log --oneline --grep="#12"
+36d9739 Fix search for empty queries
+$ git log --oneline --grep=fix -i
+7c91bc9 Make toGrams reject unknown units
+36d9739 Fix search for empty queries
+```
+
+The first finds the commit that mentions issue #12: it says `Fixes #12` in its body, not its subject, so you'd never have spotted it in `--oneline` output. That's a good reason to put issue numbers in messages (line 1, station 8). `-i` (`--regexp-ignore-case`) makes the search ignore case, so `fix` also matched `Fixes`.
+
+Several `--grep` options match **any** of them. Add `--all-match` to require **all**:
+
+```console run
+$ git log --oneline --grep=search --grep=fix -i --all-match
+36d9739 Fix search for empty queries
+```
+
+`--grep` patterns are regular expressions (a small pattern language: `.` means any character, `^` the start of a line, and so on). `-F` treats them as plain text, `-E` allows extended patterns like `fix|bug`. `--invert-grep` keeps the commits that **don't** match.
+
+## Filter by file: -- path
+
+Put `--` and then one or more paths at the end, and `git log` shows only commits that changed those files or folders:
+
+```console run
+$ git log --oneline -- js/search.js
+b39fef3 Search ingredients as well as titles
+56b24ac Move scripts into js/
+```
+
+Only two? `search.js` used to live at the top of the project; `Move scripts into js/` moved it. A path filter follows a path, not a file, so it stops at the move. `--follow` tracks the file back through renames (it works with exactly one file):
+
+```console run
+$ git log --oneline --follow -- js/search.js
+b39fef3 Search ingredients as well as titles
+56b24ac Move scripts into js/
+36d9739 Fix search for empty queries
+623af24 Make search ignore case
+d03ef63 Add a search box
+```
+
+The `--` separates revisions from paths. You can often leave it out, but you need it when the path no longer exists (Git can't tell it's a file) or when a file and a branch share a name. Paths can be folders (`-- recipes/`) or patterns in quotes (`-- 'recipes/*.md'`).
+
+<Callout kind="tip" title="Filters combine with everything else">
+All these work with the options you know: <code>-p</code> to see each change, <code>--stat</code>, <code>-n 5</code>, ranges like <code>v1.0..main</code> (line 5, station 1), <code>--all</code> to search every branch, <code>--no-merges</code>. For example, <code>git log --author=Rafi --since=2025-04-01 --stat -- js/</code> shows what Rafi changed under <code>js/</code> since April, with file counts.
+</Callout>
+
+## Who did what: git shortlog
+
+`git shortlog` groups commits by author. With `-s` (summary: counts only) and `-n` (sort by number):
+
+```console run
+$ git shortlog -sn HEAD
+    10	Mitu Akter
+     7	Sam
+     6	Nadia
+     6	Rafi
+$ git shortlog -sne --since=2025-04-01 HEAD
+     3	Mitu Akter <mitu@example.com>
+     3	Rafi <rafi@example.com>
+     3	Sam <sam@example.com>
+     2	Nadia <nadia@example.com>
+```
+
+`-e` adds emails, and `shortlog` takes the same filters as `log`. Without `-s` it lists each person's commit subjects, which is a handy start for release notes:
+
+```console run
+$ git shortlog HEAD --author=Sam
+Sam (7):
+      Add tomato soup
+      Add unit conversion
+      Support tablespoons in toGrams
+      Move scripts into js/
+      Round toGrams results
+      Add a TODO for converting back
+      Make toGrams reject unknown units
+```
+
+<Callout kind="warn" title="Name a revision in scripts">
+Typed in a terminal, plain <code>git shortlog -sn</code> summarises the current branch. But when its input isn't a terminal (in a script, or in a GitHub Actions job), it waits to read a log from its input instead, and prints nothing. Always write <code>git shortlog -sn HEAD</code> in scripts. If one person appears under two names or emails, a <code>.mailmap</code> file in the repository tells shortlog (and log) which ones are the same person.
+</Callout>
+
+## The pickaxe: -S and -G
+
+Back to the missing print button. Searching messages won't help: nobody wrote "print" when they removed it. But the button's HTML had an id, `print-btn`. The **pickaxe** option `-S` finds the commits where the number of times a string appears in the files changed: the commits that **added** it or **removed** it:
+
+```console run
+$ git log --oneline -S print-btn
+82d9c4c Tidy up the header
+cf73c64 Add a print button
+```
+
+Two commits: Mitu added the button in February, and `Tidy up the header` removed it. Found, even though its message gives no clue. (The next section looks inside it.)
+
+`-G` is the pickaxe's cousin. It takes a regular expression and finds commits whose diff has an added or removed **line** that matches, even if the number of matches didn't change:
+
+```console run
+$ git log --oneline -G print-btn
+82d9c4c Tidy up the header
+9d2e471 Label the print button more clearly
+cf73c64 Add a print button
+```
+
+`-G` also found `Label the print button more clearly`, which changed the button's line (from `Print` to `Print recipe`) but kept exactly one `print-btn`, so `-S` ignored it.
+
+| Option | Finds commits where | Good for |
+| --- | --- | --- |
+| `-S text` | `text` was added or removed (its count changed) | When did this function, setting or id appear or disappear? |
+| `-S text --pickaxe-regex` | The same, with a regular expression | Several spellings at once |
+| `-G regex` | A changed line matches | Every edit to lines that mention something |
+
+Add `-p` to see each change straight away:
+
+```console run
+$ git log --oneline -S "Unknown unit" -p
+7c91bc9 Make toGrams reject unknown units
+diff --git a/js/units.js b/js/units.js
+index 0cf4ba0..6735fc2 100644
+--- a/js/units.js
++++ b/js/units.js
+@@ -5,5 +5,5 @@ function toGrams(amount, unit) {
+   if (unit === "cup") return Math.round(amount * 240);
+   if (unit === "tbsp") return amount * 15;
+   if (unit === "tsp") return amount * 5;
+-  return amount;
++  throw new Error("Unknown unit: " + unit);
+ }
+```
+
+<Callout kind="core">
+The pickaxe works by computing the diff of every commit and looking inside it, so on a huge history it takes a few seconds. Narrow it with a path (<code>-S print-btn -- index.html</code>) or a range (<code>v1.0..main</code>) when it's slow. Normal filters like <code>--author</code> only read commit details and are very fast.
+</Callout>
+
+## Reading the commit you found
+
+Mitu looks at the commit that removed the button:
+
+```console run
+$ git log --oneline --stat -1 82d9c4c
+82d9c4c Tidy up the header
+ index.html  | 3 +--
+ js/print.js | 3 ---
+ 2 files changed, 1 insertion(+), 5 deletions(-)
+$ git show 82d9c4c
+commit 82d9c4c6f60b1e702809f9be2075f5bbe977b1db
+Author: Rafi <rafi@example.com>
+Date:   Tue Apr 29 10:00:00 2025 +0600
+
+    Tidy up the header
+
+    Wrap the title in a header element and remove clutter.
+
+    Closes #19
+
+diff --git a/index.html b/index.html
+index e0f1d89..16a0ba4 100644
+--- a/index.html
++++ b/index.html
+@@ -1,6 +1,5 @@
+-<h1>Family recipes</h1>
++<header><h1>Family recipes</h1></header>
+ <ul id="list"></ul>
+ <script src="js/search.js"></script>
+ <input id="search" placeholder="Search">
+-<button id="print-btn">Print recipe</button>
+ <footer>Made with love in Dhaka</footer>
+diff --git a/js/print.js b/js/print.js
+deleted file mode 100644
+index ae8b33b..0000000
+--- a/js/print.js
++++ /dev/null
+@@ -1,3 +0,0 @@
+-function printRecipe() {
+-  window.print();
+-}
+```
+
+Now there's a trail: Rafi, 29 April, "remove clutter", and `Closes #19`. Issue #19 on GitHub will say whether removing the button was on purpose. The Build at the end finishes this story.
+
+## One function through time: git log -L
+
+Sometimes the question is "how did *this* code get like this?" `git log -L` shows every commit that changed a range of lines, and only that part of each change. Give it `:FUNCTION:FILE` to follow a function:
+
+```console run
+$ git log -L :toGrams:js/units.js --oneline
+7c91bc9 Make toGrams reject unknown units
+
+diff --git a/js/units.js b/js/units.js
+--- a/js/units.js
++++ b/js/units.js
+@@ -4,6 +4,6 @@
+ function toGrams(amount, unit) {
+   if (unit === "cup") return Math.round(amount * 240);
+   if (unit === "tbsp") return amount * 15;
+   if (unit === "tsp") return amount * 5;
+-  return amount;
++  throw new Error("Unknown unit: " + unit);
+ }
+6b604b8 Add teaspoons to toGrams
+
+diff --git a/js/units.js b/js/units.js
+--- a/js/units.js
++++ b/js/units.js
+@@ -3,5 +3,6 @@
+ function toGrams(amount, unit) {
+   if (unit === "cup") return Math.round(amount * 240);
+   if (unit === "tbsp") return amount * 15;
++  if (unit === "tsp") return amount * 5;
+   return amount;
+ }
+8f35712 Round toGrams results
+
+diff --git a/js/units.js b/js/units.js
+--- a/js/units.js
++++ b/js/units.js
+@@ -3,5 +3,5 @@
+ function toGrams(amount, unit) {
+-  if (unit === "cup") return amount * 240;
++  if (unit === "cup") return Math.round(amount * 240);
+   if (unit === "tbsp") return amount * 15;
+   return amount;
+ }
+9de2346 Support tablespoons in toGrams
+
+diff --git a/units.js b/units.js
+--- a/units.js
++++ b/units.js
+@@ -3,4 +3,5 @@
+ function toGrams(amount, unit) {
+   if (unit === "cup") return amount * 240;
++  if (unit === "tbsp") return amount * 15;
+   return amount;
+ }
+1d61d48 Add unit conversion
+
+diff --git a/units.js b/units.js
+--- /dev/null
++++ b/units.js
+@@ -0,0 +3,4 @@
++function toGrams(amount, unit) {
++  if (unit === "cup") return amount * 240;
++  return amount;
++}
+```
+
+Read it from the bottom up and you have the function's whole biography: born in `Add unit conversion`, then tablespoons, rounding, teaspoons, and the error for unknown units. Commits that changed other parts of `units.js` (like the TODO comment) aren't shown. And notice the bottom two diffs say `units.js`, not `js/units.js`: `-L` followed the function back through the move.
+
+`-L` takes a range in other forms too:
+
+| You write | Lines followed |
+| --- | --- |
+| `-L :toGrams:js/units.js` | The function whose name matches `toGrams` (Git guesses where functions start; it works for most languages) |
+| `-L 10,20:file` | Lines 10 to 20 |
+| `-L 10,+5:file` | Five lines, starting at line 10 |
+| `-L '/<footer>/,+2:index.html'` | Two lines, starting at the first line that matches the pattern |
+
+```console run
+$ git log --oneline -L 1,2:index.html
+82d9c4c Tidy up the header
+
+diff --git a/index.html b/index.html
+--- a/index.html
++++ b/index.html
+@@ -1,2 +1,2 @@
+-<h1>Family recipes</h1>
++<header><h1>Family recipes</h1></header>
+ <ul id="list"></ul>
+85824ef Start the recipe site
+
+diff --git a/index.html b/index.html
+--- /dev/null
++++ b/index.html
+@@ -0,0 +1,2 @@
++<h1>Family recipes</h1>
++<ul id="list"></ul>
+```
+
+The line numbers are counted in the **current** version of the file; Git works out where those lines were in each older version. Blame (next station) answers a related question, "which commit last touched each line?", and `-L` shows the whole story behind the answer.
+
+## git grep: search the files
+
+`git grep` searches the contents of your tracked files, like the `grep` command but faster, and it skips anything Git ignores (build folders, `node_modules`) automatically:
+
+```console run
+$ git grep -n TODO
+contact.html:2:<!-- TODO: add a form -->
+js/units.js:2:// TODO: convert grams back to cups
+$ git grep -n -i "dhaka"
+index.html:5:<footer>Made with love in Dhaka</footer>
+$ git grep -c TODO
+contact.html:1
+js/units.js:1
+$ git grep -l toGrams
+js/units.js
+```
+
+| Option | Meaning |
+| --- | --- |
+| `-n` | Show line numbers |
+| `-i` | Ignore case |
+| `-w` | Whole words only (`cup` won't match `cups`) |
+| `-l` | Only list the files that match |
+| `-c` | Count matches per file |
+| `-E` / `-F` | Extended regular expression / plain text |
+| `-- path` | Only search under that path, e.g. `git grep -n TODO -- js/` |
+
+### Searching the past
+
+Name a commit, tag or branch, and `git grep` searches the files **as they were** in that commit, without checking anything out. Was the print button in version 1.0?
+
+```console run
+$ git grep -n print-btn v1.0
+v1.0:index.html:4:<button id="print-btn">Print recipe</button>
+$ git grep -n "return amount;" v1.0 -- units.js
+v1.0:units.js:6:  return amount;
+```
+
+Each match is prefixed with the revision it came from. You can give several revisions at once (`git grep TODO main release/1.0`), or even every commit with `git grep TODO $(git rev-list --all)`, which is slow on big projects but finds text in any version that ever existed.
+
+**`git grep` or `git log -S`?** `git grep` tells you *where* text is in one snapshot. `git log -S` tells you *when* text came or went. Use grep to find the code, and the pickaxe to find its history.
+
+<Callout kind="gh">
+GitHub has both kinds of search. The search box (press <kbd>/</kbd>) does code search, which searches the current files of repositories, mainly their default branches, like <code>git grep</code> on <code>main</code>. Choose <b>Commits</b> in the results to search commit messages, with filters such as <code>repo:mitu/recipes</code>, <code>author:</code> (a GitHub username) and <code>committer-date:&gt;2025-03-01</code>. On a repository's commits page you can filter by branch, author and dates, and every file has a <b>History</b> button that lists the commits that changed it. There's no pickaxe on the website: for "when did this text disappear?", use <code>git log -S</code> locally.
+</Callout>
+
+## Finding deleted files
+
+A file that's been deleted isn't in your folder, but every version of it is still in history. `--diff-filter=D` keeps only commits that **deleted** files, and `--name-status` shows which:
+
+```console run
+$ git log --oneline --name-status --diff-filter=D
+82d9c4c Tidy up the header
+D	js/print.js
+70437a6 Tidy the recipes folder
+D	recipes/fish-curry.md
+```
+
+Two deletions in the whole history: the print script, and Nadia's fish curry recipe. If you already know the file's name, a path filter works even though the file is gone (that's when the `--` matters):
+
+```console run
+$ git log --oneline -- recipes/fish-curry.md
+70437a6 Tidy the recipes folder
+2ca023f Add fish curry
+```
+
+The newest commit in that list deleted it, so the version you want is in that commit's **parent**, `70437a6^` (line 5, station 1). Read it, or bring it back:
+
+```console run
+$ git show 70437a6^:recipes/fish-curry.md
+# Fish curry
+
+- 500 g fish
+- 2 tbsp mustard oil
+```
+
+That is the recipe as it was. To bring it back into your folder:
+
+```console run
+$ git restore --source=70437a6^ recipes/fish-curry.md
+$ git status -s
+?? recipes/fish-curry.md
+```
+
+The recipe is back in the folder as a new, untracked file; commit it if you want it back for good. Other letters work with `--diff-filter` too: `A` added, `M` modified, `R` renamed. For example, `git log --oneline --diff-filter=A -- 'recipes/*'` lists the commit that added each recipe. A lower-case letter excludes: `--diff-filter=d` means everything except deletions.
+
+## Try it
+
+A smaller recipe site with commits by four people (in the playground, authors are set with `git config user.name`). The playground's `git log` understands `--author`, `--grep`, `-n`, `--stat` and `-- path`; the pickaxe, `-L`, `grep` and `shortlog` need real Git, as in the sessions above.
+
+<Lab title="The recipe site's history"
+  setup={['git init', 'git config user.name "Mitu Akter"', 'echo "# Family recipes" > README.md', 'echo "<h1>Family recipes</h1>" > index.html', 'git add .', 'git commit -m "Start the recipe site"', 'echo "Dal: lentils, turmeric" > dal.md', 'git add dal.md', 'git commit -m "Add dal recipe"', 'git config user.name Sam', 'echo "Tomato soup: tomatoes, water" > soup.md', 'git add soup.md', 'git commit -m "Add tomato soup"', 'git config user.name Rafi', 'echo "function search(q) {}" > search.js', 'git add search.js', 'git commit -m "Add a search box"', 'git config user.name Nadia', 'echo "Fish curry: fish, mustard oil" > fish-curry.md', 'git add fish-curry.md', 'git commit -m "Add fish curry"', 'git config user.name "Mitu Akter"', 'echo "function printRecipe() { window.print() }" > print.js', 'echo "<button id=print-btn>Print</button>" >> index.html', 'git add .', 'git commit -m "Add a print button"', 'git config user.name Rafi', 'echo "function search(q) { ignore case }" > search.js', 'git commit -am "Make search ignore case"', 'git config user.name Nadia', 'echo "Mango lassi: mango, yogurt" > lassi.md', 'git add lassi.md', 'git commit -m "Add mango lassi"', 'git config user.name Rafi', 'echo "function search(q) { if (!q) return all }" > search.js', 'git commit -am "Fix search for empty queries (fixes #12)"', 'git config user.name Nadia', 'git rm fish-curry.md', 'git commit -m "Tidy the recipes folder"', 'git config user.name Rafi', 'git rm print.js', 'echo "<header><h1>Family recipes</h1></header>" > index.html', 'git commit -am "Tidy up the header"', 'git config user.name Sam', 'echo "Biryani: rice, chicken" > biryani.md', 'git add biryani.md', 'git commit -m "Add chicken biryani"', 'git config user.name "Mitu Akter"']}
+  intro="Try: git log --oneline --author=Rafi, git log --oneline --grep=search, git log --oneline -- print.js, git log --stat -n 3, git show HEAD~1." />
+
+## Challenges
+
+<Lab id="h2-1" title="Who removed the print button?"
+  ask="The print button's script, <code>print.js</code>, is gone. Find the commit that deleted it and put a tag called <b>print-removed</b> on that commit."
+  setup={['git init', 'git config user.name "Mitu Akter"', 'echo "# Family recipes" > README.md', 'echo "<h1>Family recipes</h1>" > index.html', 'git add .', 'git commit -m "Start the recipe site"', 'echo "Dal: lentils, turmeric" > dal.md', 'git add dal.md', 'git commit -m "Add dal recipe"', 'git config user.name Sam', 'echo "Tomato soup: tomatoes, water" > soup.md', 'git add soup.md', 'git commit -m "Add tomato soup"', 'git config user.name Rafi', 'echo "function search(q) {}" > search.js', 'git add search.js', 'git commit -m "Add a search box"', 'git config user.name Nadia', 'echo "Fish curry: fish, mustard oil" > fish-curry.md', 'git add fish-curry.md', 'git commit -m "Add fish curry"', 'git config user.name "Mitu Akter"', 'echo "function printRecipe() { window.print() }" > print.js', 'echo "<button id=print-btn>Print</button>" >> index.html', 'git add .', 'git commit -m "Add a print button"', 'git config user.name Rafi', 'echo "function search(q) { ignore case }" > search.js', 'git commit -am "Make search ignore case"', 'git config user.name Nadia', 'echo "Mango lassi: mango, yogurt" > lassi.md', 'git add lassi.md', 'git commit -m "Add mango lassi"', 'git config user.name Rafi', 'echo "function search(q) { if (!q) return all }" > search.js', 'git commit -am "Fix search for empty queries (fixes #12)"', 'git config user.name Nadia', 'git rm fish-curry.md', 'git commit -m "Tidy the recipes folder"', 'git config user.name Rafi', 'git rm print.js', 'echo "<header><h1>Family recipes</h1></header>" > index.html', 'git commit -am "Tidy up the header"', 'git config user.name Sam', 'echo "Biryani: rice, chicken" > biryani.md', 'git add biryani.md', 'git commit -m "Add chicken biryani"', 'git config user.name "Mitu Akter"']}
+  goal={[
+    ['A tag print-removed exists', 'g.tag("print-removed") !== null'],
+    ['It points at the commit that deleted print.js', 'g.tag("print-removed") !== null && g.file("print.js", "print-removed") === null && g.file("print.js", "print-removed~1") !== null'],
+  ]}
+  hint="git log --oneline -- print.js lists the commits that touched print.js; the newest one deleted it. Then git tag print-removed with that commit's id (or HEAD~1, if you count)."
+  solution={['git tag print-removed HEAD~1']} />
+
+<Lab id="h2-2" title="Nadia's first commit"
+  ask="Nadia joined the project part-way through. Put a tag called <b>nadia-first</b> on the <b>first</b> commit she ever made."
+  setup={['git init', 'git config user.name "Mitu Akter"', 'echo "# Family recipes" > README.md', 'echo "<h1>Family recipes</h1>" > index.html', 'git add .', 'git commit -m "Start the recipe site"', 'echo "Dal: lentils, turmeric" > dal.md', 'git add dal.md', 'git commit -m "Add dal recipe"', 'git config user.name Sam', 'echo "Tomato soup: tomatoes, water" > soup.md', 'git add soup.md', 'git commit -m "Add tomato soup"', 'git config user.name Rafi', 'echo "function search(q) {}" > search.js', 'git add search.js', 'git commit -m "Add a search box"', 'git config user.name Nadia', 'echo "Fish curry: fish, mustard oil" > fish-curry.md', 'git add fish-curry.md', 'git commit -m "Add fish curry"', 'git config user.name "Mitu Akter"', 'echo "function printRecipe() { window.print() }" > print.js', 'echo "<button id=print-btn>Print</button>" >> index.html', 'git add .', 'git commit -m "Add a print button"', 'git config user.name Rafi', 'echo "function search(q) { ignore case }" > search.js', 'git commit -am "Make search ignore case"', 'git config user.name Nadia', 'echo "Mango lassi: mango, yogurt" > lassi.md', 'git add lassi.md', 'git commit -m "Add mango lassi"', 'git config user.name Rafi', 'echo "function search(q) { if (!q) return all }" > search.js', 'git commit -am "Fix search for empty queries (fixes #12)"', 'git config user.name Nadia', 'git rm fish-curry.md', 'git commit -m "Tidy the recipes folder"', 'git config user.name Rafi', 'git rm print.js', 'echo "<header><h1>Family recipes</h1></header>" > index.html', 'git commit -am "Tidy up the header"', 'git config user.name Sam', 'echo "Biryani: rice, chicken" > biryani.md', 'git add biryani.md', 'git commit -m "Add chicken biryani"', 'git config user.name "Mitu Akter"']}
+  goal={[
+    ['A tag nadia-first exists', 'g.tag("nadia-first") !== null'],
+    ['It is on Nadia\'s first commit', 'g.msg("nadia-first") === "Add fish curry"'],
+  ]}
+  hint="git log --oneline --author=Nadia lists her commits newest first; add --reverse to put the oldest at the top. Tag that commit: git tag nadia-first ID."
+  solution={['git log --oneline --author=Nadia --reverse', 'git tag nadia-first HEAD~7']} />
+
+<Lab id="h2-3" title="Undo the fix for issue #12"
+  ask="A teammate reports that the commit which fixed issue <b>#12</b> broke the search. Find that commit by its message and undo it with <code>git revert</code> (use <code>--no-edit</code>), without touching any other commit."
+  setup={['git init', 'git config user.name "Mitu Akter"', 'echo "# Family recipes" > README.md', 'echo "<h1>Family recipes</h1>" > index.html', 'git add .', 'git commit -m "Start the recipe site"', 'echo "Dal: lentils, turmeric" > dal.md', 'git add dal.md', 'git commit -m "Add dal recipe"', 'git config user.name Sam', 'echo "Tomato soup: tomatoes, water" > soup.md', 'git add soup.md', 'git commit -m "Add tomato soup"', 'git config user.name Rafi', 'echo "function search(q) {}" > search.js', 'git add search.js', 'git commit -m "Add a search box"', 'git config user.name Nadia', 'echo "Fish curry: fish, mustard oil" > fish-curry.md', 'git add fish-curry.md', 'git commit -m "Add fish curry"', 'git config user.name "Mitu Akter"', 'echo "function printRecipe() { window.print() }" > print.js', 'echo "<button id=print-btn>Print</button>" >> index.html', 'git add .', 'git commit -m "Add a print button"', 'git config user.name Rafi', 'echo "function search(q) { ignore case }" > search.js', 'git commit -am "Make search ignore case"', 'git config user.name Nadia', 'echo "Mango lassi: mango, yogurt" > lassi.md', 'git add lassi.md', 'git commit -m "Add mango lassi"', 'git config user.name Rafi', 'echo "function search(q) { if (!q) return all }" > search.js', 'git commit -am "Fix search for empty queries (fixes #12)"', 'git config user.name Nadia', 'git rm fish-curry.md', 'git commit -m "Tidy the recipes folder"', 'git config user.name Rafi', 'git rm print.js', 'echo "<header><h1>Family recipes</h1></header>" > index.html', 'git commit -am "Tidy up the header"', 'git config user.name Sam', 'echo "Biryani: rice, chicken" > biryani.md', 'git add biryani.md', 'git commit -m "Add chicken biryani"', 'git config user.name "Mitu Akter"']}
+  goal={[
+    ['The newest commit reverts the #12 fix', 'g.msgs("main")[0] === "Revert \\"Fix search for empty queries (fixes #12)\\""'],
+    ['search.js is back to the version before the fix', 'g.file("search.js", "main") === "function search(q) { ignore case }"'],
+    ['History was not rewritten (one new commit on top)', 'g.count("main") === 13 && g.msgs("main")[1] === "Add chicken biryani"'],
+  ]}
+  hint="git log --oneline --grep='#12' finds it. Then git revert --no-edit with its id."
+  solution={['git log --oneline --grep="#12"', 'git revert --no-edit HEAD~3']} />
+
+<Lab id="h2-4" title="Bring back the fish curry"
+  ask="Nadia's <code>fish-curry.md</code> recipe was deleted in a commit with an unhelpful message. Find it, restore the file exactly as it was just before it was deleted, and commit it with the message <b>Bring back fish curry</b>."
+  setup={['git init', 'git config user.name "Mitu Akter"', 'echo "# Family recipes" > README.md', 'echo "<h1>Family recipes</h1>" > index.html', 'git add .', 'git commit -m "Start the recipe site"', 'echo "Dal: lentils, turmeric" > dal.md', 'git add dal.md', 'git commit -m "Add dal recipe"', 'git config user.name Sam', 'echo "Tomato soup: tomatoes, water" > soup.md', 'git add soup.md', 'git commit -m "Add tomato soup"', 'git config user.name Rafi', 'echo "function search(q) {}" > search.js', 'git add search.js', 'git commit -m "Add a search box"', 'git config user.name Nadia', 'echo "Fish curry: fish, mustard oil" > fish-curry.md', 'git add fish-curry.md', 'git commit -m "Add fish curry"', 'git config user.name "Mitu Akter"', 'echo "function printRecipe() { window.print() }" > print.js', 'echo "<button id=print-btn>Print</button>" >> index.html', 'git add .', 'git commit -m "Add a print button"', 'git config user.name Rafi', 'echo "function search(q) { ignore case }" > search.js', 'git commit -am "Make search ignore case"', 'git config user.name Nadia', 'echo "Mango lassi: mango, yogurt" > lassi.md', 'git add lassi.md', 'git commit -m "Add mango lassi"', 'git config user.name Rafi', 'echo "function search(q) { if (!q) return all }" > search.js', 'git commit -am "Fix search for empty queries (fixes #12)"', 'git config user.name Nadia', 'git rm fish-curry.md', 'git commit -m "Tidy the recipes folder"', 'git config user.name Rafi', 'git rm print.js', 'echo "<header><h1>Family recipes</h1></header>" > index.html', 'git commit -am "Tidy up the header"', 'git config user.name Sam', 'echo "Biryani: rice, chicken" > biryani.md', 'git add biryani.md', 'git commit -m "Add chicken biryani"', 'git config user.name "Mitu Akter"']}
+  goal={[
+    ['The newest commit is Bring back fish curry', 'g.msg("main") === "Bring back fish curry"'],
+    ['It holds fish-curry.md exactly as it was', 'g.file("fish-curry.md", "main") === "Fish curry: fish, mustard oil"'],
+    ['Nothing else is left uncommitted', 'g.clean()'],
+  ]}
+  hint="git log --oneline -- fish-curry.md: the newest commit deleted it, so you want the version in its parent (add ^ to the id). git checkout ID^ -- fish-curry.md, then git commit -m 'Bring back fish curry'."
+  solution={['git log --oneline -- fish-curry.md', 'git checkout HEAD~2^ -- fish-curry.md', 'git commit -m "Bring back fish curry"']} />
+
+## When searches find nothing
+
+- **`--grep` misses an obvious commit.** Check the case (add `-i`) and remember that several `--grep`s match *any* unless you add `--all-match`. And maybe the message just doesn't say it: try the pickaxe.
+- **A path filter stops early.** The file was renamed or moved. Add `--follow` (one file only), or search the old path too.
+- **`git log -- oldname` says `ambiguous argument`.** You left out the `--` and the file no longer exists. Put `--` before the path.
+- **`-S` finds nothing.** The text was changed rather than added or removed (try `-G`), or it was spelled differently (try `--pickaxe-regex` with a pattern, or `-i` for case).
+- **`git grep` finds nothing, but `grep -r` does.** `git grep` searches tracked files only. Ignored and untracked files aren't searched (add `--untracked` to include untracked files).
+- **`git shortlog` prints nothing in a script.** Name a revision: `git shortlog -sn HEAD`.
+- **The commit is on another branch.** All these searches start from the current branch. Add `--all` to search every branch (and `git grep` takes branch names).
+
+## Quiz
+
+<Quiz q={[
+  {q: 'You want every commit Sam made in March 2025. Which command?', o: ['git log --grep=Sam --since=2025-03', 'git log --author=Sam --since=2025-03-01 --until=2025-03-31', 'git shortlog Sam March', 'git grep Sam'], a: 1, w: '--author filters by author, and --since/--until set the window. Different kinds of filter must all match.'},
+  {q: 'A feature disappeared and no commit message mentions it. Its code used a function called printRecipe. What finds the commit that removed it?', o: ['git log --grep=printRecipe', 'git grep printRecipe', 'git log -S printRecipe', 'git log --author=printRecipe'], a: 2, w: 'The pickaxe -S looks inside each change and finds commits where printRecipe was added or removed. --grep only reads messages; git grep only searches one snapshot.'},
+  {q: 'What is the difference between -S and -G?', o: ['-S finds commits where the string\'s count changed (added or removed); -G finds commits with any changed line matching a regex', '-S searches messages, -G searches files', '-G is the same as --grep', 'There is none'], a: 0, w: 'A commit that edits a line containing the text without adding or removing it shows up with -G but not with -S.'},
+  {q: 'git log --oneline -- src/app.js shows only two commits, but the file is old. Why?', o: ['The history is broken', 'git log only shows recent commits', 'The other commits are on another branch', 'The file was renamed or moved; add --follow to track it through the rename'], a: 3, w: 'A path filter follows a path. --follow follows the file back through renames.'},
+  {q: 'How do you search the files of version v1.0 for TODO without checking it out?', o: ['git log -S TODO v1.0', 'git grep TODO v1.0', 'git show v1.0 TODO', 'git checkout v1.0 && grep TODO'], a: 1, w: 'git grep takes revisions: it searches the files as they were in that commit and prefixes each match with v1.0:.'},
+]} />
+
+## Exercises
+
+<details>
+<summary>1. Pick the right tool</summary>
+
+For each question, name the command you'd start with:
+
+1. Which commits did Rafi make last week?
+2. When did the setting `max_upload_size` first appear in the code?
+3. Where in the code is `max_upload_size` used today?
+4. How has the function `calculateTotal` changed over the past year?
+5. Who has made the most commits since January?
+6. Which commit deleted `old-logo.png`?
+
+Answer: 1. `git log --author=Rafi --since="1 week ago"`. 2. `git log -S max_upload_size --reverse` (the oldest result is when it appeared). 3. `git grep -n max_upload_size`. 4. `git log -L :calculateTotal:path/to/file --since="1 year ago"`. 5. `git shortlog -sn --since=2025-01-01 HEAD`. 6. `git log --oneline --diff-filter=D -- old-logo.png` (or without `--diff-filter`: the newest commit for that path).
+</details>
+
+<details>
+<summary>2. Every commit that mentions an issue, as a list for release notes</summary>
+
+You want a list of every commit since tag `v1.0` that closes or fixes an issue, showing the subject and author. Write the command.
+
+Answer:
+
+```console
+$ git log v1.0..HEAD --grep="Fixes #" --grep="Closes #" -i --format="%h %s (%an)"
+```
+
+`v1.0..HEAD` limits it to commits since the tag, the two `--grep`s match either word (any of them, because there's no `--all-match`), and `-i` catches `fixes` and `FIXES` too. In the recipe site this lists `Make toGrams reject unknown units`, `Tidy up the header` and `Fix search for empty queries`.
+</details>
+
+<details>
+<summary>3. Find a deleted file whose name you only half remember</summary>
+
+Someone deleted a file with "logo" in its name, months ago. How do you find its full name and get it back?
+
+Answer: list every deleted file and search the list:
+
+```console
+$ git log --diff-filter=D --name-only --format="%h %ad" --date=short | grep -i -B3 logo
+```
+
+(`--name-only` prints just the paths; `grep -B3` also shows the lines before each match, which include the commit.) Or ask Git directly with a pattern: `git log --oneline --diff-filter=D -- '*logo*'`. Then restore it from the parent of the deleting commit: `git restore --source=ID^ path/to/old-logo.png`.
+</details>
+
+## Build: the commit that removed a feature, found in a large history
+
+Finish the print button story on your own computer, with any repository that has some history (a project of your own, or a real open-source project you clone):
+
+1. Pick a feature that no longer exists, or simulate one: add a file and a line that uses it (`<button id="print-btn">`), commit, make ten or more other commits, then remove both in a commit with a vague message like "Tidy up".
+2. Try the message search first: `git log --oneline --grep=print -i`. It finds the commit that *added* the feature, but not the one that removed it.
+3. Use the pickaxe: `git log --oneline -S print-btn`. The newest result removed it.
+4. Read it: `git show <id>`. Note the author, the date, and any issue number in the message.
+5. On GitHub, open that issue (or the pull request the commit came in with: on the commit's page, GitHub links to it). Was the removal on purpose?
+6. If it should come back: restore the deleted file from the commit's parent with `git restore --source=<id>^ js/print.js`, add the button line back, and commit with a message that links the issue, for example "Bring back the print button (see #19)".
+7. Bonus: run `git log -L` on a function in your project, `git grep -n TODO` and `git shortlog -sn HEAD`, and compare `git grep` on `HEAD` with `git grep` on an old tag.
+
+| Command | What it finds |
+| --- | --- |
+| `git log --author=NAME` | Commits by an author (several `--author`s: any of them) |
+| `git log --since=DATE --until=DATE` | Commits in a time window (committer date) |
+| `git log --grep=TEXT -i` | Commits whose message matches (`--all-match` to need every `--grep`) |
+| `git log -- PATH` / `--follow -- FILE` | Commits that changed a path / a file, through renames |
+| `git log -S TEXT` | Commits that added or removed TEXT |
+| `git log -G REGEX` | Commits with a changed line matching REGEX |
+| `git log -L :FUNC:FILE` / `-L A,B:FILE` | The history of a function / some lines |
+| `git log --diff-filter=D --name-status` | Commits that deleted files, and which |
+| `git grep -n TEXT [REV] [-- PATH]` | Where TEXT is in the files, now or in REV |
+| `git shortlog -sn HEAD` | Commits per author, most first |

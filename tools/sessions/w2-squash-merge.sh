@@ -1,0 +1,2 @@
+# w2: Sam approves pull request #3 and presses "Squash and merge"; GitHub then deletes the branch
+as Sam sam@example.com mitu/recipes 'git fetch -q && git merge -q --squash origin/add-search && GIT_AUTHOR_NAME="Mitu Akter" GIT_AUTHOR_EMAIL="mitu@example.com" git commit -q -m "Add search box (#3)" -m "* Add search box" -m "* Search as you type" -m "* Label the search box for screen readers" && git push -q && git push -q origin --delete add-search'

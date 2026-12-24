@@ -1,0 +1,596 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Hooks and configuration in depth"
+line: k
+module: k5
+meta: "about 50 minutes · real Git sessions · 1 playground · 3 challenges · 5-question quiz · 3 exercises"
+lede: "Git does what its settings tell it, and it can run your own scripts at key moments. Learn where settings live and which one wins, how to use a work email only in work folders, how to make aliases, which settings are worth changing, and how hooks can stop a bad commit or a bad push before it happens."
+---
+import Fig from '../../components/Fig.astro';
+import Lab from '../../components/Lab.astro';
+import Quiz from '../../components/Quiz.astro';
+import Callout from '../../components/Callout.astro';
+
+## The picture
+
+<Fig name="k5-levels" caption="Git reads every config file from the widest to the narrowest, and a later value wins. An <code>includeIf</code> pulls in another file only for repositories in a matching folder. Hooks are scripts Git runs at fixed moments; a client-side hook that exits with an error stops the commit or push." />
+
+Three ideas carry this lesson:
+
+1. **Settings come in layers.** System, then global (yours), then local (this repository), then the command line. Git reads them all, and the narrowest one that sets a value wins.
+2. **Config can change what Git does without new commands.** Aliases add your own commands; a handful of settings (`pull.rebase`, `push.autoSetupRemote`, `merge.conflictStyle` and friends) make everyday Git smoother.
+3. **Hooks are executable scripts in a hooks folder.** Git runs them at moments like "before a commit" or "before a push". If a pre- hook exits with a non-zero status, Git stops. Hooks aren't copied by clone, so teams share them through a folder in the repository or a tool.
+
+## Where settings live, and which one wins
+
+Line 1 set your name and email with `git config --global`. That's one of several config files:
+
+| Level | File | Set with | Applies to |
+| --- | --- | --- | --- |
+| system | `/etc/gitconfig` (Git for Windows keeps it inside its install folder) | `git config --system` | every user on the computer |
+| global | `~/.gitconfig` (or `~/.config/git/config`) | `git config --global` | all your repositories |
+| local | `.git/config` in the repository | `git config` or `git config --local` | this repository |
+| worktree | `.git/config.worktree` | `git config --worktree` | one worktree (rarely used) |
+| command line | none | `git -c key=value ...` | one command |
+
+Git reads them in that order and **the last value wins**, so local beats global, and `-c` beats everything. `--show-origin` and `--show-scope` tell you where a value came from:
+
+```console run setup=k5-timetable
+$ git config --list --show-scope --show-origin | grep user
+global	file:/home/mitu/.gitconfig	user.name=Mitu Akter
+global	file:/home/mitu/.gitconfig	user.email=mitu@example.com
+$ git config user.email mitu@school.example
+$ git config --show-origin --show-scope user.email
+local	file:.git/config	mitu@school.example
+$ git config --global user.email
+mitu@example.com
+$ git -c user.name="Test Name" var GIT_AUTHOR_IDENT
+Test Name <mitu@school.example> 1767237540 +0600
+```
+
+Mitu gave this one repository a school email. The global email is still there, but in this repository the local value wins. `git -c` set a name for one command only: `git var GIT_AUTHOR_IDENT` prints the author line Git would use right now, made from the `-c` name and the local email. (The sandbox that runs these sessions has no system file; on your computer you may see system lines too.)
+
+<Callout kind="tip" title="Read and edit config files directly">
+Config files are plain text in an INI-like format. <code>git config --global --edit</code> opens yours in your editor. Git 2.46 and later also accept the newer forms <code>git config get user.email</code>, <code>git config set ...</code> and <code>git config list</code>; the forms in this lesson still work everywhere.
+</Callout>
+
+A config file looks like this. Sections in square brackets, `key = value` lines below:
+
+```ini
+[user]
+	name = Mitu Akter
+	email = mitu@example.com
+[init]
+	defaultBranch = main
+[alias]
+	st = status --short --branch
+```
+
+The full name of a setting is section, dot, key: `user.email`, `init.defaultBranch`. A section can have a subsection in quotes, like `[remote "origin"]`, whose settings are named `remote.origin.url`.
+
+## includeIf: a work identity for work folders
+
+Mitu works on school projects in some folders and on a part-time job's code in `~/work`. Commits in `~/work` must use the company email, everything else the personal one. Setting a local email in every work repository is easy to forget. **Conditional includes** do it automatically:
+
+```console run
+$ git config --global includeIf."gitdir:~/work/".path "~/.gitconfig-work"
+$ printf '[user]\n\temail = mitu@company.example\n' > ~/.gitconfig-work
+$ git config --global --get-regexp '^includeif'
+includeif.gitdir:~/work/.path ~/.gitconfig-work
+$ mkdir -p ~/work/payroll && cd ~/work/payroll && git init -q
+$ git config --show-origin user.email
+file:/home/mitu/.gitconfig-work	mitu@company.example
+$ cd ~/timetable && git config --show-origin user.email
+file:.git/config	mitu@school.example
+```
+
+In `~/.gitconfig` this is:
+
+```ini
+[includeIf "gitdir:~/work/"]
+	path = ~/.gitconfig-work
+```
+
+It means: "if the repository's `.git` folder is anywhere under `~/work/`, also read `~/.gitconfig-work`". The included file is read at the place of the `includeIf` line, so values in it override global values above it. Every repository under `~/work`, now and in the future, uses the work email; the timetable keeps its own local email.
+
+- **End the pattern with `/`**: `gitdir:~/work/` matches every repository inside `~/work`. Without the slash it would only match a repository whose `.git` folder is exactly `~/work`.
+- `gitdir/i:` is the same but ignores upper and lower case (handy on Windows and macOS).
+- `onbranch:release/**` applies only while a matching branch is checked out.
+- `hasconfig:remote.*.url:https://github.com/my-company/**` (Git 2.36 and later) applies to any repository with a remote at that address, wherever it lives on disk.
+- `[include]` without a condition always includes a file: useful for sharing one settings file between computers.
+
+<Callout kind="gh" title="Your email decides who GitHub thinks you are">
+GitHub links a commit to your account by its email, and shows it as yours only if that email is one of your account's addresses (Settings > Emails). Add your work email there too, or commits made with it appear with a grey, unlinked name. If you keep your address private, use the <code>…@users.noreply.github.com</code> address GitHub shows on that page.
+</Callout>
+
+## Aliases: your own Git commands
+
+An **alias** is a short name for a longer command. Mitu sets up a few:
+
+```console run
+$ git config --global alias.st "status --short --branch"
+$ git config --global alias.lg "log --oneline --graph --all -6"
+$ git config --global alias.unstage "restore --staged --"
+$ git config --global --get-regexp '^alias'
+alias.st status --short --branch
+alias.lg log --oneline --graph --all -6
+alias.unstage restore --staged --
+$ git st
+## main...origin/main
+$ git lg
+* 39b7850 (HEAD -> main, origin/main, wednesday) Add Wednesday
+* b80ebf9 (tuesday) Add Tuesday
+* 8ce6675 Start the timetable
+```
+
+`git st` runs `git status --short --branch`; anything you type after an alias is added to the end, so `git unstage week.txt` runs `git restore --staged -- week.txt`. An alias can't replace a real Git command: `alias.status` would be ignored.
+
+### Shell aliases with !
+
+If an alias starts with `!`, Git runs the rest in a shell instead of as Git options. That lets an alias run other programs, pipes, or several Git commands:
+
+```console run
+$ git config --global alias.root "!pwd"
+$ git config --global alias.cleanup "!git branch --merged | grep -v -e main -e '^\\*' | xargs -r git branch -d"
+$ mkdir -p docs && cd docs
+$ git root
+/home/mitu/timetable
+$ cd ..
+$ git cleanup
+Deleted branch tuesday (was b80ebf9).
+Deleted branch wednesday (was 39b7850).
+$ git branch
+* main
+```
+
+Two things to know about shell aliases:
+
+- **They run from the top folder of the repository**, not the folder you're in. `git root` from inside `docs` printed the top folder, which is exactly what makes it a handy alias. (Git puts the folder you came from in `$GIT_PREFIX`, for aliases that need it.)
+- **Quoting gets hard fast.** The cleanup alias above deletes every local branch that's already merged into the current one, except `main` and the current branch (marked `*`). For anything longer, write a script called `git-something` somewhere on your `PATH`: Git runs it when you type `git something`, no alias needed.
+
+## Settings worth changing
+
+Most of Git's defaults are cautious. These are the settings many experienced people turn on, all covered somewhere in this course:
+
+| Setting | Value | What it does |
+| --- | --- | --- |
+| `init.defaultBranch` | `main` | First branch of a new repository is `main` (line 1) |
+| `pull.rebase` | `true` | `git pull` rebases your commits on top instead of merging (line 3) |
+| `push.autoSetupRemote` | `true` | First `git push` of a new branch sets its upstream, no `-u` needed (Git 2.37 and later) |
+| `fetch.prune` | `true` | Every fetch removes remote-tracking branches deleted on GitHub (line 3) |
+| `rebase.autoSquash` | `true` | `git rebase -i` arranges `fixup!` commits for you (line 2) |
+| `rerere.enabled` | `true` | Remember conflict resolutions and replay them (station 6·4) |
+| `merge.conflictStyle` | `zdiff3` | Conflict markers also show the base version (station 6·4, Git 2.35 and later) |
+| `diff.algorithm` | `histogram` | A diff algorithm that often gives more readable diffs of moved or repeated lines |
+
+```console run
+$ git config --global pull.rebase true
+$ git config --global push.autoSetupRemote true
+$ git config --global fetch.prune true
+$ git config --global rebase.autoSquash true
+$ git config --global rerere.enabled true
+$ git config --global merge.conflictStyle zdiff3
+$ git config --global diff.algorithm histogram
+$ git config --global --get-regexp '^(pull|push|fetch|rebase|rerere|merge|diff)\.'
+pull.rebase true
+push.autosetupremote true
+fetch.prune true
+rebase.autosquash true
+rerere.enabled true
+merge.conflictstyle zdiff3
+diff.algorithm histogram
+```
+
+Notice Git prints the names in lower case: section and key names aren't case-sensitive, so `pull.rebase`, `Pull.Rebase` and `PULL.REBASE` are the same setting. (Values and subsection names *are* case-sensitive.)
+
+Here's `push.autoSetupRemote` at work. Mitu makes a branch and pushes it without `-u`:
+
+```console run
+$ git switch -q -c exams
+$ echo "Exams start on the 10th." > exams.txt
+$ git add exams.txt
+$ git commit -qm "Add exam dates"
+$ git push
+To https://github.com/mitu/timetable.git
+ * [new branch]      exams -> exams
+branch 'exams' set up to track 'origin/exams'.
+$ git switch -q main
+```
+
+Without the setting, that `git push` fails with `fatal: The current branch exams has no upstream branch.` and asks for `git push --set-upstream origin exams`.
+
+<Callout kind="warn" title="Settings change behaviour for every repository">
+Global settings affect every repository you touch, including old ones and ones other people set up. If a teammate's instructions say "run <code>git pull</code>" and you've set <code>pull.rebase true</code>, you'll rebase where they merge. That's usually fine, but know which of your settings differ from the defaults: <code>git config --global --list</code> shows them all.
+</Callout>
+
+## Hooks: scripts Git runs for you
+
+A **hook** is a program Git runs at a particular moment: before a commit is made, after a checkout, before a push. Hooks live in `.git/hooks`, and every new repository gets a set of examples:
+
+```console run
+$ ls .git/hooks
+applypatch-msg.sample
+commit-msg.sample
+fsmonitor-watchman.sample
+post-update.sample
+pre-applypatch.sample
+pre-commit.sample
+pre-merge-commit.sample
+pre-push.sample
+pre-rebase.sample
+pre-receive.sample
+prepare-commit-msg.sample
+push-to-checkout.sample
+sendemail-validate.sample
+update.sample
+```
+
+The `.sample` ending keeps them switched off. A hook only runs if a file with the exact hook name (no extension) exists and is **executable**. It can be written in any language; the first line (`#!/bin/sh`, `#!/usr/bin/env python3`) says which program runs it.
+
+| Hook | Runs | If it fails (exits non-zero) |
+| --- | --- | --- |
+| `pre-commit` | before Git asks for the message, with the staged changes ready | no commit is made |
+| `prepare-commit-msg` | after the default message is written, before the editor opens | no commit is made |
+| `commit-msg` | after you write the message; gets the message file's path as `$1` | no commit is made |
+| `post-commit` | after the commit is made | nothing (too late to stop it) |
+| `post-checkout`, `post-merge` | after a checkout/switch or a merge | nothing |
+| `pre-rebase` | before a rebase starts | the rebase doesn't start |
+| `pre-push` | before anything is sent; gets the remote's name and URL, and the refs on standard input | nothing is pushed |
+
+### A pre-commit hook
+
+Mitu has a habit of writing `DO NOT COMMIT` next to temporary changes. A pre-commit hook can catch it, and catch trailing spaces too:
+
+```console run
+$ cat > .git/hooks/pre-commit <<'EOF'
+#!/bin/sh
+# pre-commit: runs before Git makes a commit. Exit non-zero to stop it.
+# (the hooks folder is skipped, because this very file mentions the marker)
+if git diff --cached -- . ':(exclude).githooks' | grep -q '^+.*DO NOT COMMIT'; then
+  echo "pre-commit: a staged line says DO NOT COMMIT. Remove it first." >&2
+  exit 1
+fi
+# fail on trailing spaces and leftover conflict markers
+exec git diff --cached --check
+EOF
+$ echo "Thursday: English  DO NOT COMMIT" >> week.txt
+$ git commit -qam "Add Thursday"
+hint: The '.git/hooks/pre-commit' hook was ignored because it's not set as executable.
+hint: You can disable this warning with `git config advice.ignoredHook false`.
+```
+
+The hook didn't run, and the commit went in, `DO NOT COMMIT` and all. The file isn't executable yet. Mitu undoes the commit (keeping the change staged) and fixes the permission:
+
+```console run
+$ git reset -q --soft HEAD~1
+$ chmod +x .git/hooks/pre-commit
+$ git commit -qm "Add Thursday"
+pre-commit: a staged line says DO NOT COMMIT. Remove it first.
+$ git log --oneline -1
+39b7850 (HEAD -> main, origin/main) Add Wednesday
+```
+
+Blocked: no commit was made. Now Mitu removes the marker, but leaves two spaces at the end of the line:
+
+```console run
+$ sed -i 's/  DO NOT COMMIT/  /' week.txt
+$ git commit -qam "Add Thursday"
+week.txt:5: trailing whitespace.
++Thursday: English
+$ sed -i 's/ *$//' week.txt
+$ git commit -qam "Add Thursday"
+$ git log --oneline -1
+fabb300 (HEAD -> main) Add Thursday
+```
+
+`git diff --cached --check` is a built-in check that complains about whitespace errors and conflict markers in staged changes and exits with an error if it finds any. The hook ends with `exec`, so the check's exit status becomes the hook's. With the spaces gone, the commit went through.
+
+A few rules that every hook follows:
+
+- **Exit status decides.** 0 means "go ahead"; anything else means "stop" for the pre- hooks.
+- **Hooks run in the repository's top folder**, with variables like `GIT_DIR` set, so `git` commands inside them work on the right repository.
+- **Hooks check what's staged**, not your working folder. That's why this one uses `git diff --cached`.
+- **`--no-verify` skips them.** `git commit --no-verify` (or `-n`) skips pre-commit and commit-msg; `git push --no-verify` skips pre-push. Hooks are a helpful safety net, not a security wall.
+
+### A commit-msg hook
+
+`commit-msg` gets the path of the file holding the proposed message as `$1`. It can check the message, or even rewrite it. Mitu's team uses Conventional Commits (station 1·8):
+
+```console run
+$ cat > .git/hooks/commit-msg <<'EOF'
+#!/bin/sh
+# commit-msg: $1 is the file holding the proposed message.
+subject=$(head -n 1 "$1")
+if ! echo "$subject" | grep -Eq '^(feat|fix|docs|style|refactor|test|chore)(\([a-z-]+\))?: .+'; then
+  echo "commit-msg: start the subject with a type, like: feat: add Friday" >&2
+  exit 1
+fi
+if [ ${#subject} -gt 72 ]; then
+  echo "commit-msg: keep the subject to 72 characters or fewer" >&2
+  exit 1
+fi
+EOF
+$ chmod +x .git/hooks/commit-msg
+$ echo "Friday: Art" >> week.txt
+$ git commit -qam "stuff"
+commit-msg: start the subject with a type, like: feat: add Friday
+$ git commit -qam "feat: add Friday"
+$ git log --oneline -1
+fe43df9 (HEAD -> main) feat: add Friday
+```
+
+"stuff" was refused; "feat: add Friday" passed. Because the hook reads the message file, it works the same whether you use `-m` or write the message in your editor.
+
+## Sharing hooks with core.hooksPath
+
+`.git/hooks` is inside `.git`, so hooks are **never committed and never cloned**. A new teammate's clone has only the samples. (That's deliberate: if cloning installed scripts, anyone could make you run code by getting you to clone their repository.)
+
+The simple way to share hooks is to commit them in an ordinary folder and point `core.hooksPath` at it. Mitu moves both hooks into `.githooks` and adds a pre-push hook that stops direct pushes to `main`:
+
+```console run
+$ mkdir .githooks
+$ mv .git/hooks/pre-commit .git/hooks/commit-msg .githooks/
+$ cat > .githooks/pre-push <<'EOF'
+#!/bin/sh
+# pre-push: $1 is the remote's name, $2 its URL.
+# Each line on standard input: local-ref local-id remote-ref remote-id
+while read local_ref local_id remote_ref remote_id; do
+  if [ "$remote_ref" = "refs/heads/main" ]; then
+    echo "pre-push: push a branch and open a pull request instead of pushing to main." >&2
+    exit 1
+  fi
+done
+exit 0
+EOF
+$ chmod +x .githooks/pre-push
+$ git config core.hooksPath .githooks
+$ git add .githooks
+$ git commit -qm "chore: share our Git hooks"
+$ git ls-files --stage .githooks
+100755 63cbabf659279da9195341f17740dc97452d99e4 0	.githooks/commit-msg
+100755 cbd87d52e1b61b4fdcdac96811f6a43b98d2f477 0	.githooks/pre-commit
+100755 9eeb7c02df03016df0ef0ca5dc4a358ce5b609ff 0	.githooks/pre-push
+```
+
+The commit-msg hook in `.githooks` checked "chore: share our Git hooks" and let it through. Mode `100755` means Git stored the files as executable, so they arrive executable in every clone. Now the pre-push hook:
+
+```console run
+$ git push
+pre-push: push a branch and open a pull request instead of pushing to main.
+error: failed to push some refs to 'https://github.com/mitu/timetable.git'
+$ git switch -q -c friday
+$ git push
+To https://github.com/mitu/timetable.git
+ * [new branch]      friday -> friday
+branch 'friday' set up to track 'origin/friday'.
+```
+
+Pushing `main` was stopped before anything was sent; pushing the `friday` branch was fine (and `push.autoSetupRemote` set its upstream).
+
+Each teammate still has to run `git config core.hooksPath .githooks` once after cloning, because config isn't cloned either. Put that line in the README's setup steps, or in a setup script. Once `core.hooksPath` is set, Git ignores `.git/hooks` completely.
+
+<Callout kind="note" title="Running a hook by hand">
+Git 2.36 and later can run a hook without doing the action: <code>git hook run pre-commit</code> runs the pre-commit hook against what's staged now. Handy when you're writing one.
+</Callout>
+
+### The pre-commit framework
+
+For bigger projects, many teams use **pre-commit** (from pre-commit.com), a Python tool that installs and runs hooks from a list in the repository. You commit a file called `.pre-commit-config.yaml`:
+
+```yaml
+# .pre-commit-config.yaml
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-yaml
+      - id: check-added-large-files
+        args: ['--maxkb=500']
+      - id: check-merge-conflict
+```
+
+Each entry names a repository of hooks, a version (`rev`, a tag) and which of its hooks to run. Every developer installs it once:
+
+```console
+$ pip install pre-commit
+$ pre-commit install
+pre-commit installed at .git/hooks/pre-commit
+$ pre-commit run --all-files
+```
+
+`pre-commit install` writes a small `.git/hooks/pre-commit` that runs the tool; the tool then downloads each listed hook into a cache and runs it on the staged files at every commit. `pre-commit run --all-files` checks the whole project once, and `pre-commit autoupdate` moves each `rev` to its newest tag. Hooks exist for almost every language and linter, including secret scanners such as gitleaks (line 9 uses one). You can also run the same checks in CI, so someone who skipped installation still can't merge a mistake.
+
+### Husky, for JavaScript projects
+
+In JavaScript projects the usual tool is **Husky**, an npm package. You add it as a development dependency and run `npx husky init`, which creates a `.husky` folder with a `pre-commit` script and adds a `prepare` script to `package.json`. From then on, `npm install` sets `core.hooksPath` for every developer automatically, which solves the "everyone must run a setup command" problem. Husky is often paired with **lint-staged**, which runs linters and formatters only on the files you've staged, so commits stay fast.
+
+## Server-side hooks
+
+Client-side hooks run on *your* computer, and anyone can skip them with `--no-verify` or by never installing them. A server can enforce rules for everyone with **server-side hooks**, which run when a push arrives:
+
+| Hook | Runs | Can it refuse the push? |
+| --- | --- | --- |
+| `pre-receive` | once per push, with every ref being updated on standard input (`old-id new-id ref-name`) | yes, the whole push |
+| `update` | once per ref being updated | yes, that one ref |
+| `post-receive` | after all refs are updated | no; used to notify, deploy or start a build |
+
+You only get these on a server you run yourself, such as a bare repository on your own machine, a self-hosted GitLab or Gitea, or GitHub Enterprise Server (which supports pre-receive hooks set up by its administrators). Here's one on a bare repository Mitu keeps in `~/server`, refusing any push that contains a commit whose subject starts with WIP:
+
+```console run
+$ git init --bare -q ~/server/timetable.git
+$ cat > ~/server/timetable.git/hooks/pre-receive <<'EOF'
+#!/bin/sh
+# pre-receive: one line per ref on standard input: old-id new-id ref-name
+zero=0000000000000000000000000000000000000000
+while read old new ref; do
+  [ "$new" = "$zero" ] && continue           # a branch being deleted
+  if [ "$old" = "$zero" ]; then range=$new; else range=$old..$new; fi
+  if git log --format=%s "$range" | grep -q '^WIP'; then
+    echo "Rejected: $ref has a WIP commit. Finish it before pushing." >&2
+    exit 1
+  fi
+done
+EOF
+$ chmod +x ~/server/timetable.git/hooks/pre-receive
+$ git remote add server ~/server/timetable.git
+$ git push -q --no-verify server main
+$ echo "Saturday: Sports" >> week.txt && git commit -qam "WIP Saturday" --no-verify
+$ git push --no-verify server friday
+remote: Rejected: refs/heads/friday has a WIP commit. Finish it before pushing.
+To /home/mitu/server/timetable.git
+ ! [remote rejected] friday -> friday (pre-receive hook declined)
+error: failed to push some refs to '/home/mitu/server/timetable.git'
+```
+
+Mitu used `--no-verify` to skip the local hooks (the commit-msg hook would have refused "WIP Saturday", and pre-push would have refused pushing `main`). The server's hook ran anyway: lines it printed come back prefixed with `remote:`, and the push was refused with `(pre-receive hook declined)`. That's the difference: a client can skip its own hooks, never the server's.
+
+<Callout kind="gh" title="Why github.com has no custom hooks">
+On github.com you can't install your own server-side hooks: GitHub hosts millions of repositories on shared servers and won't run arbitrary scripts on every push. It gives you the same powers in safer forms. <b>Rulesets</b> and branch protection (Settings > Rules > Rulesets, line 7) can require pull requests, reviews and passing checks, block force pushes and deletions, and, on some plans, restrict commit messages, file paths or file sizes. <b>GitHub Actions</b> runs any check you like on every push and pull request, and a required check stops merging until it passes. <b>Push protection</b> blocks pushes that contain known kinds of secrets (line 9). <b>Webhooks</b> play the part of post-receive, telling other services about each push.
+</Callout>
+
+## Try it
+
+The playground understands `git config` for settings such as `pull.rebase`, `pull.ff`, `fetch.prune`, `user.name` and `rebase.autosquash`, and stores any other key you set (aliases included, though it can't run them). It doesn't run hooks; try those in a real terminal.
+
+<Lab title="A clone with a teammate's commit waiting on GitHub"
+  setup={['github create timetable --readme', 'git clone https://github.com/you/timetable.git', 'cd timetable', 'echo "Sunday: Maths" > week.txt', 'git add week.txt', 'git commit -m "Add Sunday"', 'github commit main "Sam: add Monday" monday.txt=Physics', 'github branch old-plan', 'git fetch', 'github delete-branch old-plan']}
+  intro="Try: git pull (it refuses: the branches diverged), then git config pull.rebase true and git pull again. Then git branch -r, git config fetch.prune true, git fetch and git branch -r. git config --list shows what you've set." />
+
+## Challenges
+
+<Lab id="k5-1" title="Make pull rebase"
+  ask="Your <b>main</b> and GitHub's main have diverged. Configure this repository so that <code>git pull</code> rebases, then pull, so that main ends up as a straight line containing Sam's commit with yours on top."
+  setup={['github create timetable --readme', 'git clone https://github.com/you/timetable.git', 'cd timetable', 'echo "Sunday: Maths" > week.txt', 'git add week.txt', 'git commit -m "Add Sunday"', 'github commit main "Sam: add Monday" monday.txt=Physics']}
+  goal={[
+    ['pull.rebase is true', 'g.config("pull.rebase") === "true"'],
+    ['main contains Sam\'s commit', 'g.msgs("main").indexOf("Sam: add Monday") >= 0'],
+    ['main has no merge commit', 'g.linear("main")'],
+    ['Your commit is on top', 'g.msg("main") === "Add Sunday"'],
+  ]}
+  hint="git config pull.rebase true, then git pull."
+  solution={['git config pull.rebase true', 'git pull']} />
+
+<Lab id="k5-2" title="Prune deleted branches on every fetch"
+  ask="Sam deleted the branch <b>old-plan</b> on GitHub, but your <code>origin/old-plan</code> is still there. Turn on <code>fetch.prune</code> for this repository and fetch, so stale remote-tracking branches disappear now and in future."
+  setup={['github create timetable --readme', 'github branch old-plan', 'git clone https://github.com/you/timetable.git', 'cd timetable', 'github delete-branch old-plan']}
+  goal={[
+    ['fetch.prune is true', 'g.config("fetch.prune") === "true"'],
+    ['origin/old-plan is gone', 'g.rb("origin/old-plan") === null'],
+    ['origin/main is still there', 'g.rb("origin/main") !== null'],
+  ]}
+  hint="git config fetch.prune true, then git fetch."
+  solution={['git config fetch.prune true', 'git fetch']} />
+
+<Lab id="k5-3" title="Two aliases"
+  ask="Make two aliases in this repository: <code>git st</code> for <b>status --short --branch</b>, and <code>git lg</code> for <b>log --oneline --graph --all</b>."
+  setup={['git init', 'echo "Sunday: Maths" > week.txt', 'git add week.txt', 'git commit -m "Add Sunday"']}
+  goal={[
+    ['alias.st is status --short --branch', 'g.config("alias.st") === "status --short --branch"'],
+    ['alias.lg is log --oneline --graph --all', 'g.config("alias.lg") === "log --oneline --graph --all"'],
+  ]}
+  hint="git config alias.st 'status --short --branch' (quote a value with spaces)."
+  solution={['git config alias.st "status --short --branch"', 'git config alias.lg "log --oneline --graph --all"']} />
+
+## When things go wrong
+
+- **"My hook doesn't run."** Check, in order: the file name has no extension (`pre-commit`, not `pre-commit.sh`); it's executable (`chmod +x`; Git prints a hint when it isn't); the first line names a program that exists; and `core.hooksPath` isn't pointing somewhere else (`git config core.hooksPath`).
+- **A hook works for you but not on Windows.** Git for Windows runs hooks with its own bundled shell, so `#!/bin/sh` scripts work, but line endings matter: a hook saved with CRLF endings fails with a confusing error. Keep hooks as LF (a `.gitattributes` line `.githooks/* text eol=lf` helps).
+- **A hook is in your way just this once.** `git commit --no-verify` or `git push --no-verify`. If you need it often, the hook is too strict: fix the hook.
+- **The wrong email on commits in a work folder.** Run `git config --show-origin user.email` inside that repository. A missing slash at the end of the `gitdir:` pattern is the usual cause.
+- **"git: 'x' is not a git command."** Your alias isn't defined at the level you think: `git config --get-regexp '^alias'` lists them.
+- **A setting seems to be ignored.** Something narrower overrides it. `git config --show-origin --show-scope <key>` shows which file won; `git config --get-all <key>` shows every value.
+
+## Quiz
+
+<Quiz q={[
+  {q: 'user.email is set in ~/.gitconfig and in the repository\'s .git/config. Which one does git commit use?', o: ['The global one, because it was set first', 'The local one in .git/config', 'Both, joined together', 'Neither: Git asks you'], a: 1, w: 'Git reads system, then global, then local, and the last value wins. git -c on the command line would beat both.'},
+  {q: 'What does [includeIf "gitdir:~/work/"] with path = ~/.gitconfig-work do?', o: ['Copies ~/.gitconfig-work into every repository', 'Makes ~/work a repository', 'Reads ~/.gitconfig-work only for repositories whose .git folder is under ~/work/', 'Includes the file only on the work branch'], a: 2, w: 'gitdir: matches where the repository lives. The trailing slash makes it match every repository inside ~/work.'},
+  {q: 'You wrote .git/hooks/pre-commit but your commit went through and Git printed a hint that the hook was ignored. What is wrong?', o: ['The file is not executable', 'Hooks only run on GitHub', 'pre-commit hooks only run with --verify', 'The hook must be committed first'], a: 0, w: 'Hooks must be executable. chmod +x .git/hooks/pre-commit fixes it.'},
+  {q: 'Why does a fresh clone not have your team\'s hooks?', o: ['GitHub deletes them', 'Hooks are only allowed on the main branch', 'git clone --no-hooks is the default', '.git/hooks is never cloned, so hooks must be shared through a committed folder and core.hooksPath, or a tool'], a: 3, w: 'Cloning never copies .git/hooks, so cloning can never make you run someone else\'s code. Commit hooks in a folder like .githooks and set core.hooksPath.'},
+  {q: 'Which of these can a developer NOT skip with --no-verify?', o: ['pre-commit', 'commit-msg', 'A pre-receive hook on the server', 'pre-push'], a: 2, w: 'Server-side hooks run on the server when the push arrives. On github.com, rulesets and required checks play that role.'},
+]} />
+
+## Exercises
+
+<details>
+<summary>1. Audit your own config</summary>
+
+Run `git config --list --show-scope --show-origin` on your computer. Which settings come from the system file, which from your global file, and which from the current repository? Is any setting set at two levels?
+
+Answer: you'll usually see a few system lines (Git for Windows sets several, such as `core.autocrlf` and `credential.helper`), your name, email and defaults at global level, and `core.*` and `remote.origin.*` at local level, which `git init` and `git clone` write. If a key appears twice, the later line (narrower scope) is the one Git uses.
+</details>
+
+<details>
+<summary>2. A hook that refuses big files</summary>
+
+Write a pre-commit hook that stops a commit if any staged file is larger than 1 MB.
+
+Answer:
+
+```bash
+#!/bin/sh
+# pre-commit: refuse staged files over 1 MB
+limit=1048576
+git diff --cached --name-only --diff-filter=AM | while read -r f; do
+  size=$(git cat-file -s ":$f")
+  if [ "$size" -gt "$limit" ]; then
+    echo "pre-commit: $f is $size bytes; use Git LFS for big files." >&2
+    exit 1
+  fi
+done
+```
+
+`--diff-filter=AM` lists only added and modified files, and `git cat-file -s ":$f"` gives the size of the *staged* version (`:file` means "the file in the index"). The `exit 1` inside the `while` loop ends the loop's subshell with status 1, and because the loop is the last command, that becomes the hook's exit status. Save it as `.githooks/pre-commit`, `chmod +x` it and set `core.hooksPath`.
+</details>
+
+<details>
+<summary>3. Personal and work identity on one laptop</summary>
+
+Set things up so repositories under `~/code/work/` use `you@company.example` and sign off as your full name, while everything else uses your personal email.
+
+Answer: in `~/.gitconfig`, keep your personal `[user]` section, and add at the end:
+
+```ini
+[includeIf "gitdir:~/code/work/"]
+	path = ~/.gitconfig-work
+```
+
+Then create `~/.gitconfig-work`:
+
+```ini
+[user]
+	email = you@company.example
+	name = Your Full Name
+```
+
+Check with `git config --show-origin user.email` inside a work repository. Because the `includeIf` comes after `[user]`, its values win for those repositories.
+</details>
+
+## Build: a pre-commit hook and a commit-msg hook that guard your repository
+
+On your own computer, in a test repository with a few commits:
+
+1. Turn on the settings from the table above that you like, with `git config --global`.
+2. Add aliases you'll really use, for example `st`, `lg` and `unstage`, and try each.
+3. Make a folder `.githooks` in the repository.
+4. Write `.githooks/pre-commit` that refuses a staged line containing `DO NOT COMMIT` and ends with `exec git diff --cached --check`. `chmod +x` it.
+5. Write `.githooks/commit-msg` that refuses subjects not starting with a Conventional Commits type, or longer than 72 characters. `chmod +x` it.
+6. Run `git config core.hooksPath .githooks`.
+7. Prove the hooks work: try to commit a `DO NOT COMMIT` line, then a line with trailing spaces, then a message like "stuff". Each must be refused. Then make a good commit.
+8. Commit the `.githooks` folder, check with `git ls-files --stage .githooks` that the files are `100755`, and add a line to your README telling teammates to run `git config core.hooksPath .githooks` after cloning.
+9. Optional: set up `includeIf` for a work or school folder, and try the pre-commit framework with the example `.pre-commit-config.yaml`.
+
+| Command | What it does |
+| --- | --- |
+| `git config --list --show-scope --show-origin` | Every setting, with its level and file |
+| `git config --global --edit` | Edit your global config file |
+| `git -c key=value <command>` | Use a setting for one command |
+| `git config --global alias.st "status -sb"` | Make an alias (`!` at the start for a shell command) |
+| `git config --global includeIf."gitdir:~/work/".path ~/.gitconfig-work` | Read another file for repositories under a folder |
+| `chmod +x .git/hooks/pre-commit` | Make a hook executable, so Git runs it |
+| `git config core.hooksPath .githooks` | Use hooks from a committed folder |
+| `git commit --no-verify` | Skip pre-commit and commit-msg this once |
+| `git hook run <name>` | Run a hook by hand (Git 2.36 and later) |
+| `pre-commit install` | Install the pre-commit framework's hook |

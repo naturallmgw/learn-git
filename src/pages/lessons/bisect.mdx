@@ -1,0 +1,663 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Bisect: find the commit that broke it"
+line: h
+module: h4
+meta: "about 45 minutes · real Git sessions · 1 playground · 3 challenges · 5-question quiz · 3 exercises"
+lede: "Something worked last month and is broken today, and a hundred commits lie in between. git bisect finds the one that broke it by binary search: you test the commit it picks, say good or bad, and it halves the suspects each time. Then hand it a test script and it does the whole hunt by itself."
+---
+import Fig from '../../components/Fig.astro';
+import Lab from '../../components/Lab.astro';
+import Quiz from '../../components/Quiz.astro';
+import Callout from '../../components/Callout.astro';
+
+## The picture
+
+<Fig name="h4-halving" caption="The real hunt from this lesson. Every test splits the suspects in two, so 12 suspects need only a handful of tests. A commit that can't be tested is skipped, and bisect tries a neighbour instead." />
+
+Three ideas carry this lesson:
+
+1. **History is sorted, so you can binary search it.** If a bug is in today's commit and not in last month's, then somewhere in between there is a *first bad commit*: everything before it is good and everything after it is bad. Testing the middle commit tells you which half it's in.
+2. **You do the testing, Git does the bookkeeping.** You tell bisect one good commit and one bad one. It checks out a commit in the middle, you test it and answer `good`, `bad` or `skip`, and it picks the next one. Around 7 tests cover 100 commits; 10 tests cover 1,000.
+3. **A test script turns the hunt into one command.** `git bisect run` runs your script on each commit and reads its exit code: 0 is good, 1 to 127 is bad, 125 means "can't test this one". You come back to the answer.
+
+## The calculator that broke
+
+Mitu's calculator, `calc.py`, takes a number, an operator and another number. Version 1.0 could read numbers written with a thousands separator, like `1,000`. Today it can't, and there are twelve commits since `v1.0`:
+
+```console run setup=h4-calc
+$ cd calc
+$ git log --oneline
+84be642 Ignore Python caches
+69dec96 Add a changelog
+c20f3fd Add a --version flag
+e10ec48 Add whole-number division
+bd14b83 Accept decimal commas like 2,5
+1115189 Fix missing comma in operator table
+57935c1 Add powers and remainders
+d438859 Add examples to the README
+a9a536d Add a usage message
+5f85bc8 Show an error for unknown operators
+a4ab2ec Add division
+1cf729d Add multiplication
+3590344 Add subtraction
+113211c Accept numbers like 1,000
+ad2dc04 Add the calculator with addition
+b504d72 Start calculator project
+$ python3 calc.py 1,000 + 1
+2
+$ python3 calc.py 7 x 6
+42
+```
+
+`1,000 + 1` should be `1001`, but it prints `2`. Other sums still work, so nobody noticed straight away. Is it really new? Check the tagged release:
+
+```console run
+$ git switch --detach v1.0
+HEAD is now at 3590344 Add subtraction
+$ python3 calc.py 1,000 + 1
+1001
+$ git switch main
+Previous HEAD position was 3590344 Add subtraction
+Switched to branch 'main'
+```
+
+Version 1.0 prints `1001`. So the bug arrived in one of the twelve commits after `v1.0`. You could read all twelve diffs, but in a real project the guilty change is often small and innocent-looking, mixed in with hundreds of others. Let Git search.
+
+## Binary search through history
+
+The idea is the one you use to find a word in a paper dictionary: open it in the middle, see which half the word is in, and repeat with that half. Each look throws away half of what's left.
+
+| Commits to search | Tests needed (at most, roughly) |
+| --- | --- |
+| 12 | 4 |
+| 100 | 7 |
+| 1,000 | 10 |
+| 100,000 | 17 |
+
+Testing one commit at a time from the newest would take up to 1,000 tests for 1,000 commits. Bisect takes about 10. It works on any question with a yes-or-no answer that changed once: "does this crash?", "is the page slow?", "does the test pass?", "does the logo look wrong?".
+
+<Callout kind="core">
+Bisect relies on one assumption: once the bug appears, it stays. If a bug comes and goes (fixed, then broken again), bisect still finds <em>a</em> commit where good turns to bad, but maybe not the one you wanted. Pick a good commit after the last time it was known to work.
+</Callout>
+
+## Bisect by hand: start, bad, good
+
+A bisect session has three commands to begin: `git bisect start`, then `git bisect bad` for a commit that has the bug (no name means the current commit), then `git bisect good` with a commit that doesn't. As soon as it knows one of each, Git checks out a commit in the middle:
+
+```console run
+$ git bisect start
+status: waiting for both good and bad commits
+$ git bisect bad
+status: waiting for good commit(s), bad commit known
+$ git bisect good v1.0
+Bisecting: 5 revisions left to test after this (roughly 3 steps)
+[57935c14aeb4f48ae805ebc70cddc8b6958fb3a9] Add powers and remainders
+```
+
+`Bisecting: 5 revisions left to test after this (roughly 3 steps)` is Git's estimate of the work left. The line under it is the commit it has checked out for you, as a detached HEAD. Now test it:
+
+```console run
+$ python3 calc.py 1,000 + 1
+  File "/home/mitu/calc/calc.py", line 8
+    "^": lambda a, b: a ** b
+                      ^^^^^^
+SyntaxError: invalid syntax. Perhaps you forgot a comma?
+```
+
+### git bisect skip: when a commit can't be tested
+
+This commit doesn't run at all: someone forgot a comma, and the next commit fixed it. It isn't good or bad for *our* bug; it's just untestable. Say so with `git bisect skip`, and Git picks a neighbour instead:
+
+```console run
+$ git bisect skip
+Bisecting: 5 revisions left to test after this (roughly 3 steps)
+[e10ec48afbdfb14f6532a381e81b936772f56b04] Add whole-number division
+$ python3 calc.py 1,000 + 1
+2
+```
+
+Prints `2`: this one has the bug. Mark it bad. `git bisect visualize` (or its short name `git bisect view`) lists the commits still under suspicion; with `--oneline` it uses `git log` style. If a graphical viewer like `gitk` is installed and you're on a desktop, plain `git bisect visualize` opens that instead.
+
+```console run
+$ git bisect bad
+Bisecting: 4 revisions left to test after this (roughly 2 steps)
+[a9a536d0235a4173d51235230af4fc4d9de87ba4] Add a usage message
+$ git bisect visualize --oneline
+e10ec48 Add whole-number division
+bd14b83 Accept decimal commas like 2,5
+1115189 Fix missing comma in operator table
+57935c1 Add powers and remainders
+d438859 Add examples to the README
+a9a536d Add a usage message
+5f85bc8 Show an error for unknown operators
+a4ab2ec Add division
+1cf729d Add multiplication
+$ python3 calc.py 1,000 + 1
+1001
+```
+
+`1001` is right, so this commit is good. Keep going:
+
+```console run
+$ git bisect good
+Bisecting: 1 revision left to test after this (roughly 1 step)
+[111518943117f02033ca6054fe9bee20eee94746] Fix missing comma in operator table
+$ python3 calc.py 1,000 + 1
+1001
+$ git bisect good
+Bisecting: 0 revisions left to test after this (roughly 0 steps)
+[bd14b83d39ddff74796538621c107d00b057022f] Accept decimal commas like 2,5
+$ python3 calc.py 1,000 + 1
+2
+$ git bisect bad
+bd14b83d39ddff74796538621c107d00b057022f is the first bad commit
+commit bd14b83d39ddff74796538621c107d00b057022f
+Author: Mitu Akter <mitu@example.com>
+Date:   Thu Jan 1 09:16:00 2026 +0600
+
+    Accept decimal commas like 2,5
+
+ calc.py | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+```
+
+There it is. `bd14b83 is the first bad commit`: "Accept decimal commas like 2,5". Its author made `2,5` mean two and a half, which is how many countries write decimals, and so `1,000` started to mean one point zero. Git also prints the commit's details and which files it changed, so you can look closer with `git show bd14b83`.
+
+Five tests, one of them skipped, instead of reading twelve diffs. The figure at the top of this page shows these exact steps.
+
+<Callout kind="tip" title="Marking with ids">
+<code>git bisect good</code> and <code>git bisect bad</code> take a commit name, so you can mark commits you already know about without checking them out: <code>git bisect bad main</code>, <code>git bisect good v1.0 v0.9</code> (several good commits are fine). <code>git bisect start main v1.0</code> does start, bad and good in one go: the bad commit comes first, then one or more good ones.
+</Callout>
+
+### While you're bisecting
+
+Git remembers the session in files under `.git` (the marks are refs named `refs/bisect/bad`, `refs/bisect/good-...` and `refs/bisect/skip-...`). `git status` reminds you that a bisect is in progress, and `git bisect log` prints every mark so far:
+
+```console run
+$ git status
+HEAD detached at bd14b83
+You are currently bisecting, started from branch 'main'.
+  (use "git bisect reset" to get back to the original branch)
+
+nothing to commit, working tree clean
+$ git bisect log
+git bisect start
+# status: waiting for both good and bad commits
+# bad: [84be642a020136d0bce815b83e5b243aafdc0a40] Ignore Python caches
+git bisect bad 84be642a020136d0bce815b83e5b243aafdc0a40
+# status: waiting for good commit(s), bad commit known
+# good: [359034437fc8a258bdb715f535d6a73504cfdf1a] Add subtraction
+git bisect good 359034437fc8a258bdb715f535d6a73504cfdf1a
+# skip: [57935c14aeb4f48ae805ebc70cddc8b6958fb3a9] Add powers and remainders
+git bisect skip 57935c14aeb4f48ae805ebc70cddc8b6958fb3a9
+# bad: [e10ec48afbdfb14f6532a381e81b936772f56b04] Add whole-number division
+git bisect bad e10ec48afbdfb14f6532a381e81b936772f56b04
+# good: [a9a536d0235a4173d51235230af4fc4d9de87ba4] Add a usage message
+git bisect good a9a536d0235a4173d51235230af4fc4d9de87ba4
+# good: [111518943117f02033ca6054fe9bee20eee94746] Fix missing comma in operator table
+git bisect good 111518943117f02033ca6054fe9bee20eee94746
+# bad: [bd14b83d39ddff74796538621c107d00b057022f] Accept decimal commas like 2,5
+git bisect bad bd14b83d39ddff74796538621c107d00b057022f
+# first bad commit: [bd14b83d39ddff74796538621c107d00b057022f] Accept decimal commas like 2,5
+```
+
+The log is a little script: the `#` lines are comments, and the others are the exact commands that rebuild this session. You'll use that in a moment.
+
+### git bisect reset: finish
+
+When you're done, or want to give up, `git bisect reset` ends the session, deletes the `refs/bisect/` marks and puts you back where you started:
+
+```console run
+$ git bisect reset
+Previous HEAD position was bd14b83 Accept decimal commas like 2,5
+Switched to branch 'main'
+```
+
+`git bisect reset HEAD` ends the session but stays on the commit you're at, and `git bisect reset main` ends it on `main`. Forgetting to reset is harmless but confusing: you stay on a detached HEAD, and `git status` keeps saying you're bisecting.
+
+<Callout kind="warn" title="Don't commit in the middle of a bisect">
+Bisect moves HEAD around. If you edit files to test something (for example, adding a print statement), throw the edit away with <code>git restore .</code> before your next <code>good</code> or <code>bad</code>, or Git may refuse to check out the next commit. Untracked files stay put while bisect moves, which is why test scripts can live in an untracked file or outside the repository.
+</Callout>
+
+## Automate it: git bisect run
+
+Typing `python3 calc.py 1,000 + 1` and reading the answer each time is fine for five steps. For fifty, or for a test that takes a minute, write a script and let Git run it.
+
+`git bisect run COMMAND [ARGS...]` runs the command on each commit it checks out and marks the commit from the command's **exit code**:
+
+| Exit code | Bisect marks the commit |
+| --- | --- |
+| 0 | good |
+| 1 to 127, except 125 | bad |
+| 125 | skip (can't be tested) |
+| anything else (128 to 255, or killed by a signal) | stops the whole bisect, so a broken script doesn't give a wrong answer |
+
+Here's a test for the thousands bug. Keep it **outside** the repository (here in Mitu's home folder), so it exists on every commit bisect visits, including old ones that never had it:
+
+```console run
+$ cat > ~/test-thousands.sh <<'EOF'
+#!/bin/sh
+# Exit 0 if this commit is good, 1 if bad, 125 if it can't be tested.
+out=$(python3 calc.py 1,000 + 1 2>&1)
+case "$out" in
+  *SyntaxError*) exit 125 ;;
+esac
+[ "$out" = "1001" ]
+EOF
+```
+
+The last line is a test: `[` exits 0 if the output is `1001` and 1 otherwise, and a shell script exits with its last command's code. The `case` catches the commit that doesn't run and exits 125, so it gets skipped instead of being blamed. Now start and run:
+
+```console run
+$ git bisect start main v1.0
+Bisecting: 5 revisions left to test after this (roughly 3 steps)
+[57935c14aeb4f48ae805ebc70cddc8b6958fb3a9] Add powers and remainders
+$ git bisect run sh ~/test-thousands.sh
+running 'sh' '/home/mitu/test-thousands.sh'
+Bisecting: 5 revisions left to test after this (roughly 3 steps)
+[e10ec48afbdfb14f6532a381e81b936772f56b04] Add whole-number division
+running 'sh' '/home/mitu/test-thousands.sh'
+Bisecting: 4 revisions left to test after this (roughly 2 steps)
+[a9a536d0235a4173d51235230af4fc4d9de87ba4] Add a usage message
+running 'sh' '/home/mitu/test-thousands.sh'
+Bisecting: 1 revision left to test after this (roughly 1 step)
+[111518943117f02033ca6054fe9bee20eee94746] Fix missing comma in operator table
+running 'sh' '/home/mitu/test-thousands.sh'
+Bisecting: 0 revisions left to test after this (roughly 0 steps)
+[bd14b83d39ddff74796538621c107d00b057022f] Accept decimal commas like 2,5
+running 'sh' '/home/mitu/test-thousands.sh'
+bd14b83d39ddff74796538621c107d00b057022f is the first bad commit
+commit bd14b83d39ddff74796538621c107d00b057022f
+Author: Mitu Akter <mitu@example.com>
+Date:   Thu Jan 1 09:16:00 2026 +0600
+
+    Accept decimal commas like 2,5
+
+ calc.py | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+bisect found first bad commit
+$ git bisect reset
+Previous HEAD position was bd14b83 Accept decimal commas like 2,5
+Switched to branch 'main'
+```
+
+Same answer, no typing. Each `running ...` line is one test. The skip at "Add powers and remainders" shows as nothing more than Git moving on to another commit. `bisect found first bad commit` at the end means the run finished cleanly.
+
+### Writing a good bisect script
+
+- **Test one thing:** the bug you're hunting. If you run the whole test suite, a different failure on an old commit will mislead bisect.
+- **Exit 125 when the commit can't be built or run**, rather than calling it bad. Otherwise bisect may blame the commit that broke the build, not the one that broke your feature.
+- **Leave the working tree clean.** If your script builds files that Git tracks, or edits tracked files, reset them at the end (`git restore .`), or the next checkout may fail.
+- **Make it quick.** It runs a handful of times, not once, so a 10-minute test means an hour-long bisect. Run only what you need.
+- **Check it on one good and one bad commit first.** A script that always exits 1 makes bisect blame the first commit after `good`.
+
+For a project with a test runner, the script can be the runner itself: `git bisect run npm test -- --grep thousands`, `git bisect run pytest -x tests/test_numbers.py` or `git bisect run make check`. A one-liner also works with `sh -c`, as you'll see in the section on merges.
+
+## Old and new instead of good and bad
+
+Sometimes you're not hunting a bug. You want to know when something *changed*: when a feature appeared, when a slow page got fast, when a bug was fixed. "Good" and "bad" read backwards there, so bisect lets you name the two states yourself with `--term-old` and `--term-new`. The old state is the one in older commits:
+
+```console run
+$ git bisect start --term-old=without --term-new=with
+status: waiting for both good and bad commits
+$ git bisect with main
+status: waiting for good commit(s), bad commit known
+$ git bisect without v1.0
+Bisecting: 5 revisions left to test after this (roughly 3 steps)
+[57935c14aeb4f48ae805ebc70cddc8b6958fb3a9] Add powers and remainders
+$ git bisect run sh -c '! python3 calc.py --version > /dev/null 2>&1'
+running 'sh' '-c' ''\!' python3 calc.py --version > /dev/null 2>&1'
+Bisecting: 2 revisions left to test after this (roughly 2 steps)
+[e10ec48afbdfb14f6532a381e81b936772f56b04] Add whole-number division
+running 'sh' '-c' ''\!' python3 calc.py --version > /dev/null 2>&1'
+Bisecting: 0 revisions left to test after this (roughly 1 step)
+[69dec96257d701d05e30ee42e5595c2325afd931] Add a changelog
+running 'sh' '-c' ''\!' python3 calc.py --version > /dev/null 2>&1'
+Bisecting: 0 revisions left to test after this (roughly 0 steps)
+[c20f3fd34aad1d2d128352d187c328a49eca0df3] Add a --version flag
+running 'sh' '-c' ''\!' python3 calc.py --version > /dev/null 2>&1'
+c20f3fd34aad1d2d128352d187c328a49eca0df3 is the first with commit
+commit c20f3fd34aad1d2d128352d187c328a49eca0df3
+Author: Mitu Akter <mitu@example.com>
+Date:   Thu Jan 1 09:18:00 2026 +0600
+
+    Add a --version flag
+
+ calc.py | 5 +++++
+ 1 file changed, 5 insertions(+)
+bisect found first bad commit
+$ git bisect reset
+Previous HEAD position was c20f3fd Add a --version flag
+Switched to branch 'main'
+```
+
+That found the commit that added `--version`: `c20f3fd is the first with commit`, in your own words (the very last line still says "bad", which is just Git's fixed wording). Git shows the command quoted in its own way in the `running` lines, `'\!'` included; it ran exactly what you typed. In a run, exit 0 still means the *old* term, so the script uses `!` to turn "the command worked" (has a version flag) into a non-zero exit (the new state). `git bisect terms` prints the terms of the current session, and the built-in pair `old`/`new` (`git bisect old`, `git bisect new`) works without any options.
+
+## Mistakes: bisect log and replay
+
+One wrong answer sends bisect into the wrong half, and every later step is wasted. Here Mitu starts the same hunt again and answers the first three steps as before (skip, bad, good), but at "Fix missing comma in operator table" Mitu misreads `1001` and types `bad`:
+
+```console run setup=h4-calc
+$ cd calc
+$ git bisect start main v1.0
+Bisecting: 5 revisions left to test after this (roughly 3 steps)
+[57935c14aeb4f48ae805ebc70cddc8b6958fb3a9] Add powers and remainders
+$ git bisect skip
+Bisecting: 5 revisions left to test after this (roughly 3 steps)
+[e10ec48afbdfb14f6532a381e81b936772f56b04] Add whole-number division
+$ git bisect bad
+Bisecting: 4 revisions left to test after this (roughly 2 steps)
+[a9a536d0235a4173d51235230af4fc4d9de87ba4] Add a usage message
+$ git bisect good
+Bisecting: 1 revision left to test after this (roughly 1 step)
+[111518943117f02033ca6054fe9bee20eee94746] Fix missing comma in operator table
+$ git bisect bad
+Bisecting: 0 revisions left to test after this (roughly 1 step)
+[d438859c3c5933659e3e2eed6370d3eb33353274] Add examples to the README
+```
+
+Bisect now points at "Add examples to the README", which only changed the README. That can't be right. Instead of starting again, save the log, delete the wrong mark and everything after it, and replay the rest:
+
+```console run
+$ git bisect log > ~/bisect.log
+$ sed -i '/Fix missing comma/,$d' ~/bisect.log
+$ tail -1 ~/bisect.log
+git bisect good a9a536d0235a4173d51235230af4fc4d9de87ba4
+$ git bisect reset
+Previous HEAD position was d438859 Add examples to the README
+Switched to branch 'main'
+$ git bisect replay ~/bisect.log
+We are not bisecting.
+Bisecting: 5 revisions left to test after this (roughly 3 steps)
+[57935c14aeb4f48ae805ebc70cddc8b6958fb3a9] Add powers and remainders
+Bisecting: 1 revision left to test after this (roughly 1 step)
+[111518943117f02033ca6054fe9bee20eee94746] Fix missing comma in operator table
+```
+
+The `sed` command deletes from the line mentioning "Fix missing comma" to the end of the file; in real life you'd open `bisect.log` in your editor and delete those lines by hand. `tail -1` confirms that the last mark left is the good one for "Add a usage message". `git bisect replay` ends any session in progress (that's the harmless `We are not bisecting.` line), then runs the log's commands and lands back on the commit you got wrong. Answer correctly this time:
+
+```console run
+$ git bisect good
+Bisecting: 0 revisions left to test after this (roughly 0 steps)
+[bd14b83d39ddff74796538621c107d00b057022f] Accept decimal commas like 2,5
+$ git bisect bad
+bd14b83d39ddff74796538621c107d00b057022f is the first bad commit
+commit bd14b83d39ddff74796538621c107d00b057022f
+Author: Mitu Akter <mitu@example.com>
+Date:   Thu Jan 1 09:16:00 2026 +0600
+
+    Accept decimal commas like 2,5
+
+ calc.py | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+$ git bisect reset
+Previous HEAD position was bd14b83 Accept decimal commas like 2,5
+Switched to branch 'main'
+```
+
+<Callout kind="tip" title="Share a bisect">
+A saved log is also a way to hand a half-finished hunt to a teammate: send the file, and they run <code>git bisect replay bisect.log</code> in their clone. It works because the log uses full commit ids, which are the same in every clone.
+</Callout>
+
+## Bisecting merges
+
+Real histories have merges, and the bad change may sit inside a merged branch. Mitu's team works that way: every feature is a branch merged into `main` with a merge commit.
+
+```console run setup=h4-merges
+$ cd team-calc
+$ git log --oneline --graph
+*   ab2f6b9 Merge branch 'version'
+|\
+| * 8e17015 Ignore Python caches
+| * 8a9c366 Add a version number
+|/
+*   fde8ad2 Merge branch 'decimals'
+|\
+| * a31f4c4 Add a changelog
+| * 7b59b1f Read commas as decimal points
+| * 26d1110 Plan decimal commas
+|/
+*   719f63c Merge branch 'usage'
+|\
+| * d033577 Document usage
+| * abf2917 Add a usage message
+|/
+*   5beab93 Merge branch 'more-ops'
+|\
+| * 500c6be Add multiplication
+| * 8907556 Add subtraction
+|/
+* da8386b Add the calculator
+* b504d72 Start calculator project
+$ git bisect start main v1.0
+Bisecting: 6 revisions left to test after this (roughly 3 steps)
+[719f63c3161f9842d989bd8797be4fd1d481ca8e] Merge branch 'usage'
+$ git bisect run sh -c '[ "$(python3 calc.py 1,000 + 1)" = 1001 ]'
+running 'sh' '-c' '[ "$(python3 calc.py 1,000 + 1)" = 1001 ]'
+Bisecting: 3 revisions left to test after this (roughly 2 steps)
+[a31f4c40f661694f01af27534db0c9b586acdffa] Add a changelog
+running 'sh' '-c' '[ "$(python3 calc.py 1,000 + 1)" = 1001 ]'
+Bisecting: 0 revisions left to test after this (roughly 1 step)
+[7b59b1f73e39de72033f0debb5afa3a678a457bc] Read commas as decimal points
+running 'sh' '-c' '[ "$(python3 calc.py 1,000 + 1)" = 1001 ]'
+Bisecting: 0 revisions left to test after this (roughly 0 steps)
+[26d11100381b3fd2bbddf85b23a10469f71792d9] Plan decimal commas
+running 'sh' '-c' '[ "$(python3 calc.py 1,000 + 1)" = 1001 ]'
+7b59b1f73e39de72033f0debb5afa3a678a457bc is the first bad commit
+commit 7b59b1f73e39de72033f0debb5afa3a678a457bc
+Author: Mitu Akter <mitu@example.com>
+Date:   Thu Jan 1 09:21:00 2026 +0600
+
+    Read commas as decimal points
+
+ calc.py | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+bisect found first bad commit
+$ git bisect reset
+Previous HEAD position was 26d1110 Plan decimal commas
+Switched to branch 'main'
+```
+
+A normal bisect looks at all commits, including those inside merged branches, and finds the single commit that broke things: "Read commas as decimal points", the middle commit of the `decimals` branch. Bisect can test a commit on a side branch just like one on `main`. (Don't read too much into the counts in the `Bisecting:` lines: they're estimates, and this run needed four tests.)
+
+### --first-parent: which merge brought it in?
+
+Sometimes you'd rather know which **merge** into `main` broke things: you want to revert that whole pull request, or the commits inside the branch don't all build. `git bisect start --first-parent` (Git 2.29 and later) only walks the first-parent line, the line of `main` itself (line 5, station 1 explains first parents), and treats each merge as one step:
+
+```console run
+$ git bisect start --first-parent main v1.0
+Bisecting: 1 revision left to test after this (roughly 1 step)
+[719f63c3161f9842d989bd8797be4fd1d481ca8e] Merge branch 'usage'
+$ git bisect run sh -c '[ "$(python3 calc.py 1,000 + 1)" = 1001 ]'
+running 'sh' '-c' '[ "$(python3 calc.py 1,000 + 1)" = 1001 ]'
+Bisecting: 0 revisions left to test after this (roughly 0 steps)
+[fde8ad28b68bd82b826d5ab5336081f90b31485a] Merge branch 'decimals'
+running 'sh' '-c' '[ "$(python3 calc.py 1,000 + 1)" = 1001 ]'
+fde8ad28b68bd82b826d5ab5336081f90b31485a is the first bad commit
+commit fde8ad28b68bd82b826d5ab5336081f90b31485a
+Merge: 719f63c a31f4c4
+Author: Mitu Akter <mitu@example.com>
+Date:   Thu Jan 1 09:25:00 2026 +0600
+
+    Merge branch 'decimals'
+
+ CHANGES.md | 3 +++
+ README.md  | 2 ++
+ calc.py    | 2 +-
+ 3 files changed, 6 insertions(+), 1 deletion(-)
+ create mode 100644 CHANGES.md
+bisect found first bad commit
+$ git bisect reset
+Previous HEAD position was fde8ad2 Merge branch 'decimals'
+Switched to branch 'main'
+```
+
+This time the answer is `Merge branch 'decimals'`: the merge that brought the bug into `main`. It took two tests instead of four, because only four merges were suspects. On a team that merges pull requests with merge commits, this is the fastest way to find the pull request to look at, or to revert with `git revert -m 1` (line 4, station 3).
+
+When bisect lands on a merge commit without `--first-parent`, test it like any other: it's a snapshot like any other. If a merge turns out to be the first bad commit while both its parents are good, the bug is in how the two sides were combined, such as a conflict resolved the wrong way, or two changes that are fine alone and broken together.
+
+### Narrowing to some files
+
+If you know the bug must be in certain files, list them after `--`, and bisect only looks at commits that touched them:
+
+```console
+$ git bisect start main v1.0 -- calc.py
+```
+
+In Mitu's calculator that drops the README, changelog and `.gitignore` commits from the suspects.
+
+<Callout kind="gh" title="Bisect and GitHub">
+GitHub's website has no bisect button: bisecting always happens in a clone on your computer (or in a script in GitHub Actions). Once you've found the commit, its page on GitHub shows which pull request it came from, just under the commit message, which is usually where the explanation and discussion live. Paste the full id into an issue to link to it.
+</Callout>
+
+## After you've found it
+
+Finding the commit is half the job. Then:
+
+1. **Read it.** `git show ID` shows the change and its message. Line 5, station 3 (blame) and the pull request on GitHub tell you why it was made.
+2. **Fix forward or revert.** If the commit is on a shared branch, `git revert ID` undoes it with a new commit (line 4, station 3). Often the right fix keeps the commit's good part: here, accept `2,5` only when there is no other way to read the number.
+3. **Add a test** that would have caught it, so the same bug can't come back unnoticed. Your bisect script is a good start.
+
+## Try it
+
+The playground has no `bisect` command, but you can bisect by hand the way Git does: look at `git log --oneline`, check out the middle commit with `git switch --detach ID`, test it, and keep halving. The test here is simple: a commit is good if `settings.ini` says `thousands = ,` (try `cat settings.ini`, or `git show ID:settings.ini` without switching). `v1.0` is known good and `main` is bad.
+
+<Lab title="The calculator, broken somewhere after v1.0"
+  setup={['git init', 'printf "# calc\\nA tiny calculator.\\n" > README.md', 'printf "thousands = ,\\ndecimal = .\\nlanguage = en\\ntheme = light\\n" > settings.ini', 'git add .', 'git commit -m "Start calculator project"', 'echo "+ add" > ops.txt', 'git add .', 'git commit -m "Add addition"', 'echo "- subtract" >> ops.txt', 'git add .', 'git commit -m "Add subtraction"', 'echo "x multiply" >> ops.txt', 'git add .', 'git commit -m "Add multiplication"', 'git tag v1.0', 'echo "/ divide" >> ops.txt', 'git add .', 'git commit -m "Add division"', 'echo "usage: calc NUMBER OP NUMBER" > usage.txt', 'git add .', 'git commit -m "Add a usage message"', 'echo "^ power" >> ops.txt', 'git add .', 'git commit -m "Add powers"', 'echo "Example: calc 2 + 3" >> README.md', 'git add .', 'git commit -m "Add examples to the README"', 'echo "% remainder" >> ops.txt', 'git add .', 'git commit -m "Add remainders"', 'echo "1.1" > version.txt', 'git add .', 'git commit -m "Add a --version flag"', 'echo "1.1: more operators" > CHANGES.md', 'git add .', 'git commit -m "Add a changelog"', 'echo "// whole divide" >> ops.txt', 'git add .', 'git commit -m "Add whole-number division"', "sed -i 's/thousands = ,/thousands = ./' settings.ini", 'git add .', 'git commit -m "Use the new number format"', 'echo "currency = BDT" >> settings.ini', 'git add .', 'git commit -m "Add a currency setting"', 'echo "usage: calc NUMBER OP NUMBER (or --version)" > usage.txt', 'git add .', 'git commit -m "Update the usage message"', 'echo "history = 20" >> settings.ini', 'git add .', 'git commit -m "Add a history setting"']}
+  intro="Try: git log --oneline, then git switch --detach main~6 and cat settings.ini. Is it good (thousands = ,) or bad? Halve again. git switch main when you are done." />
+
+## Challenges
+
+<Lab id="h4-1" title="Tag the first bad commit"
+  ask="Some commit after <code>v1.0</code> changed <code>thousands = ,</code> to <code>thousands = .</code> in <code>settings.ini</code>. Find the first bad commit by binary search (check out commits with <code>git switch --detach</code> and <code>cat settings.ini</code>), put a lightweight tag <b>first-bad</b> on it, and finish back on <b>main</b>."
+  setup={['git init', 'printf "# calc\\nA tiny calculator.\\n" > README.md', 'printf "thousands = ,\\ndecimal = .\\nlanguage = en\\ntheme = light\\n" > settings.ini', 'git add .', 'git commit -m "Start calculator project"', 'echo "+ add" > ops.txt', 'git add .', 'git commit -m "Add addition"', 'echo "- subtract" >> ops.txt', 'git add .', 'git commit -m "Add subtraction"', 'echo "x multiply" >> ops.txt', 'git add .', 'git commit -m "Add multiplication"', 'git tag v1.0', 'echo "/ divide" >> ops.txt', 'git add .', 'git commit -m "Add division"', 'echo "precision = 2" >> settings.ini', 'git add .', 'git commit -m "Add a precision setting"', 'echo "usage: calc NUMBER OP NUMBER" > usage.txt', 'git add .', 'git commit -m "Add a usage message"', 'echo "^ power" >> ops.txt', 'git add .', 'git commit -m "Add powers"', 'echo "rounding = half-up" >> settings.ini', 'git add .', 'git commit -m "Add a rounding setting"', 'echo "Example: calc 2 + 3" >> README.md', 'git add .', 'git commit -m "Add examples to the README"', "sed -i 's/thousands = ,/thousands = ./' settings.ini", 'echo "currency = BDT" >> settings.ini', 'git add .', 'git commit -m "Add a currency setting"', 'echo "% remainder" >> ops.txt', 'git add .', 'git commit -m "Add remainders"', 'echo "history = 20" >> settings.ini', 'git add .', 'git commit -m "Add a history setting"', 'echo "1.1" > version.txt', 'git add .', 'git commit -m "Add a --version flag"', 'echo "1.1: more operators" > CHANGES.md', 'git add .', 'git commit -m "Add a changelog"', 'echo "colour = on" >> settings.ini', 'git add .', 'git commit -m "Add a colour setting"']}
+  goal={[
+    ['The tag first-bad exists', 'g.tag("first-bad") !== null'],
+    ['It is on the first commit with thousands = .', 'g.tag("first-bad") === g.id("main~5")'],
+    ['You are back on main', 'g.head() === "main"'],
+  ]}
+  hint="There are 12 commits after v1.0. Start with git switch --detach main~6 and cat settings.ini. If it says thousands = . the culprit is that commit or older; otherwise it is newer. When you have it, git tag first-bad, then git switch main."
+  solution={['git switch --detach main~6', 'cat settings.ini', 'git switch --detach main~3', 'cat settings.ini', 'git switch --detach main~5', 'cat settings.ini', 'git tag first-bad', 'git switch main']} />
+
+<Lab id="h4-2" title="Find it, then revert it"
+  ask="Same kind of bug: some commit after <code>v1.0</code> broke the thousands setting in <code>settings.ini</code>. Find it, then undo it on <b>main</b> with <code>git revert</code>, keeping every later change (the currency and history settings must stay)."
+  setup={['git init', 'printf "# calc\\nA tiny calculator.\\n" > README.md', 'printf "thousands = ,\\ndecimal = .\\nlanguage = en\\ntheme = light\\n" > settings.ini', 'git add .', 'git commit -m "Start calculator project"', 'echo "+ add" > ops.txt', 'git add .', 'git commit -m "Add addition"', 'echo "- subtract" >> ops.txt', 'git add .', 'git commit -m "Add subtraction"', 'git tag v1.0', 'echo "x multiply" >> ops.txt', 'git add .', 'git commit -m "Add multiplication"', 'echo "/ divide" >> ops.txt', 'git add .', 'git commit -m "Add division"', 'echo "usage: calc NUMBER OP NUMBER" > usage.txt', 'git add .', 'git commit -m "Add a usage message"', 'echo "^ power" >> ops.txt', 'git add .', 'git commit -m "Add powers"', "sed -i 's/thousands = ,/thousands = ./' settings.ini", 'git add .', 'git commit -m "Tidy up the settings file"', 'echo "Example: calc 2 + 3" >> README.md', 'git add .', 'git commit -m "Add examples to the README"', 'echo "% remainder" >> ops.txt', 'git add .', 'git commit -m "Add remainders"', 'echo "currency = BDT" >> settings.ini', 'git add .', 'git commit -m "Add a currency setting"', 'echo "1.1" > version.txt', 'git add .', 'git commit -m "Add a --version flag"', 'echo "// whole divide" >> ops.txt', 'git add .', 'git commit -m "Add whole-number division"', 'echo "1.1: more operators" > CHANGES.md', 'git add .', 'git commit -m "Add a changelog"', 'echo "history = 20" >> settings.ini', 'git add .', 'git commit -m "Add a history setting"', 'echo "usage: calc NUMBER OP NUMBER (or --version)" > usage.txt', 'git add .', 'git commit -m "Update the usage message"']}
+  goal={[
+    ['settings.ini on main says thousands = , again', 'g.file("settings.ini", "main") !== null && g.file("settings.ini", "main").split("\\n")[0] === "thousands = ,"'],
+    ['The later settings are still there', 'g.file("settings.ini", "main").includes("currency = BDT") && g.file("settings.ini", "main").includes("history = 20")'],
+    ['It was undone with a revert commit on top', 'g.count("main") === 17 && g.msg("main").startsWith("Revert")'],
+    ['You are on main with nothing left over', 'g.head() === "main" && g.cleanTracked()'],
+  ]}
+  hint="Binary search with git switch --detach and cat settings.ini, or git show main~N:settings.ini without switching. The culprit is main~8 here if you get stuck. Then git switch main and git revert --no-edit with its id or name."
+  solution={['git show main~6:settings.ini', 'git show main~9:settings.ini', 'git show main~8:settings.ini', 'git revert --no-edit main~8']} />
+
+<Lab id="h4-3" title="Revert the merge that brought it in"
+  ask="Every feature here came in through a merge. Walk only the first-parent line of <b>main</b> (the merges, as <code>git bisect start --first-parent</code> would) to find the merge that broke <code>thousands = ,</code>, then revert that whole merge with <code>git revert -m 1</code>."
+  setup={['git init', 'printf "# calc\\nA tiny calculator.\\n" > README.md', 'printf "thousands = ,\\ndecimal = .\\nlanguage = en\\ntheme = light\\n" > settings.ini', 'git add .', 'git commit -m "Start calculator project"', 'echo "+ add" > ops.txt', 'git add .', 'git commit -m "Add addition"', 'git tag v1.0', 'git switch -c more-ops', 'echo "- subtract" >> ops.txt', 'git add .', 'git commit -m "Add subtraction"', 'echo "x multiply" >> ops.txt', 'git add .', 'git commit -m "Add multiplication"', 'git switch main', 'git merge --no-ff more-ops', 'git branch -d more-ops', 'git switch -c usage', 'echo "usage: calc NUMBER OP NUMBER" > usage.txt', 'git add .', 'git commit -m "Add a usage message"', 'echo "See usage.txt" >> README.md', 'git add .', 'git commit -m "Document usage"', 'git switch main', 'git merge --no-ff usage', 'git branch -d usage', 'git switch -c decimals', 'echo "Decimal commas: 2,5 means 2.5" > PLAN.md', 'git add .', 'git commit -m "Plan decimal commas"', "sed -i 's/thousands = ,/thousands = ./' settings.ini", "sed -i 's/decimal = ./decimal = ,/' settings.ini", 'git add .', 'git commit -m "Read commas as decimal points"', 'echo "1.1: decimal commas" > CHANGES.md', 'git add .', 'git commit -m "Add a changelog"', 'git switch main', 'git merge --no-ff decimals', 'git branch -d decimals', 'git switch -c version', 'echo "1.1" > version.txt', 'git add .', 'git commit -m "Add a version number"', 'echo "currency = BDT" >> settings.ini', 'git add .', 'git commit -m "Add a currency setting"', 'git switch main', 'git merge --no-ff version', 'git branch -d version']}
+  goal={[
+    ['settings.ini on main says thousands = , again', 'g.file("settings.ini", "main").split("\\n")[0] === "thousands = ,"'],
+    ['The new top commit reverts a merge', 'g.msg("main").startsWith("Revert \\"Merge branch") && g.parents("main") === 1'],
+    ['The decimals branch\'s other files went with it', 'g.file("CHANGES.md", "main") === null && g.file("PLAN.md", "main") === null'],
+    ['The later version branch is kept', 'g.file("version.txt", "main") === "1.1"'],
+  ]}
+  hint="git log --oneline --first-parent lists the merges. Check each with git show main~1:settings.ini, main~2 and so on. The bad merge is main~1 here. git revert -m 1 --no-edit main~1"
+  solution={['git log --oneline --first-parent', 'git show main~2:settings.ini', 'git show main~1:settings.ini', 'git revert -m 1 --no-edit main~1']} />
+
+## When things go wrong
+
+- **`You need to start by "git bisect start"`.** You typed `good` or `bad` without a session. Start one first.
+- **Bisect blames a commit that obviously isn't it.** You (or your script) gave one wrong answer. Use `git bisect log` and `git bisect replay` as shown above, or check your script against a known good and a known bad commit by hand.
+- **`Bisecting: a merge base must be tested`.** Your good commit isn't in the bad commit's history (for example, it's on another branch), so Git first checks out the point where the two lines split. Test it and answer as usual. It's simpler to pick a good commit on the same line, such as a tag on `main`.
+- **`There are only 'skip'ped commits left to test`**, then `The first bad commit could be any of:` and a list. Commits you skipped sit right next to the boundary, so Git can't tell which of them is first. Test one of them by hand (perhaps after fixing it temporarily), or read their diffs.
+- **The checkout fails with "your local changes would be overwritten".** You left edits from testing. `git restore .` (or `git stash`) and try again.
+- **You forgot to reset.** `git status` says "You are currently bisecting". `git bisect reset` gets you back to your branch.
+- **The bug comes and goes.** Bisect assumes good, then bad, once. If the test is flaky (passes sometimes), run it several times in your script and only call it good if it passes every time.
+
+## Quiz
+
+<Quiz q={[
+  {q: 'About how many tests does bisect need to search 1,000 commits?', o: ['About 500', 'About 100', 'About 10', 'Exactly 1'], a: 2, w: 'Each test halves the suspects, and 2 to the power 10 is 1,024, so about 10 tests.'},
+  {q: 'Your bisect script exits with code 125. What does git bisect run do with that commit?', o: ['Marks it good', 'Skips it, as if you typed git bisect skip', 'Marks it bad', 'Stops the bisect'], a: 1, w: '125 is reserved for commits that cannot be tested, such as ones that do not build. 0 is good, 1 to 127 (except 125) is bad, and codes over 127 stop the run.'},
+  {q: 'You are done bisecting. Which command ends the session and returns you to the branch you started on?', o: ['git bisect stop', 'git switch -', 'git bisect done', 'git bisect reset'], a: 3, w: 'git bisect reset deletes the refs/bisect marks and checks out where you started. git bisect reset HEAD would stay where you are.'},
+  {q: 'Every pull request on your team is merged with a merge commit. You want to know which merge into main broke the build. What should you use?', o: ['git bisect start --first-parent', 'git bisect skip on every merge', 'git bisect start --merges', 'git log --merges and guess'], a: 0, w: 'With --first-parent, bisect walks only main\'s own line, so each merge counts as one step and the answer is a merge commit.'},
+  {q: 'You answered bad by mistake three steps ago. What is the quickest way to recover?', o: ['Delete the .git folder', 'Save git bisect log to a file, delete the wrong mark and the lines after it, then git bisect replay the file', 'Keep going and hope it evens out', 'Run git bisect skip three times'], a: 1, w: 'The log is a script of your marks. Replaying an edited copy rebuilds the session without the mistake.'},
+]} />
+
+## Exercises
+
+<details>
+<summary>1. Read the bisect output</summary>
+
+After `git bisect good v1.0`, Git prints `Bisecting: 5 revisions left to test after this (roughly 3 steps)` and a line starting with an id in square brackets. What do these two lines tell you, and what is the state of HEAD?
+
+Answer: there are about 6 suspects left (5 after the one it has checked out), so about 3 more tests should finish the job. The id and message in brackets are the commit bisect has checked out for you to test. HEAD is detached at that commit; your branch hasn't moved, and `git bisect reset` brings you back to it.
+</details>
+
+<details>
+<summary>2. Write a script for a different bug</summary>
+
+In the calculator, `python3 calc.py 7 / 2` should print `3.5`. Suppose some commit made it print `3`. Write a bisect script for it that skips commits where division doesn't exist yet (the program then prints `KeyError` or `unknown operator`), and the command to run it.
+
+Answer:
+
+```bash
+#!/bin/sh
+out=$(python3 calc.py 7 / 2 2>&1)
+case "$out" in
+  *SyntaxError*|*KeyError*|*"unknown operator"*) exit 125 ;;
+esac
+[ "$out" = "3.5" ]
+```
+
+Save it outside the repository, for example as `~/test-divide.sh`, then `git bisect start main v1.0` and `git bisect run sh ~/test-divide.sh`. Better still, use a good commit that already had division, so there's less to skip.
+</details>
+
+<details>
+<summary>3. Find when something got better</summary>
+
+A page in your web app was slow for months and is suddenly fast, and you want to know which commit fixed it, so the same trick can be used elsewhere. How do you set up the bisect, and what does your script exit with on a slow commit?
+
+Answer: use your own terms, so the words read the right way round: `git bisect start --term-old=slow --term-new=fast`, then `git bisect fast main` and `git bisect slow` with an old commit you know was slow. In `git bisect run`, exit 0 means the *old* term, so the script exits 0 when the page is slow and 1 when it's fast. Bisect reports the first `fast` commit.
+</details>
+
+## Build: the commit that broke a calculator, in seven steps
+
+On your own computer, make a calculator with 128 commits and one hidden bug, then find it twice.
+
+1. Make the project and its first, working commit, and tag it:
+
+   ```console
+   $ mkdir big-calc && cd big-calc && git init
+   $ printf 'def add(a, b):\n    return a + b\n' > calc.py
+   $ git add calc.py && git commit -m "Add add()"
+   $ git tag v1.0
+   ```
+
+2. Make 127 more commits with a loop. Commit 77 quietly breaks `add`:
+
+   ```bash
+   for i in $(seq 1 127); do
+     echo "note $i" >> notes.txt
+     if [ $i = 77 ]; then printf 'def add(a, b):\n    return a - b\n' > calc.py; fi
+     git add . && git commit -q -m "Change $i"
+   done
+   ```
+
+3. Check that it's broken now and worked at `v1.0`. The test is `python3 -B -c "from calc import add; assert add(2, 3) == 5"`: it prints nothing when `add` works and an `AssertionError` when it doesn't (`-B` stops Python leaving a `__pycache__` folder behind).
+4. By hand: `git bisect start`, `git bisect bad`, `git bisect good v1.0`. Git says `roughly 6 steps` after this one. Run the test on each commit it checks out and answer `good` or `bad`. You'll see `Change 77 ... is the first bad commit` after seven tests.
+5. `git bisect log`, then `git bisect reset`.
+6. Automatically: `git bisect start main v1.0`, then `git bisect run python3 -B -c "from calc import add; assert add(2, 3) == 5"`. Python exits 1 when the assertion fails, so Git can read the answer directly. Then `git bisect reset`.
+7. Fix the bug with `git revert` on the commit bisect found, and run the test once more.
+
+| Command | What it does |
+| --- | --- |
+| `git bisect start [BAD [GOOD...]] [-- paths]` | Begin a session (optionally mark bad and good at once, and limit to paths) |
+| `git bisect bad [REV]` / `git bisect good [REV...]` | Mark a commit (the current one if none is named) |
+| `git bisect skip [REV...]` | This commit can't be tested; try another |
+| `git bisect visualize --oneline` | List the commits still under suspicion |
+| `git bisect run CMD [ARGS]` | Test automatically: exit 0 good, 125 skip, 1 to 127 bad |
+| `git bisect log` / `git bisect replay FILE` | Print the marks so far / rebuild a session from a saved log |
+| `git bisect start --first-parent` | Walk only the first-parent line, so merges count as one step |
+| `git bisect start --term-old=X --term-new=Y` | Use your own words instead of good and bad |
+| `git bisect reset [REV]` | End the session and go back (or to REV) |

@@ -1,0 +1,676 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Diffs and patches in depth"
+line: h
+module: h5
+meta: "about 50 minutes · real Git sessions · 1 playground · 3 challenges · 5-question quiz · 3 exercises"
+lede: "A diff is Git's way of writing down a change, and once you can read one fluently you can review, compare and send changes without a single click. Learn every part of a unified diff, the views that make big changes readable, how diff algorithms differ, and how to send commits to someone as patch files with git format-patch, git am and git apply."
+---
+import Fig from '../../components/Fig.astro';
+import Lab from '../../components/Lab.astro';
+import Quiz from '../../components/Quiz.astro';
+import Callout from '../../components/Callout.astro';
+
+## The picture
+
+<Fig name="h5-anatomy" caption="One file's part of a <code>git diff</code>. Header lines say which file and which versions; each hunk starts with <code>@@</code> and shows removed lines (<code>-</code>), added lines (<code>+</code>) and a few unchanged lines around them." />
+
+Three ideas carry this lesson:
+
+1. **A diff is a recipe for turning one text into another.** It lists, file by file, which lines to remove and which to add, with a few unchanged *context* lines so the recipe can find its place even if the file has moved around a little.
+2. **The same change can be shown many ways.** Line by line, word by word, as a summary of files (`--stat`), and with different algorithms that choose which lines to call "changed". Pick the view that makes the change easiest to understand.
+3. **A diff is plain text, so you can send it.** `git format-patch` writes commits as patch files that keep the author and message, `git am` turns them back into commits in another repository, and `git apply` applies a plain diff to the working tree.
+
+## Reading a unified diff
+
+Mitu is working on a small game, Star Hopper. Rafi has a copy of it too, in another folder; you'll use that later. Mitu changes two files without committing, and asks Git what changed:
+
+```console run setup=h5-game
+$ cd game
+$ sed -i 's/time: 120/time: 150/' levels.txt
+$ sed -i 's/collect coins/collect shiny coins/' README.md
+$ git diff
+diff --git a/README.md b/README.md
+index 0b4a150..12eaa41 100644
+--- a/README.md
++++ b/README.md
+@@ -1,5 +1,5 @@
+ Star Hopper
+ ===========
+
+-A small game where you hop between stars and collect coins.
++A small game where you hop between stars and collect shiny coins.
+ Use the arrow keys to move and the space bar to jump.
+diff --git a/levels.txt b/levels.txt
+index cc5916c..dcc4bf1 100644
+--- a/levels.txt
++++ b/levels.txt
+@@ -12,7 +12,7 @@ Level 2: The forest
+   boss: none
+ Level 3: The river
+   enemies: 5
+-  time: 120
++  time: 150
+   music: water.ogg
+   coins: 20
+   boss: giant frog
+```
+
+This format is called a **unified diff**, and almost every tool speaks it: GitHub, code review tools, `patch`, editors. Read it from the top:
+
+| Line | Meaning |
+| --- | --- |
+| `diff --git a/levels.txt b/levels.txt` | A new file starts. `a/` is the old side, `b/` the new side. |
+| `index cc5916c..dcc4bf1 100644` | Short ids of the old and new contents (blobs, line 6 explains them), and the file mode: `100644` is a normal file, `100755` an executable one. |
+| `--- a/levels.txt` and `+++ b/levels.txt` | The old and new file names again, in the format older tools expect. |
+| `@@ -12,7 +12,7 @@ Level 2: The forest` | A **hunk** header: in the old file, 7 lines starting at line 12; in the new file, 7 lines starting at line 12. |
+| a line starting with a space | **Context**: the same on both sides. |
+| `-` | A line only in the old version: removed. |
+| `+` | A line only in the new version: added. |
+
+A changed line always shows as a removal followed by an addition; there's no separate "changed" mark. A file can have several hunks: Git shows 3 context lines around each change and joins changes that are close together into one hunk. `-U1` or `--unified=1` asks for 1 line of context, `-U10` for 10, and `-W` (`--function-context`) for the whole function around each change.
+
+The text after the second `@@` is a free hint. Git looks upwards from the hunk for the nearest line that looks like the start of a section, by default a line that starts with a letter, `_` or `$` and isn't indented. In `levels.txt` that's the level heading, so you can see the change is in Level 2's part of the file... except it isn't: look again. The hunk starts at line 12, inside Level 2, and the changed line is in Level 3. The hint is the heading *above where the hunk starts*, not above the change. In code it's usually the name of the function, which is why it's so useful in review. Git has better rules built in for many languages; a line like `*.py diff=python` in a `.gitattributes` file turns them on for Python files.
+
+<Callout kind="tip" title="Which diff am I looking at?">
+<code>git diff</code> compares the working tree with the staging area (what you haven't staged). <code>git diff --staged</code> compares the staging area with the last commit (what you're about to commit). <code>git diff HEAD</code> shows both together, and <code>git diff A B</code> compares two commits. Line 1, stations 5 and 6 cover these.
+</Callout>
+
+### The other header lines
+
+Files don't only change their text. They're added, deleted, renamed and made executable, and the diff header says so. First, a trap worth seeing once:
+
+```console run
+$ printf 'Mitu Akter\nSam' > credits.txt
+$ git diff credits.txt
+diff --git a/credits.txt b/credits.txt
+index a8eb01f..94c0853 100644
+--- a/credits.txt
++++ b/credits.txt
+@@ -1 +1,2 @@
+ Mitu Akter
++Sam
+\ No newline at end of file
+$ git commit -qam "Update levels, README and credits"
+```
+
+`\ No newline at end of file` means the last line has no newline character after it (`printf` was told not to add one). That's not just cosmetic. Watch what happens when someone adds a line to the end with `echo ... >>`, while renaming the file, making a script executable and adding a new file:
+
+```console run
+$ git mv credits.txt CREDITS.md
+$ echo "Rafi" >> CREDITS.md
+$ cat CREDITS.md
+Mitu Akter
+SamRafi
+```
+
+"Rafi" was glued onto Sam's line, because there was no newline to start a new one. This is why many editors and style checkers add a final newline, and why the diff warns you. Fix it, then stage everything and look:
+
+```console run
+$ printf 'Mitu Akter\nSam\nRafi\n' > CREDITS.md
+$ chmod +x build.sh
+$ echo "Jump: space" > keys.txt
+$ git add -A
+$ git diff --staged
+diff --git a/credits.txt b/CREDITS.md
+similarity index 55%
+rename from credits.txt
+rename to CREDITS.md
+index 94c0853..3fb0216 100644
+--- a/credits.txt
++++ b/CREDITS.md
+@@ -1,2 +1,3 @@
+ Mitu Akter
+-Sam
+\ No newline at end of file
++Sam
++Rafi
+diff --git a/build.sh b/build.sh
+old mode 100644
+new mode 100755
+diff --git a/keys.txt b/keys.txt
+new file mode 100644
+index 0000000..997f978
+--- /dev/null
++++ b/keys.txt
+@@ -0,0 +1 @@
++Jump: space
+$ git commit -qm "Tidy up files"
+```
+
+- **A rename** shows `similarity index 55%`, `rename from` and `rename to`. Git doesn't record renames; it notices that a deleted file and a new file have mostly the same content and reports a rename (`git log --follow` uses the same trick to follow one file's history across renames). The diff below it is the change made while renaming. Notice that `Sam` is removed and added again: the old line had no newline at the end and the new one has, so to Git they are different lines.
+- **A mode change** shows `old mode 100644` and `new mode 100755`, with no hunks: only the executable bit changed.
+- **A new file** shows `new file mode 100644`, `index 0000000..` and `--- /dev/null`: there was no old version. A deleted file is the opposite, with `deleted file mode` and `+++ /dev/null`.
+- **A binary file**, like an image, shows only `Binary files a/... and b/... differ`, because lines mean nothing in it.
+
+## Summaries: --stat and friends
+
+For a big change, start with a summary. `--stat` gives one line per file with a bar of `+` and `-` signs, scaled to fit:
+
+```console run
+$ git diff --stat HEAD~2
+ credits.txt => CREDITS.md | 2 ++
+ README.md                 | 2 +-
+ build.sh                  | 0
+ keys.txt                  | 1 +
+ levels.txt                | 2 +-
+ 5 files changed, 5 insertions(+), 2 deletions(-)
+$ git diff --shortstat HEAD~2
+ 5 files changed, 5 insertions(+), 2 deletions(-)
+$ git diff --name-status HEAD~2
+R055	credits.txt	CREDITS.md
+M	README.md
+M	build.sh
+A	keys.txt
+M	levels.txt
+```
+
+`--shortstat` keeps only the totals, `--name-only` lists just the file names (handy in scripts), and `--name-status` adds a letter: `M` modified, `A` added, `D` deleted, `R055` renamed with 55% similarity. These work with `git show` and `git log` too: `git log --stat` is a quick way to see the shape of each commit.
+
+Notice the stat counts lines: the mode change on `build.sh` shows `0`, and a changed line counts as one insertion plus one deletion.
+
+## Word by word: --word-diff and --color-words
+
+Line diffs are clumsy for prose. Change three words in a long sentence and the whole line shows as removed and added. `--word-diff` marks just the words:
+
+```console run
+$ sed -i 's/hop between stars and collect shiny coins/jump from star to star and grab coins/' README.md
+$ git diff --word-diff
+diff --git a/README.md b/README.md
+index 12eaa41..f78f047 100644
+--- a/README.md
++++ b/README.md
+@@ -1,5 +1,5 @@
+Star Hopper
+===========
+
+A small game where you [-hop between stars-]{+jump from star to star+} and [-collect shiny-]{+grab+} coins.
+Use the arrow keys to move and the space bar to jump.
+$ git commit -qam "Reword the README"
+```
+
+Removed words appear as `[-like this-]` and added words as `{+like this+}`, inside the line. It's the best way to review documentation, essays and translations. `--word-diff=porcelain` gives a form that's easier for scripts to read.
+
+`--color-words` does the same job with colour instead of brackets:
+
+```console
+$ git diff --color-words
+```
+
+It prints each changed line once, with removed words in red and added words in green right next to each other, and no `+`, `-` or brackets at all. It's lovely in a terminal, but the meaning is only in the colours, so it's useless when colour is lost (in a file, an email, or for anyone who can't tell red from green). Both options accept a pattern for what counts as a word, such as `--word-diff-regex=.` to compare letter by letter.
+
+<Callout kind="gh" title="Word changes on GitHub">
+GitHub's diff view highlights the changed words inside each changed line automatically, and for prose files like Markdown you can switch to the rich diff (the document icon at the top of the file in a pull request's Files changed tab) to see the rendered text with changes marked.
+</Callout>
+
+## Diff algorithms
+
+Often there's more than one correct diff between two files: many different sets of removals and additions turn the old text into the new. Git's **diff algorithm** chooses one. Mitu rewrites `score.c` in the game: a new `bonus` function at the top, one `printf` line gone, and the old `power` function deleted.
+
+```console run
+$ cat > score.c <<'EOF'
+#include <stdio.h>
+
+int bonus(int n)
+{
+    if(n > 2)
+    {
+        return bonus(n-1) + bonus(n-2);
+    }
+    return 1;
+}
+
+// Shows the score ten times
+int show(int score)
+{
+    int i;
+    for(i = 0; i < 10; i++)
+    {
+        printf("%d\n", score);
+    }
+}
+
+int main(int argc, char **argv)
+{
+    show(bonus(10));
+}
+EOF
+$ git diff
+diff --git a/score.c b/score.c
+index 32e3c29..63fc1bf 100644
+--- a/score.c
++++ b/score.c
+@@ -1,26 +1,25 @@
+ #include <stdio.h>
+
+-// Shows the score ten times
+-int show(int score)
++int bonus(int n)
+ {
+-    int i;
+-    for(i = 0; i < 10; i++)
++    if(n > 2)
+     {
+-        printf("Score: ");
+-        printf("%d\n", score);
++        return bonus(n-1) + bonus(n-2);
+     }
++    return 1;
+ }
+
+-int power(int n)
++// Shows the score ten times
++int show(int score)
+ {
+-    if(n > 1)
++    int i;
++    for(i = 0; i < 10; i++)
+     {
+-        return power(n-1) * n;
++        printf("%d\n", score);
+     }
+-    return 1;
+ }
+
+ int main(int argc, char **argv)
+ {
+-    show(power(10));
++    show(bonus(10));
+ }
+```
+
+That's correct but confusing. The default algorithm, **Myers**, finds a diff with as few changed lines as it can, and lines like `{`, `}` and blank lines match almost anywhere, so it pairs the new `bonus` function with the old `show` function and interleaves them. Now try **histogram**:
+
+```console run
+$ git diff --histogram
+diff --git a/score.c b/score.c
+index 32e3c29..63fc1bf 100644
+--- a/score.c
++++ b/score.c
+@@ -1,26 +1,25 @@
+ #include <stdio.h>
+
++int bonus(int n)
++{
++    if(n > 2)
++    {
++        return bonus(n-1) + bonus(n-2);
++    }
++    return 1;
++}
++
+ // Shows the score ten times
+ int show(int score)
+ {
+     int i;
+     for(i = 0; i < 10; i++)
+     {
+-        printf("Score: ");
+         printf("%d\n", score);
+     }
+ }
+
+-int power(int n)
+-{
+-    if(n > 1)
+-    {
+-        return power(n-1) * n;
+-    }
+-    return 1;
+-}
+-
+ int main(int argc, char **argv)
+ {
+-    show(power(10));
++    show(bonus(10));
+ }
+$ git commit -qam "Score with bonus points"
+```
+
+Much clearer: a whole new function added, one line removed, a whole old function removed. Histogram (and **patience**, its close relative) first matches lines that are unique in both versions, like `// Shows the score ten times`, and only then fills in the gaps, so the common `{` and `}` lines can't pull the diff out of shape.
+
+| Option | Algorithm | Good for |
+| --- | --- | --- |
+| (default), `--diff-algorithm=myers` | Myers | Fast; the smallest diff, which isn't always the clearest |
+| `--minimal` | Myers, trying harder | The smallest possible diff, slower on big files |
+| `--patience` | Patience | Code where functions moved or were added and removed |
+| `--histogram` | Histogram | Like patience, usually faster; a popular default |
+
+All of them describe the same change correctly; they only differ in how readable the result is. To make histogram your default everywhere (`git diff`, `git log -p`, `git show`, and the diffs used for merging):
+
+```console
+$ git config --global diff.algorithm histogram
+```
+
+Git also uses an "indent heuristic" (on by default) that slides hunks up or down to line up with blank lines and indentation, which is why most diffs look sensible even with Myers.
+
+## Comparing branches
+
+Line 5, station 1 introduced the two kinds of range. For diffs they matter a lot, so here's a reminder with real branches. Mitu starts a `night-mode` branch, and meanwhile `main` moves on:
+
+```console run
+$ git switch -c night-mode
+Switched to a new branch 'night-mode'
+$ echo "theme: dark" > settings.txt
+$ git add settings.txt
+$ git commit -m "Add a dark theme setting"
+[night-mode 7e7862a] Add a dark theme setting
+ 1 file changed, 1 insertion(+)
+ create mode 100644 settings.txt
+$ sed -i 's/music: birds.ogg/music: owls.ogg/' levels.txt
+$ git commit -am "Play owl sounds at night"
+[night-mode b39eaa4] Play owl sounds at night
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+$ git switch main
+Switched to branch 'main'
+Your branch is ahead of 'origin/main' by 4 commits.
+  (use "git push" to publish your local commits)
+$ sed -i 's/coins: 10/coins: 12/' levels.txt
+$ git commit -am "More coins in the meadow"
+[main 8a3518f] More coins in the meadow
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+$ git diff --stat main..night-mode
+ levels.txt   | 4 ++--
+ settings.txt | 1 +
+ 2 files changed, 3 insertions(+), 2 deletions(-)
+$ git diff --stat main...night-mode
+ levels.txt   | 2 +-
+ settings.txt | 1 +
+ 2 files changed, 2 insertions(+), 1 deletion(-)
+$ git diff main...night-mode -- levels.txt
+diff --git a/levels.txt b/levels.txt
+index dcc4bf1..917a0b8 100644
+--- a/levels.txt
++++ b/levels.txt
+@@ -1,7 +1,7 @@
+ Level 1: The meadow
+   enemies: 2
+   time: 60
+-  music: birds.ogg
++  music: owls.ogg
+   coins: 10
+   boss: none
+ Level 2: The forest
+```
+
+- **`git diff main..night-mode`** (the same as `git diff main night-mode`) compares the two tips. It counts 4 changed lines in `levels.txt`: the owl sounds, and `main`'s new coins shown backwards, as if the branch had removed them.
+- **`git diff main...night-mode`** compares the point where the branches split (their merge base) with the tip of `night-mode`. It shows only what the branch changed: 2 lines in `levels.txt` and the new file. This is what a pull request shows, so it's the one to use when reviewing a branch.
+
+Add `-- path` at the end to limit any diff to some files or folders, as in the last command. To see one file as it is on another branch, `git show night-mode:settings.txt` prints it without switching.
+
+## Sending commits as patches: git format-patch
+
+Before GitHub, and still today in projects like the Linux kernel and Git itself, changes travel as **patches**: text files, usually emailed, each holding one commit. Rafi doesn't have access to Mitu's GitHub repository, so Mitu sends the two `night-mode` commits as patch files:
+
+```console run
+$ git format-patch main..night-mode -o ~/outbox
+/home/mitu/outbox/0001-Add-a-dark-theme-setting.patch
+/home/mitu/outbox/0002-Play-owl-sounds-at-night.patch
+$ cat ~/outbox/0001-Add-a-dark-theme-setting.patch
+From 7e7862a0a173db5f691478dd3cf3c6f43c7b8156 Mon Sep 17 00:00:00 2001
+From: Mitu Akter <mitu@example.com>
+Date: Thu, 1 Jan 2026 09:26:00 +0600
+Subject: [PATCH 1/2] Add a dark theme setting
+
+---
+ settings.txt | 1 +
+ 1 file changed, 1 insertion(+)
+ create mode 100644 settings.txt
+
+diff --git a/settings.txt b/settings.txt
+new file mode 100644
+index 0000000..ae27180
+--- /dev/null
++++ b/settings.txt
+@@ -0,0 +1 @@
++theme: dark
+--
+2.43.0
+```
+
+`git format-patch` takes a range (here, the commits on `night-mode` that `main` doesn't have) and writes one numbered file per commit into the folder given with `-o`. Each file looks like an email:
+
+- The first line, `From`, the commit's id and `Mon Sep 17 00:00:00 2001`, is a marker that mail programs use to separate messages. The strange date is always the same, on purpose.
+- `From:`, `Date:` and `Subject: [PATCH 1/2] ...` carry the author, the date and the commit message's subject. A longer message body would follow the subject.
+- After `---` comes a `--stat` summary, then the diff, then a signature with the Git version.
+
+| Command | Writes |
+| --- | --- |
+| `git format-patch main` | A patch for every commit on the current branch that `main` doesn't have |
+| `git format-patch -1 HEAD` | Just the last commit (`-3` for the last three) |
+| `git format-patch main..night-mode -o DIR` | Commits in a range, into a folder |
+| `git format-patch --stdout main > all.patch` | All of them into one file |
+| `git format-patch --cover-letter main` | Adds a `0000-cover-letter.patch` to describe the whole series |
+
+Projects that work by email send these files with `git send-email`, which needs mail settings first. Most people simply attach the files to a message or share them another way.
+
+## Turning patches back into commits: git am
+
+`git am` (from "apply mailbox") reads patch files and makes a commit from each, with the original author, date and message. Rafi's copy of the game only has the first commit:
+
+```console run
+$ cd ~/rafi-game
+$ git log --oneline
+55b0881 Start Star Hopper
+$ git am ~/outbox/*.patch
+Applying: Add a dark theme setting
+Applying: Play owl sounds at night
+$ git log --format='%h %an / %cn: %s'
+af32e42 Mitu Akter / Rafi: Play owl sounds at night
+7e32add Mitu Akter / Rafi: Add a dark theme setting
+55b0881 Mitu Akter / Mitu Akter: Start Star Hopper
+```
+
+Both commits arrived. The format string shows author and committer: Mitu is still the **author** (who wrote the change), and Rafi is the **committer** (who put it into this repository). The ids are different from Mitu's, because the committer and commit times are part of each commit's id.
+
+If a patch doesn't fit, `git am` stops. Here Rafi tries to apply the second patch again, on top of itself:
+
+```console run
+$ git am ~/outbox/0002-Play-owl-sounds-at-night.patch
+error: patch failed: levels.txt:1
+error: levels.txt: patch does not apply
+hint: Use 'git am --show-current-patch=diff' to see the failed patch
+Applying: Play owl sounds at night
+Patch failed at 0001 Play owl sounds at night
+When you have resolved this problem, run "git am --continue".
+If you prefer to skip this patch, run "git am --skip" instead.
+To restore the original branch and stop patching, run "git am --abort".
+$ git am --abort
+```
+
+`patch does not apply` means the lines the patch expects (its context and its `-` lines) aren't in the file any more. Git suggests three ways on: fix things and `git am --continue`, `git am --skip` this patch, or `git am --abort` to go back to how things were before `git am` started. `git am -3` (`--3way`) is often the best first try: if the repository has the blobs named on the patch's `index` lines, Git falls back to a three-way merge, and a real conflict shows up with normal conflict markers that you resolve as usual (line 2, station 3), then `git add` and `git am --continue`.
+
+## Applying a plain diff: git apply
+
+Sometimes you only want the change, not a commit: a quick fix pasted in a chat, or an uncommitted experiment you want to move. Save any diff to a file, and `git apply` changes the working tree to match:
+
+```console run
+$ cd ~/game
+$ sed -i 's/coins: 15/coins: 18/' levels.txt
+$ git diff > ~/forest.diff
+$ git restore levels.txt
+$ cd ~/rafi-game
+$ git apply --stat ~/forest.diff
+ levels.txt |    2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+$ git apply --check ~/forest.diff
+$ git apply ~/forest.diff
+$ git status -s
+ M levels.txt
+```
+
+- `git apply --stat` shows what the diff would touch, without doing anything.
+- `git apply --check` tests whether it applies cleanly. Silence means yes; it changes nothing either way.
+- `git apply` applies it. The change is in the working tree, **not committed and not even staged** (add `--index` to stage it as well). Rafi reviews it and commits it like any other edit.
+
+All-or-nothing is the rule: if any hunk doesn't fit, `git apply` changes nothing and says which one failed. Running `--check` again now shows exactly that, because the change is already there. A diff can also be undone with `-R` (reverse):
+
+```console run
+$ git apply --check ~/forest.diff
+error: patch failed: levels.txt:8
+error: levels.txt: patch does not apply
+$ git apply -R ~/forest.diff
+$ git status -s
+```
+
+When a diff doesn't apply, `git apply --3way` tries a three-way merge like `git am -3` does, and `git apply --reject` applies the hunks that fit and saves the others in `.rej` files for you to do by hand.
+
+| | `git diff` + `git apply` | `git format-patch` + `git am` |
+| --- | --- | --- |
+| Sends | A change | Commits |
+| Keeps author, date, message | No | Yes |
+| Result | Edited files in the working tree | New commits |
+| Good for | Quick fixes, moving uncommitted work | Contributing commits by email or file |
+
+<Fig name="h5-patchflow" caption="Two ways to send a change as text. <code>format-patch</code> and <code>am</code> carry whole commits, with their authors and messages. <code>diff</code> and <code>apply</code> carry only the change, which lands as uncommitted edits." />
+
+<Callout kind="gh" title="Patches from GitHub">
+Add <code>.patch</code> or <code>.diff</code> to the end of a pull request's or commit's address on GitHub, as in <code>https://github.com/mitu/game/pull/3.patch</code>, and GitHub serves it as a <code>format-patch</code> style patch or a plain diff. You can save that and use <code>git am</code> or <code>git apply</code> on it, which is handy for trying a pull request from a project you don't have a remote for.
+</Callout>
+
+## External diff and merge tools
+
+Terminal diffs are fast, but for a big change a side-by-side view helps. `git difftool` works like `git diff` (same arguments) but opens each changed file in a graphical tool, and `git mergetool` opens conflicted files in a merge tool during a conflict. To use VS Code for both, add this to your Git config once:
+
+```console
+$ git config --global diff.tool vscode
+$ git config --global difftool.vscode.cmd 'code --wait --diff $LOCAL $REMOTE'
+$ git config --global merge.tool vscode
+$ git config --global mergetool.vscode.cmd 'code --wait $MERGED'
+```
+
+The single quotes matter: `$LOCAL`, `$REMOTE` and `$MERGED` must reach Git as written, and Git fills in the file paths each time. `--wait` makes Git wait until you close the tab. Then:
+
+```console
+$ git difftool HEAD~1
+$ git difftool --dir-diff main...night-mode
+$ git mergetool
+```
+
+`git difftool` asks before opening each file; `git config --global difftool.prompt false` turns that off. `--dir-diff` (`-d`) opens all files at once as two folders, which suits tools with a folder view. `git difftool --tool-help` lists the tools Git already knows by name (such as `meld`, `kdiff3`, `vimdiff` and `bc` for Beyond Compare), which need only `diff.tool` and no `cmd` line. VS Code also has its own Source Control panel that shows diffs of your changes with one click, and its merge editor opens automatically when you open a conflicted file.
+
+## Try it
+
+This playground has the game repository: one uncommitted change, and a `night-mode` branch. Its diffs show each small file whole, with `-` and `+` on the changed lines. Try `git diff`, `git diff --stat`, `git diff main..night-mode`, `git diff main...night-mode` (and add `--name-only` or `--stat`), `git show HEAD`, and `git log -p`. The playground has no `format-patch`, `am` or `apply`.
+
+<Lab title="Star Hopper, ready to compare"
+  setup={['git init', 'printf "# Star Hopper\\nHop between stars and collect coins.\\n" > README.md', 'printf "Level 1: The meadow\\n  enemies: 2\\n  time: 60\\n  coins: 10\\nLevel 2: The forest\\n  enemies: 3\\n  time: 90\\n  coins: 15\\nLevel 3: The river\\n  enemies: 5\\n  time: 120\\n  coins: 20\\n" > levels.txt', 'git add .', 'git commit -m "Start Star Hopper"', "sed -i 's/time: 120/time: 150/' levels.txt", 'git commit -am "Give the river more time"', 'git switch -c night-mode', 'echo "theme: dark" > settings.txt', 'git add settings.txt', 'git commit -m "Add a dark theme setting"', "sed -i 's/time: 60/time: 45/' levels.txt", 'git commit -am "Shorter nights in the meadow"', 'git switch main', "sed -i 's/collect coins/grab shiny coins/' README.md", 'git commit -am "Reword the README"', "sed -i 's/enemies: 3/enemies: 4/' levels.txt"]}
+  intro="Try: git diff, git diff --stat main...night-mode, git diff main..night-mode, git log -p -n 2" />
+
+## Challenges
+
+<Lab id="h5-1" title="Apply a diff by hand"
+  ask="Rafi sent you <code>fix.diff</code> (it's in the folder, untracked). The playground has no <code>git apply</code>, so read it with <code>cat fix.diff</code> and make the same changes yourself, then commit them (only the two files the diff changes, not <code>fix.diff</code> itself)."
+  setup={['git init', 'printf "# Star Hopper\\nHop between stars and collect coins.\\n" > README.md', 'printf "Level 1: The meadow\\n  enemies: 2\\n  time: 60\\n  coins: 10\\nLevel 2: The forest\\n  enemies: 3\\n  time: 90\\n  coins: 15\\nLevel 3: The river\\n  enemies: 5\\n  time: 120\\n  coins: 20\\n" > levels.txt', 'git add .', 'git commit -m "Start Star Hopper"', 'printf "diff --git a/levels.txt b/levels.txt\\n--- a/levels.txt\\n+++ b/levels.txt\\n@@ -5,7 +5,7 @@\\n Level 2: The forest\\n   enemies: 3\\n   time: 90\\n-  coins: 15\\n+  coins: 18\\n Level 3: The river\\n   enemies: 5\\n   time: 120\\ndiff --git a/README.md b/README.md\\n--- a/README.md\\n+++ b/README.md\\n@@ -1,2 +1,3 @@\\n # Star Hopper\\n Hop between stars and collect coins.\\n+Made by Mitu and Rafi.\\n" > fix.diff']}
+  goal={[
+    ['main has a new commit', 'g.count("main") === 2'],
+    ['levels.txt now has 18 coins in Level 2', 'g.file("levels.txt", "main") !== null && g.file("levels.txt", "main").split("\\n")[7] === "  coins: 18"'],
+    ['Nothing else in levels.txt changed', 'g.file("levels.txt", "main").replace("coins: 18", "coins: 15") === g.file("levels.txt", "main~1")'],
+    ['README.md has the new last line', 'g.file("README.md", "main") === "# Star Hopper\\nHop between stars and collect coins.\\nMade by Mitu and Rafi."'],
+    ['fix.diff was not committed', 'g.file("fix.diff", "main") === null'],
+  ]}
+  hint="The hunks say: in levels.txt, the line coins: 15 (in Level 2) becomes coins: 18; in README.md, one line is added at the end. sed -i 's/coins: 15/coins: 18/' levels.txt, then echo 'Made by Mitu and Rafi.' >> README.md, then git add levels.txt README.md and commit."
+  solution={['cat fix.diff', "sed -i 's/coins: 15/coins: 18/' levels.txt", 'echo "Made by Mitu and Rafi." >> README.md', 'git diff', 'git add levels.txt README.md', 'git commit -m "Apply Rafi\'s fix"']} />
+
+<Lab id="h5-2" title="Take only what the branch changed"
+  ask="Without merging, bring into <b>main</b> exactly the files that <b>night-mode</b> changed since it split from main, by copying them with <code>git restore --source=night-mode -- FILES</code>, and commit. Careful: main has its own new README change, which must stay. Which kind of range lists only the branch's own files?"
+  setup={['git init', 'printf "# Star Hopper\\nHop between stars and collect coins.\\n" > README.md', 'printf "Level 1: The meadow\\n  enemies: 2\\n  time: 60\\n  coins: 10\\nLevel 2: The forest\\n  enemies: 3\\n  time: 90\\n  coins: 15\\nLevel 3: The river\\n  enemies: 5\\n  time: 120\\n  coins: 20\\n" > levels.txt', 'git add .', 'git commit -m "Start Star Hopper"', 'git switch -c night-mode', 'echo "theme: dark" > settings.txt', 'git add settings.txt', 'git commit -m "Add a dark theme setting"', "sed -i 's/time: 60/time: 45/' levels.txt", 'git commit -am "Shorter nights in the meadow"', 'git switch main', "sed -i 's/collect coins/grab coins/' README.md", 'git commit -am "Reword the README"']}
+  goal={[
+    ['main has settings.txt from night-mode', 'g.file("settings.txt", "main") === "theme: dark"'],
+    ['main has night-mode\'s shorter meadow time', 'g.file("levels.txt", "main") !== null && g.file("levels.txt", "main").includes("time: 45")'],
+    ['main kept its own README change', 'g.file("README.md", "main") === "# Star Hopper\\nHop between stars and grab coins."'],
+    ['It was a normal commit, not a merge', 'g.merges("main") === 0 && g.count("main") === 3'],
+    ['Nothing is left uncommitted', 'g.clean()'],
+  ]}
+  hint="git diff --name-only main...night-mode (three dots) lists only what the branch changed: levels.txt and settings.txt. Two dots would also list README.md and undo main's change. Then git restore --source=night-mode -- levels.txt settings.txt, git add ., git commit."
+  solution={['git diff --name-only main...night-mode', 'git restore --source=night-mode -- levels.txt settings.txt', 'git add .', 'git commit -m "Bring in night mode files"']} />
+
+<Lab id="h5-3" title="Find a commit by its diff"
+  ask="Six commits tweaked the levels, and their messages don't help. Find the one that raised the forest's coins from <b>15</b> to <b>18</b> by reading diffs (<code>git log -p</code>, or <code>git show</code> one commit at a time), and put a lightweight tag <b>coins-change</b> on it."
+  setup={['git init', 'printf "# Star Hopper\\nHop between stars and collect coins.\\n" > README.md', 'printf "Level 1: The meadow\\n  enemies: 2\\n  time: 60\\n  coins: 10\\nLevel 2: The forest\\n  enemies: 3\\n  time: 90\\n  coins: 15\\nLevel 3: The river\\n  enemies: 5\\n  time: 120\\n  coins: 20\\n" > levels.txt', 'git add .', 'git commit -m "Start Star Hopper"', "sed -i 's/enemies: 2/enemies: 3/' levels.txt", 'git commit -am "Balance tweaks"', "sed -i 's/time: 120/time: 150/' levels.txt", 'git commit -am "Balance tweaks"', "sed -i 's/coins: 15/coins: 18/' levels.txt", 'git commit -am "More balance tweaks"', "sed -i 's/time: 90/time: 100/' levels.txt", 'git commit -am "Balance tweaks"', "sed -i 's/coins: 20/coins: 25/' levels.txt", 'git commit -am "Tweak levels"', "sed -i 's/enemies: 5/enemies: 6/' levels.txt", 'git commit -am "Tweak levels"']}
+  goal={[
+    ['The tag coins-change exists', 'g.tag("coins-change") !== null'],
+    ['It is on the commit that changed coins: 15 to coins: 18', 'g.tag("coins-change") === g.id("main~3")'],
+  ]}
+  hint="git log -p shows every commit with its diff, newest first. Look for a hunk with -  coins: 15 and +  coins: 18. Then git tag coins-change with that commit's id (or a name like main~3)."
+  solution={['git log -p', 'git show main~3', 'git tag coins-change main~3']} />
+
+## When patches don't apply
+
+- **`error: patch failed: FILE:LINE` and `patch does not apply`.** The file no longer has the lines the patch expects. Check you're on the right branch and commit. Try `git apply --3way` or `git am -3`, which can fall back to a merge, or `git apply --reject` to apply what fits.
+- **`git am` stopped half-way.** Look at the failing patch with `git am --show-current-patch=diff`, fix the files, `git add` them and `git am --continue`. Or `git am --skip` that patch, or `git am --abort` to undo the whole run.
+- **`corrupt patch at line N`.** The file was damaged on the way: an email program or chat wrapped long lines, changed tabs to spaces or removed the trailing space on blank context lines. Send patches as attachments, not pasted text.
+- **The patch applied but lines look odd.** Windows line endings (CRLF) on one side and not the other. `git apply --ignore-whitespace` can help; line 1, station 2 covers line-ending settings.
+- **`git am` says `Patch format detection failed`.** The file is a plain diff, not a `format-patch` file. Use `git apply` for it, then commit yourself.
+
+## Quiz
+
+<Quiz q={[
+  {q: 'In the hunk header @@ -12,7 +12,8 @@, what does +12,8 mean?', o: ['12 lines were added and 8 removed', 'Line 12 changed 8 times', 'In the new file, the hunk covers 8 lines starting at line 12', 'The hunk is the 12th of 8'], a: 2, w: 'The minus part describes the old file and the plus part the new file: start line, then number of lines. Here the new side is one line longer, so a line was added.'},
+  {q: 'You want to review a branch the way its pull request will show it. Which command?', o: ['git diff main...feature', 'git diff main..feature', 'git diff feature', 'git log main..feature'], a: 0, w: 'Three dots compare the merge base with the branch tip, so changes made on main since the split do not show up backwards.'},
+  {q: 'Which pair of commands sends commits to someone and recreates them with the same author and message?', o: ['git diff and git apply', 'git format-patch and git am', 'git show and git commit', 'git stash and git stash pop'], a: 1, w: 'format-patch writes each commit as an email-style file with author, date and message; git am turns those files back into commits.'},
+  {q: 'You ran git apply fix.diff and it succeeded. What state is the repository in?', o: ['A new commit was made with the diff', 'The changes are staged', 'Nothing changed until you run git am', 'The files are changed in the working tree, not staged or committed'], a: 3, w: 'git apply only edits files (add --index to also stage them). You review and commit yourself.'},
+  {q: 'A diff shows a new helper function interleaved line by line with an old, unrelated function. What might make it clearer?', o: ['git diff --stat', 'git diff -U0', 'git diff --histogram (or --patience)', 'git diff --name-only'], a: 2, w: 'Histogram and patience match unique lines first, so common lines like braces cannot pair up unrelated code. The change is the same, only shown more clearly.'},
+]} />
+
+## Exercises
+
+<details>
+<summary>1. Decode a hunk</summary>
+
+What does this hunk do, and how long is the file region before and after?
+
+```diff
+@@ -3,5 +3,6 @@ Level 1: The meadow
+   time: 60
+   music: birds.ogg
+-  coins: 10
++  coins: 12
++  gems: 2
+   boss: none
+ Level 2: The forest
+```
+
+Answer: in the old file the hunk covers 5 lines starting at line 3; in the new file, 6 lines starting at line 3. It changes `coins: 10` to `coins: 12` (one removal, one addition) and adds a new line `gems: 2` after it. The other four lines are context. The header text says the nearest heading above line 3 is "Level 1: The meadow".
+</details>
+
+<details>
+<summary>2. Send your last three commits as one file</summary>
+
+How do you put your last three commits into a single file to send, and how does the receiver turn them into commits? How would they check it first?
+
+Answer: `git format-patch -3 --stdout > three.patch`. The receiver runs `git apply --check three.patch` (or `git apply --stat three.patch`) to see whether it fits and what it touches, then `git am three.patch`, which makes three commits with your name as author. If it doesn't fit, `git am -3 three.patch` tries a three-way merge.
+</details>
+
+<details>
+<summary>3. Move uncommitted work to another clone</summary>
+
+You've made changes in one clone of a project, not committed, and want the same changes in another clone on the same computer, in `~/other`. You don't want to commit. How?
+
+Answer: in the first clone, `git diff HEAD > ~/work.diff` (`HEAD` includes staged and unstaged changes; brand-new untracked files aren't included, so `git add -N FILE` them first, or `git add` them and use `git diff --staged`). In the other clone, `git apply --check ~/work.diff`, then `git apply ~/work.diff`. Both clones should start from the same commit, or the context may not match.
+</details>
+
+## Build: a change sent as a patch file and applied in another repository
+
+On your own computer:
+
+1. Make a repository `game` with a couple of files and a first commit, then clone it to a second folder: `git clone game rafi-game`. This plays the part of a friend's copy.
+2. In `game`, make a branch, and two commits on it: one that adds a file and one that changes a line.
+3. Read the branch's change three ways: `git diff --stat main...BRANCH`, `git diff main...BRANCH`, and `git diff --word-diff main...BRANCH`. Then compare `git diff main..BRANCH` after making a commit on `main`, and explain the difference.
+4. Write the branch as patches: `git format-patch main..BRANCH -o ~/outbox`. Open one in an editor and find the author, subject, stat and diff.
+5. In `rafi-game`, set a different name for that repository only (`git config user.name "Rafi"`), then `git am ~/outbox/*.patch`. Check `git log --format='%h %an / %cn: %s'`: the author is you, the committer is Rafi.
+6. Back in `game`, make an uncommitted edit, save it with `git diff > ~/quick.diff` and undo it with `git restore`. In `rafi-game`, run `git apply --check`, then `git apply`, and see it in `git status`. Commit it there.
+7. Optional: set up VS Code (or another tool) as your difftool and run `git difftool HEAD~1`.
+
+| Command | What it does |
+| --- | --- |
+| `git diff [--staged] [A [B]] [-- paths]` | Show changes (working tree, staged, or between commits) |
+| `git diff --stat`, `--shortstat`, `--name-status` | Summaries by file |
+| `git diff --word-diff`, `--color-words` | Show changed words inside lines |
+| `git diff -U1`, `-W` | Less context, or the whole function |
+| `git diff --histogram`, `--patience`, `--minimal` | Use another diff algorithm |
+| `git diff A...B` | What B changed since it split from A |
+| `git format-patch RANGE -o DIR` | Write commits as patch files |
+| `git am FILES`, `--continue`, `--skip`, `--abort`, `-3` | Turn patch files into commits |
+| `git apply [--check] [--stat] [-R] [--3way] FILE` | Apply (or test, or reverse) a diff to the working tree |
+| `git difftool`, `git mergetool` | Open diffs and conflicts in a graphical tool |

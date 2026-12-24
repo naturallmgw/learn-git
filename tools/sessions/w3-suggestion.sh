@@ -1,0 +1,2 @@
+# w3: on GitHub, Mitu presses "Commit suggestions" on Sam's suggestion in pull request #8
+as "Mitu Akter" mitu@example.com mitu/recipes 'git fetch -q && git switch -q add-search && git reset -q --hard origin/add-search && sed -i "s/<input>/<input type=\"search\" aria-label=\"Search recipes\">/" search.html && git commit -qam "Apply suggestions from code review" -m "Co-authored-by: Sam <sam@example.com>" && git push -q'
